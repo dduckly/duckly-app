@@ -177,3 +177,115 @@ fn no_posters_through_gpui_img() -> Result<()> {
     );
     Ok(())
 }
+
+/// Lines of a file before its `#[cfg(test)]` module, without comment lines.
+fn shipped_code(path: &Path) -> Result<Vec<String>> {
+    Ok(code(path)?
+        .into_iter()
+        .take_while(|line| !line.contains("#[cfg(test)]"))
+        .collect())
+}
+
+fn relative(path: &Path) -> String {
+    path.strip_prefix(ROOT)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+#[test]
+fn only_allowlisted_crates_are_dependencies() -> Result<()> {
+    // Spec section 4. Anything else needs a decision note first.
+    const ALLOWED: &[&str] = &[
+        "duckly",
+        "gpui",
+        "gpui_platform",
+        "tokio",
+        "futures",
+        "tracing",
+        "tracing-subscriber",
+        "directories",
+        "thiserror",
+    ];
+    let manifest = fs::read_to_string(Path::new(ROOT).join("Cargo.toml"))?;
+    let mut in_dependencies = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_dependencies = matches!(
+                line,
+                "[dependencies]" | "[dev-dependencies]" | "[build-dependencies]"
+            );
+            continue;
+        }
+        if !in_dependencies || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let name = line.split('=').next().unwrap_or_default().trim();
+        assert!(ALLOWED.contains(&name), "{name} is not on the allowlist");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_the_player_starts_processes_and_never_a_shell() -> Result<()> {
+    // Spec sections 7 and 10: argument vector, no shell.
+    const SHELLS: &[&str] = &["\"sh\"", "\"bash\"", "\"zsh\"", "\"cmd\"", "\"powershell\"", "\"-c\"", "\"/C\""];
+    for path in sources()? {
+        let name = relative(&path);
+        for line in shipped_code(&path)? {
+            if name != "src/bridge/player.rs" {
+                assert!(
+                    !line.contains("std::process") && !line.contains("Command::new"),
+                    "{name} starts a process: {line}"
+                );
+            }
+            for shell in SHELLS {
+                assert!(!line.contains(shell), "{name} mentions a shell: {line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn tokio_stays_in_the_bridge() -> Result<()> {
+    for path in sources()? {
+        let name = relative(&path);
+        if name.starts_with("src/bridge/") {
+            continue;
+        }
+        for line in code(&path)? {
+            assert!(!line.contains("tokio"), "{name} uses tokio: {line}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn no_addon_or_content_url_is_built_in() -> Result<()> {
+    // Spec 1 and 5.1: no built-in addons, nothing suggested or prefilled. The demo data
+    // may only use the reserved `.invalid` domain, which never resolves.
+    for path in sources()? {
+        let name = relative(&path);
+        for line in shipped_code(&path)? {
+            if line.contains("://") {
+                assert!(line.contains(".invalid"), "{name} has a built-in URL: {line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_icon_file_is_bundled() -> Result<()> {
+    let assets = fs::read_to_string(Path::new(ROOT).join("src/assets.rs"))?;
+    for entry in fs::read_dir(Path::new(ROOT).join("assets/icons"))? {
+        let path = entry?.path();
+        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        assert!(
+            assets.contains(&format!("assets/icons/{file}")),
+            "{file} is not in src/assets.rs"
+        );
+    }
+    Ok(())
+}

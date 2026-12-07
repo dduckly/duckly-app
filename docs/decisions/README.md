@@ -1,0 +1,10 @@
+# Decisions (app)
+
+Short notes for choices `duckly-app.md` does not cover or that deviate from it.
+Engine decisions live in `engine/docs/decisions/`.
+
+- [001: GPUI version](001-gpui-version.md)
+- [002: UI shell choices (demo data, placeholder posters, icons, text input)](002-ui-shell-choices.md)
+- [003: How the bridge starts and feeds views](003-bridge-startup.md)
+- [004: Which player gets a stream](004-player-choice.md)
+- [005: Windows build with MinGW-w64](005-windows-build.md)

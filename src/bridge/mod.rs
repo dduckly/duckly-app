@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::MediaRef;
+use duckly::model::{MediaRef, QueryId};
 use duckly::protocol::{Command, InstallPreview, View};
 use duckly::{Engine, EngineHandle, Options, StartError, Subscription};
 use tokio::runtime::Runtime;
@@ -149,9 +149,10 @@ impl Bridge {
     fn watch(&self, subscribe: impl FnOnce(&EngineHandle) -> Subscription) -> ViewFeed {
         let _context = self.runtime.enter();
         let subscription = subscribe(&self.handle);
+        let id = subscription.id();
         let (tx, rx) = watch::channel(None);
         self.runtime.spawn(forward(subscription, tx));
-        ViewFeed { rx }
+        ViewFeed { id, rx }
     }
 }
 
@@ -196,10 +197,16 @@ async fn forward(mut subscription: Subscription, tx: watch::Sender<Option<Arc<Vi
 /// The latest views of one live query, for the UI. Only the newest snapshot is kept, so a
 /// busy UI never works through a backlog. Dropping it cancels the query (RAII).
 pub struct ViewFeed {
+    id: QueryId,
     rx: watch::Receiver<Option<Arc<View>>>,
 }
 
 impl ViewFeed {
+    /// The engine query behind this feed, for commands such as `LoadMore`.
+    pub fn query(&self) -> QueryId {
+        self.id
+    }
+
     /// Waits for the next view. `None` once the engine has stopped.
     pub async fn next(&mut self) -> Option<Arc<View>> {
         loop {

@@ -6,7 +6,7 @@ use gpui::{
     linear_gradient, prelude::*, px,
 };
 
-use super::model::{Card, HomeModel, Msg, Row, RowState};
+use super::model::{HomeModel, More, Msg, Row, RowState};
 use crate::action::Action;
 use crate::navigator::Route;
 use crate::theme;
@@ -105,9 +105,9 @@ fn render_row(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl Int
         )
         .into_any_element(),
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
-        RowState::Items(cards) => div()
+        RowState::Items(_) => div()
             .relative()
-            .child(strip(index, cards, row.hidden, cx))
+            .child(strip(index, row, cx))
             .child(edge_fade())
             .into_any_element(),
     };
@@ -129,14 +129,9 @@ fn edge_fade() -> impl IntoElement {
         ))
 }
 
-fn strip(
-    row: usize,
-    cards: &[Card],
-    hidden: usize,
-    cx: &mut Context<HomeScreen>,
-) -> impl IntoElement {
+fn strip(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl IntoElement {
     let mut strip = div()
-        .id(("row", row))
+        .id(("row", index))
         .flex()
         .flex_row()
         .gap_4()
@@ -145,46 +140,61 @@ fn strip(
         .overflow_x_scroll()
         // A vertical wheel scrolls the page, not this row (GPUI would turn it sideways).
         .restrict_scroll_to_axis();
-    for (index, card) in cards.iter().enumerate() {
-        let poster = poster::card(("card", index), &card.title, card.year.as_deref()).on_click(
-            cx.listener(move |this, _event, _window, cx| {
-                let action = this.model.update(Msg::OpenCard { row, index });
+    for (card_index, card) in row.visible().iter().enumerate() {
+        let poster = poster::card(("card", card_index), &card.title, card.year.as_deref())
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                let action = this.model.update(Msg::OpenCard {
+                    row: index,
+                    index: card_index,
+                });
                 cx.emit(action);
-            }),
-        );
+            }));
         strip = strip.child(poster);
     }
-    if hidden > 0 {
-        strip = strip.child(more_tile(hidden));
-    }
-    strip
-}
-
-/// Stands in for the posters not drawn. Loading them arrives with "More" (step A3.3).
-fn more_tile(hidden: usize) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .w(px(poster::CARD_WIDTH))
-        .h(px(poster::CARD_HEIGHT))
-        .rounded(px(14.))
-        .bg(theme::surface())
-        .border_1()
-        .border_color(theme::border())
-        .child(
-            div()
-                .text_size(px(22.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("+{hidden}")),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .child("more in this list"),
-        )
+    let (big, small) = match row.more() {
+        More::None => return strip,
+        More::Reveal(hidden) => (format!("+{hidden}"), "show more"),
+        More::Fetch => ("More".to_owned(), "load the next page"),
+        More::Loading => ("…".to_owned(), "loading"),
+    };
+    let clickable = !matches!(row.more(), More::Loading);
+    strip.child(
+        div()
+            .id(("more", index))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .w(px(poster::CARD_WIDTH))
+            .h(px(poster::CARD_HEIGHT))
+            .rounded(px(14.))
+            .bg(theme::surface())
+            .border_1()
+            .border_color(theme::border())
+            .when(clickable, |tile| {
+                tile.cursor_pointer()
+                    .hover(|style| style.border_color(theme::accent()))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        let action = this.model.update(Msg::More { row: index });
+                        if action != Action::None {
+                            cx.emit(action);
+                        }
+                        cx.notify();
+                    }))
+            })
+            .child(
+                div()
+                    .text_size(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(big),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .child(small),
+            ),
+    )
 }

@@ -1,10 +1,16 @@
 //! Presentation model of the home screen. Pure: it reads engine views and answers inputs.
 
+use std::collections::HashMap;
+
 use duckly::model::MediaRef;
 use duckly::protocol::{HomeView, Loadable, ShelfView};
 
 use crate::action::Action;
 use crate::navigator::Route;
+
+/// Posters drawn per row at first, and added per "More" click. Catalog pages often hold
+/// 100 items; drawing them all on every engine update made the window sluggish.
+pub const ROW_LIMIT: usize = 24;
 
 /// One title in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,13 +32,22 @@ pub enum RowState {
     Failed(String),
     /// The addon answered with nothing.
     Empty,
-    /// Titles to show.
+    /// Every loaded title; only the first `Row::limit` are drawn.
     Items(Vec<Card>),
 }
 
-/// Posters drawn per row. Catalog pages often hold 100 items; drawing them all on every
-/// engine update made the window sluggish. "More" and lazy loading come later (spec 6).
-pub const ROW_LIMIT: usize = 24;
+/// What the tile at the end of a row offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum More {
+    /// Nothing more: the list has ended.
+    None,
+    /// This many loaded titles are not drawn yet.
+    Reveal(usize),
+    /// Everything loaded is drawn; the addon has another page.
+    Fetch,
+    /// The next page is on its way.
+    Loading,
+}
 
 /// One horizontal row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,8 +58,43 @@ pub struct Row {
     pub source: String,
     /// What to draw.
     pub state: RowState,
-    /// Loaded items not drawn because of `ROW_LIMIT`.
-    pub hidden: usize,
+    /// How many titles are drawn.
+    pub limit: usize,
+    /// The addon has another page.
+    pub next_page: bool,
+    /// A next page is being loaded.
+    pub loading_more: bool,
+}
+
+impl Row {
+    /// The titles to draw.
+    pub fn visible(&self) -> &[Card] {
+        match &self.state {
+            RowState::Items(cards) => cards.get(..self.limit.min(cards.len())).unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
+    /// What the end tile offers.
+    pub fn more(&self) -> More {
+        let RowState::Items(cards) = &self.state else {
+            return More::None;
+        };
+        let hidden = cards.len().saturating_sub(self.limit);
+        if hidden > 0 {
+            More::Reveal(hidden)
+        } else if self.loading_more {
+            More::Loading
+        } else if self.next_page {
+            More::Fetch
+        } else {
+            More::None
+        }
+    }
+
+    fn key(&self) -> (String, String) {
+        (self.source.clone(), self.title.clone())
+    }
 }
 
 /// User input on the home screen.
@@ -57,19 +107,35 @@ pub enum Msg {
         /// Card index within the row.
         index: usize,
     },
+    /// The tile at the end of a row was clicked.
+    More {
+        /// Row index.
+        row: usize,
+    },
 }
 
 /// State of the home screen.
 #[derive(Debug, Default)]
 pub struct HomeModel {
     rows: Vec<Row>,
+    /// How far each row was opened, by (source, title), so it survives new snapshots
+    /// and rows moving when addons change.
+    limits: HashMap<(String, String), usize>,
 }
 
 impl HomeModel {
     /// Takes a new snapshot from the engine. Returns false when nothing visible changed,
     /// so the view can skip a redraw.
     pub fn apply(&mut self, view: &HomeView) -> bool {
-        let rows: Vec<Row> = view.shelves.iter().map(row_from).collect();
+        let rows: Vec<Row> = view
+            .shelves
+            .iter()
+            .map(|shelf| {
+                let mut row = row_from(shelf);
+                row.limit = self.limits.get(&row.key()).copied().unwrap_or(ROW_LIMIT);
+                row
+            })
+            .collect();
         if rows == self.rows {
             return false;
         }
@@ -93,13 +159,27 @@ impl HomeModel {
             Msg::OpenCard { row, index } => self
                 .rows
                 .get(row)
-                .and_then(|row| match &row.state {
-                    RowState::Items(cards) => cards.get(index),
-                    _ => None,
-                })
+                .and_then(|row| row.visible().get(index))
                 .map_or(Action::None, |card| {
                     Action::Navigate(Route::Detail(card.media.clone()))
                 }),
+            Msg::More { row: index } => {
+                let Some(row) = self.rows.get_mut(index) else {
+                    return Action::None;
+                };
+                let action = match row.more() {
+                    More::Reveal(_) => Action::None,
+                    More::Fetch => match u32::try_from(index) {
+                        Ok(index) => Action::LoadMoreRow(index),
+                        Err(_) => return Action::None,
+                    },
+                    More::Loading | More::None => return Action::None,
+                };
+                // Open the row further; titles of a fetched page show as they arrive.
+                row.limit = row.limit.saturating_add(ROW_LIMIT);
+                self.limits.insert(row.key(), row.limit);
+                action
+            }
         }
     }
 }
@@ -112,7 +192,6 @@ fn row_from(shelf: &ShelfView) -> Row {
         Loadable::Ready(items) => RowState::Items(
             items
                 .iter()
-                .take(ROW_LIMIT)
                 .map(|item| Card {
                     media: item.media.clone(),
                     title: item.title.clone(),
@@ -121,15 +200,13 @@ fn row_from(shelf: &ShelfView) -> Row {
                 .collect(),
         ),
     };
-    let hidden = match &shelf.state {
-        Loadable::Ready(items) => items.len().saturating_sub(ROW_LIMIT),
-        _ => 0,
-    };
     Row {
         title: format!("{} · {}", shelf.title, shelf.content_type),
         source: shelf.provider.to_string(),
         state,
-        hidden,
+        limit: ROW_LIMIT,
+        next_page: shelf.next_skip.is_some(),
+        loading_more: shelf.loading_more,
     }
 }
 
@@ -151,6 +228,10 @@ mod tests {
         }
     }
 
+    fn previews(n: usize) -> Vec<MediaPreview> {
+        (0..n).map(|i| preview(&i.to_string(), "T")).collect()
+    }
+
     fn shelf(state: Loadable<Vec<MediaPreview>>) -> ShelfView {
         ShelfView {
             title: "Popular".to_owned(),
@@ -159,6 +240,15 @@ mod tests {
             state,
             next_skip: None,
             loading_more: false,
+        }
+    }
+
+    fn paged(items: usize, next_skip: Option<u32>, loading_more: bool) -> HomeView {
+        let mut shelf = shelf(Loadable::Ready(previews(items)));
+        shelf.next_skip = next_skip;
+        shelf.loading_more = loading_more;
+        HomeView {
+            shelves: vec![shelf],
         }
     }
 
@@ -175,7 +265,8 @@ mod tests {
         let model = model_with(Loadable::Ready(vec![preview("a", "A")]));
         let row = &model.rows()[0];
         assert_eq!(row.title, "Popular · movie");
-        assert!(matches!(&row.state, RowState::Items(cards) if cards.len() == 1));
+        assert_eq!(row.visible().len(), 1);
+        assert_eq!(row.more(), More::None);
     }
 
     #[test]
@@ -184,22 +275,13 @@ mod tests {
             ErrorCode::ProviderFailed,
             "timeout",
         )));
-        assert_eq!(
-            failed.rows()[0].state,
-            RowState::Failed("timeout".to_owned())
-        );
+        assert_eq!(failed.rows()[0].state, RowState::Failed("timeout".to_owned()));
         assert_eq!(
             model_with(Loadable::Ready(Vec::new())).rows()[0].state,
             RowState::Empty
         );
-        assert_eq!(
-            model_with(Loadable::Loading).rows()[0].state,
-            RowState::Loading
-        );
-        assert_eq!(
-            model_with(Loadable::Idle).rows()[0].state,
-            RowState::Loading
-        );
+        assert_eq!(model_with(Loadable::Loading).rows()[0].state, RowState::Loading);
+        assert_eq!(model_with(Loadable::Idle).rows()[0].state, RowState::Loading);
     }
 
     #[test]
@@ -207,10 +289,7 @@ mod tests {
         let mut model = HomeModel::default();
         model.apply(&HomeView {
             shelves: vec![
-                shelf(Loadable::Failed(ApiError::new(
-                    ErrorCode::ProviderFailed,
-                    "x",
-                ))),
+                shelf(Loadable::Failed(ApiError::new(ErrorCode::ProviderFailed, "x"))),
                 shelf(Loadable::Ready(vec![preview("a", "A")])),
             ],
         });
@@ -231,30 +310,64 @@ mod tests {
     #[test]
     fn clicking_outside_the_rows_does_nothing() {
         let mut model = model_with(Loadable::Ready(vec![preview("a", "A")]));
-        assert_eq!(
-            model.update(Msg::OpenCard { row: 0, index: 9 }),
-            Action::None
-        );
-        assert_eq!(
-            model.update(Msg::OpenCard { row: 5, index: 0 }),
-            Action::None
-        );
+        assert_eq!(model.update(Msg::OpenCard { row: 0, index: 9 }), Action::None);
+        assert_eq!(model.update(Msg::OpenCard { row: 5, index: 0 }), Action::None);
+        assert_eq!(model.update(Msg::More { row: 5 }), Action::None);
     }
 
     #[test]
     fn a_long_shelf_draws_only_the_first_posters() {
-        let items = (0..100).map(|i| preview(&i.to_string(), "T")).collect();
-        let model = model_with(Loadable::Ready(items));
+        let model = model_with(Loadable::Ready(previews(100)));
         let row = &model.rows()[0];
-        assert!(matches!(&row.state, RowState::Items(cards) if cards.len() == ROW_LIMIT));
-        assert_eq!(row.hidden, 100 - ROW_LIMIT);
+        assert_eq!(row.visible().len(), ROW_LIMIT);
+        assert_eq!(row.more(), More::Reveal(100 - ROW_LIMIT));
+    }
+
+    #[test]
+    fn more_first_reveals_what_is_already_loaded() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(30, Some(30), false));
+        assert_eq!(model.update(Msg::More { row: 0 }), Action::None);
+        assert_eq!(model.rows()[0].visible().len(), 30);
+        assert_eq!(model.rows()[0].more(), More::Fetch);
+    }
+
+    #[test]
+    fn more_at_the_end_of_what_is_loaded_asks_for_the_next_page() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(10, Some(10), false));
+        assert_eq!(model.update(Msg::More { row: 0 }), Action::LoadMoreRow(0));
+    }
+
+    #[test]
+    fn more_while_a_page_is_loading_does_nothing() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(10, Some(10), true));
+        assert_eq!(model.rows()[0].more(), More::Loading);
+        assert_eq!(model.update(Msg::More { row: 0 }), Action::None);
+    }
+
+    #[test]
+    fn a_fetched_page_shows_without_another_click() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(24, Some(24), false));
+        model.update(Msg::More { row: 0 });
+        model.apply(&paged(48, Some(48), false));
+        assert_eq!(model.rows()[0].visible().len(), 48);
+    }
+
+    #[test]
+    fn an_opened_row_stays_open_on_new_snapshots() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(60, None, false));
+        model.update(Msg::More { row: 0 });
+        model.apply(&paged(61, None, false));
+        assert_eq!(model.rows()[0].visible().len(), 2 * ROW_LIMIT);
     }
 
     #[test]
     fn the_same_view_twice_asks_for_no_redraw() {
-        let view = HomeView {
-            shelves: vec![shelf(Loadable::Ready(vec![preview("a", "A")]))],
-        };
+        let view = paged(3, None, false);
         let mut model = HomeModel::default();
         assert!(model.apply(&view));
         assert!(!model.apply(&view));

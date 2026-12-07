@@ -20,6 +20,8 @@ pub enum Action {
     },
     /// Install what the preview showed, after the user confirmed.
     ConfirmInstall(InstallPreview),
+    /// Load the next page of row `n` of the home feed.
+    LoadMoreRow(u32),
     /// Send a command to the engine.
     Dispatch(Command),
 }

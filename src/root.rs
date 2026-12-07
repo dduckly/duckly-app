@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use duckly::model::{MediaRef, ProviderId};
+use duckly::model::{MediaRef, ProviderId, QueryId};
 use duckly::protocol::{AddonsView, Command, InstallPreview, View};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
@@ -48,6 +48,8 @@ pub struct Root {
     engine_error: Option<String>,
     /// The first addons view decides the start screen (Addons when empty, Home otherwise).
     started: bool,
+    /// The engine query behind the home feed, for `LoadMore`.
+    home_query: Option<QueryId>,
     /// Addon names by id, from the latest addons view.
     names: BTreeMap<ProviderId, String>,
     home: Entity<HomeScreen>,
@@ -80,9 +82,12 @@ impl Root {
             addons.update(cx, |screen, cx| screen.apply(&demo::addons(), cx));
         }
         let mut feeds = Vec::new();
+        let mut home_query = None;
         if let Some(bridge) = &bridge {
             feeds.push(pump(bridge.addons(), cx, apply_addons));
-            feeds.push(pump(bridge.home(), cx, apply_home));
+            let home_feed = bridge.home();
+            home_query = Some(home_feed.query());
+            feeds.push(pump(home_feed, cx, apply_home));
         }
         let start = if demo { Route::Home } else { Route::Addons };
         Self {
@@ -91,6 +96,7 @@ impl Root {
             bridge,
             engine_error,
             started: demo,
+            home_query,
             names: if demo {
                 names_of(&demo::addons())
             } else {
@@ -111,6 +117,11 @@ impl Root {
             Action::Install { url, local } => self.install(url, local, cx),
             Action::ConfirmInstall(preview) => self.confirm_install(preview, cx),
             Action::Dispatch(command) => self.dispatch(command, cx),
+            Action::LoadMoreRow(row) => {
+                if let Some(id) = self.home_query {
+                    self.dispatch(Command::LoadMore { id, shelf: Some(row) }, cx);
+                }
+            }
         }
     }
 

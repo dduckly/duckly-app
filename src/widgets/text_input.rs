@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::theme;
+use crate::widgets::icon::{Icon, icon};
 use crate::widgets::text_buffer::TextBuffer;
 
 /// What the field tells its owner.
@@ -47,6 +48,16 @@ impl TextInput {
         self.focus.clone()
     }
 
+    /// Empties the field and reports it, like typing it away (the × button).
+    fn clear_by_user(&mut self, cx: &mut Context<Self>) {
+        if self.buffer.is_empty() {
+            return;
+        }
+        self.buffer = TextBuffer::default();
+        cx.emit(InputEvent::Changed(String::new()));
+        cx.notify();
+    }
+
     /// Empties the field without reporting a change.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buffer = TextBuffer::default();
@@ -56,6 +67,10 @@ impl TextInput {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.platform || keystroke.modifiers.control;
+        // Word steps: Option on macOS, Ctrl elsewhere.
+        let word = keystroke.modifiers.alt
+            || (keystroke.modifiers.control && !cfg!(target_os = "macos"));
+        let line = keystroke.modifiers.platform;
         let changed = match keystroke.key.as_str() {
             "enter" => {
                 cx.emit(InputEvent::Submit);
@@ -66,8 +81,26 @@ impl TextInput {
                 window.blur(cx);
                 return;
             }
+            "backspace" if line => self.buffer.delete_to_start(),
+            "backspace" if word => self.buffer.delete_word_back(),
             "backspace" => self.buffer.backspace(),
             "delete" => self.buffer.delete(),
+            "left" if line => {
+                self.buffer.home();
+                false
+            }
+            "right" if line => {
+                self.buffer.end();
+                false
+            }
+            "left" if word => {
+                self.buffer.word_left();
+                false
+            }
+            "right" if word => {
+                self.buffer.word_right();
+                false
+            }
             "left" => {
                 self.buffer.left();
                 false
@@ -152,6 +185,21 @@ impl Render for TextInput {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(px(14.))
-            .child(content)
+            .gap_2()
+            .child(div().flex_1().min_w_0().overflow_hidden().child(content))
+            .children((!self.buffer.is_empty()).then(|| {
+                div()
+                    .id("clear")
+                    .flex_none()
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::surface_hi()))
+                    .child(icon(Icon::Close, 14., theme::muted()))
+                    .on_click(cx.listener(|this, _event, _window, cx| this.clear_by_user(cx)))
+            }))
     }
 }

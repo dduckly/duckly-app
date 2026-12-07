@@ -23,6 +23,8 @@ pub enum Icon {
     Play,
     /// Open circle; spun by [`spinner`].
     Spinner,
+    /// A cross.
+    Close,
 }
 
 impl Icon {
@@ -34,6 +36,7 @@ impl Icon {
             Self::Back => "icons/back.svg",
             Self::Play => "icons/play.svg",
             Self::Spinner => "icons/spinner.svg",
+            Self::Close => "icons/close.svg",
         }
     }
 }

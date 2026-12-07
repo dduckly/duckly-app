@@ -81,6 +81,71 @@ impl TextBuffer {
         self.cursor = self.text.len();
     }
 
+    /// Moves to the start of the word before the cursor (separators first, then the word).
+    pub fn word_left(&mut self) {
+        let before = self.text.get(..self.cursor).unwrap_or_default();
+        let mut index = self.cursor;
+        let mut chars = before.char_indices().rev().peekable();
+        while let Some(&(at, c)) = chars.peek() {
+            if is_word(c) {
+                break;
+            }
+            index = at;
+            chars.next();
+        }
+        while let Some(&(at, c)) = chars.peek() {
+            if !is_word(c) {
+                break;
+            }
+            index = at;
+            chars.next();
+        }
+        self.cursor = index;
+    }
+
+    /// Moves to the end of the word after the cursor.
+    pub fn word_right(&mut self) {
+        let after = self.text.get(self.cursor..).unwrap_or_default();
+        let mut index = self.cursor;
+        let mut chars = after.char_indices().peekable();
+        while let Some(&(at, c)) = chars.peek() {
+            if is_word(c) {
+                break;
+            }
+            index = self.cursor + at + c.len_utf8();
+            chars.next();
+        }
+        while let Some(&(at, c)) = chars.peek() {
+            if !is_word(c) {
+                break;
+            }
+            index = self.cursor + at + c.len_utf8();
+            chars.next();
+        }
+        self.cursor = index;
+    }
+
+    /// Deletes the word before the cursor. True if it changed.
+    pub fn delete_word_back(&mut self) -> bool {
+        let end = self.cursor;
+        self.word_left();
+        if self.cursor == end {
+            return false;
+        }
+        self.text.replace_range(self.cursor..end, "");
+        true
+    }
+
+    /// Deletes everything before the cursor. True if it changed.
+    pub fn delete_to_start(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        self.text.replace_range(..self.cursor, "");
+        self.cursor = 0;
+        true
+    }
+
     fn previous_boundary(&self) -> Option<usize> {
         self.text
             .get(..self.cursor)?
@@ -96,6 +161,11 @@ impl TextBuffer {
             .next()
             .map(|c| self.cursor + c.len_utf8())
     }
+}
+
+/// Letters, digits and `_` make words; everything else (`/`, `.`, `:`, space) separates.
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 #[cfg(test)]
@@ -140,6 +210,39 @@ mod tests {
         buffer.home();
         assert!(buffer.delete());
         assert_eq!(buffer.text(), "b");
+    }
+
+    #[test]
+    fn words_move_over_url_parts() {
+        let mut buffer = typed("https://addon.test/manifest.json");
+        buffer.word_left();
+        assert_eq!(buffer.split().1, "json");
+        buffer.word_left();
+        assert_eq!(buffer.split().1, "manifest.json");
+        buffer.word_right();
+        assert_eq!(buffer.split().0, "https://addon.test/manifest");
+        buffer.end();
+        buffer.word_right();
+        assert_eq!(buffer.split().1, "");
+    }
+
+    #[test]
+    fn deleting_a_word_keeps_the_separator_before_it() {
+        let mut buffer = typed("midnight harbor");
+        assert!(buffer.delete_word_back());
+        assert_eq!(buffer.text(), "midnight ");
+        assert!(buffer.delete_word_back());
+        assert_eq!(buffer.text(), "");
+        assert!(!buffer.delete_word_back());
+    }
+
+    #[test]
+    fn delete_to_start_keeps_what_is_after_the_cursor() {
+        let mut buffer = typed("abc");
+        buffer.left();
+        assert!(buffer.delete_to_start());
+        assert_eq!(buffer.split(), ("", "c"));
+        assert!(!buffer.delete_to_start());
     }
 
     #[test]

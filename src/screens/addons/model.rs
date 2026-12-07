@@ -388,12 +388,24 @@ impl AddonsModel {
             self.install = Install::Failed("Enter the address of an addon manifest.".to_owned());
             return Action::None;
         }
-        let url = url.to_owned();
+        let url = web_address(url, self.local);
         self.install = Install::Fetching;
         Action::Install {
             url,
             local: self.local,
         }
+    }
+}
+
+/// Install links shared as `stremio:` addresses point at the same manifest over the web:
+/// https, or http for an addon on this computer or the LAN. Anything else stays as typed.
+fn web_address(url: &str, local: bool) -> String {
+    match url.strip_prefix("stremio:") {
+        Some(rest) if rest.starts_with("//") => {
+            let scheme = if local { "http:" } else { "https:" };
+            format!("{scheme}{rest}")
+        }
+        _ => url.to_owned(),
     }
 }
 
@@ -491,6 +503,28 @@ mod tests {
             }
         );
         assert!(model.busy());
+    }
+
+    #[test]
+    fn stremio_links_become_web_addresses() {
+        let mut model = typed("stremio://addon.test/manifest.json");
+        assert_eq!(
+            model.update(Msg::Submit),
+            Action::Install {
+                url: "https://addon.test/manifest.json".to_owned(),
+                local: false,
+            }
+        );
+        let mut local = typed("stremio://192.168.1.5:7000/manifest.json");
+        local.update(Msg::ToggleLocal);
+        assert_eq!(
+            local.update(Msg::Submit),
+            Action::Install {
+                url: "http://192.168.1.5:7000/manifest.json".to_owned(),
+                local: true,
+            }
+        );
+        assert_eq!(web_address("stremio:odd", false), "stremio:odd");
     }
 
     #[test]

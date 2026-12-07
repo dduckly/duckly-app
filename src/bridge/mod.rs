@@ -10,10 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use duckly::model::{MediaRef, QueryId};
-use duckly::protocol::{Command, InstallPreview, View};
+use duckly::protocol::{Command, Event, InstallPreview, View};
 use duckly::{Engine, EngineHandle, Options, StartError, Subscription};
 use tokio::runtime::Runtime;
-use tokio::sync::watch;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{mpsc, watch};
 
 /// How long closing the app waits for the engine to stop.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
@@ -93,6 +94,32 @@ impl Bridge {
     /// Details of one title.
     pub fn meta(&self, media: MediaRef) -> ViewFeed {
         self.watch(move |handle| handle.meta(media))
+    }
+
+    /// One-off engine events (notices, addon warnings, …), in order.
+    pub fn events(&self) -> EventFeed {
+        let mut events = self.handle.events();
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::select! {
+                    () = tx.closed() => return,
+                    event = events.recv() => match event {
+                        Ok(event) => {
+                            if tx.send(event).is_err() {
+                                return;
+                            }
+                        }
+                        // Some events were missed while the UI was busy; keep going.
+                        Err(RecvError::Lagged(missed)) => {
+                            tracing::warn!(missed, "engine events were dropped");
+                        }
+                        Err(RecvError::Closed) => return,
+                    },
+                }
+            }
+        });
+        EventFeed { rx }
     }
 
     /// Fetches a manifest and returns what would be installed. Installs nothing.
@@ -196,6 +223,18 @@ async fn forward(mut subscription: Subscription, tx: watch::Sender<Option<Arc<Vi
                 None => return,
             },
         }
+    }
+}
+
+/// Engine events for the UI. Dropping it stops the forwarder.
+pub struct EventFeed {
+    rx: mpsc::UnboundedReceiver<Event>,
+}
+
+impl EventFeed {
+    /// Waits for the next event. `None` once the engine has stopped.
+    pub async fn next(&mut self) -> Option<Event> {
+        self.rx.recv().await
     }
 }
 

@@ -7,7 +7,7 @@ use gpui::{
     Subscription, Window, div, prelude::*, px, rgba,
 };
 
-use super::model::{AddonRow, AddonsModel, Install, Msg};
+use super::model::{AddonRow, AddonsModel, Install, Msg, scope_kinds, scope_label};
 use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button, chip};
@@ -105,7 +105,8 @@ impl Render for AddonsScreen {
         }
         for (index, row) in self.model.rows().iter().enumerate() {
             let removing = self.model.removing() == Some(&row.id);
-            page = page.child(addon_row(index, row, removing, cx));
+            let expanded = self.model.expanded() == Some(&row.id);
+            page = page.child(addon_row(index, row, removing, expanded, cx));
         }
         let dialog = match self.model.install() {
             Install::Preview(preview) => Some(preview_dialog(preview, false, cx)),
@@ -208,6 +209,7 @@ fn addon_row(
     index: usize,
     row: &AddonRow,
     removing: bool,
+    expanded: bool,
     cx: &mut Context<AddonsScreen>,
 ) -> impl IntoElement {
     let actions: Div = if removing {
@@ -247,15 +249,22 @@ fn addon_row(
                 .on_click(AddonsScreen::on(Msg::ToggleEnabled(index), cx)),
             )
             .child(
+                button(
+                    ("settings", index),
+                    if expanded { "Close" } else { "Settings" },
+                    Kind::Ghost,
+                )
+                .on_click(AddonsScreen::on(Msg::ToggleSettings(index), cx)),
+            )
+            .child(
                 button(("remove", index), "Remove", Kind::Ghost)
                     .on_click(AddonsScreen::on(Msg::AskRemove(index), cx)),
             )
     };
-    div()
+    let line = div()
         .flex()
         .items_center()
         .gap_4()
-        .max_w(px(760.))
         .p_4()
         .rounded(px(14.))
         .bg(theme::surface())
@@ -298,7 +307,92 @@ fn addon_row(
                 ),
         )
         .children(row.local.then(|| chip("local")))
-        .child(actions)
+        .child(actions);
+    let settings = expanded.then(|| settings_panel(index, row, cx));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .max_w(px(760.))
+        .child(line)
+        .children(settings)
+}
+
+/// Per-addon settings: refresh, which resources it may receive, and the file hash.
+fn settings_panel(index: usize, row: &AddonRow, cx: &mut Context<AddonsScreen>) -> Div {
+    let mut scopes = div().flex().flex_wrap().items_center().gap_2().child(
+        div()
+            .w(px(96.))
+            .flex_none()
+            .text_size(px(13.))
+            .text_color(theme::muted())
+            .child("Receives"),
+    );
+    for (position, kind) in scope_kinds().into_iter().enumerate() {
+        let allowed = row.allows(&kind);
+        let label = scope_label(&kind);
+        let kind_style = if allowed { Kind::Primary } else { Kind::Ghost };
+        scopes = scopes.child(
+            button(("scope", index * 8 + position), label, kind_style)
+                .on_click(AddonsScreen::on(Msg::ToggleScope(index, kind), cx)),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p_4()
+        .rounded(px(14.))
+        .bg(theme::surface())
+        .border_1()
+        .border_color(theme::border())
+        .child(scopes)
+        .child(
+            check_row(
+                ("hash", index),
+                row.send_video_hash,
+                "Send the video file hash: better subtitle matches, but it tells the addon which file you play",
+            )
+            .on_click(AddonsScreen::on(Msg::ToggleHash(index), cx)),
+        )
+        .child(
+            div().child(
+                button(("refresh", index), "Refresh manifest", Kind::Ghost)
+                    .on_click(AddonsScreen::on(Msg::Refresh(index), cx)),
+            ),
+        )
+}
+
+/// A checkbox with a label; the caller adds `.on_click(..)`.
+fn check_row(id: impl Into<gpui::ElementId>, checked: bool, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(theme::muted())
+        .child(
+            div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if checked {
+                    theme::accent()
+                } else {
+                    theme::border()
+                })
+                .when(checked, |mark| {
+                    mark.bg(theme::accent())
+                        .child(div().size(px(6.)).rounded_full().bg(theme::text()))
+                }),
+        )
+        .child(label)
 }
 
 fn danger_button(id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {

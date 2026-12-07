@@ -3,7 +3,7 @@
 //! Installing is two steps (spec section 5.1): the manifest is fetched and shown in a
 //! preview, and only an explicit Confirm installs it.
 
-use duckly::model::ProviderId;
+use duckly::model::{ProviderId, ResourceKind};
 use duckly::protocol::{AddonsView, Command, HealthState, InstallPreview};
 
 use crate::action::Action;
@@ -27,6 +27,55 @@ pub struct AddonRow {
     pub success_percent: u8,
     /// Smoothed latency in milliseconds.
     pub latency_ms: u64,
+    /// Resources it may receive requests for; `None` is all.
+    pub scopes: Option<Vec<ResourceKind>>,
+    /// May receive the video file hash (subtitle matching).
+    pub send_video_hash: bool,
+}
+
+impl AddonRow {
+    /// True when the addon may receive requests for `kind`.
+    pub fn allows(&self, kind: &ResourceKind) -> bool {
+        self.scopes.as_ref().is_none_or(|scopes| scopes.contains(kind))
+    }
+}
+
+/// The resources a user can allow or block per addon (decision 030 in the engine).
+pub fn scope_kinds() -> [ResourceKind; 4] {
+    [
+        ResourceKind::Catalog,
+        ResourceKind::Meta,
+        ResourceKind::Stream,
+        ResourceKind::Subtitles,
+    ]
+}
+
+/// Display name of a scope.
+pub fn scope_label(kind: &ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::Catalog => "Catalogs",
+        ResourceKind::Meta => "Details",
+        ResourceKind::Stream => "Streams",
+        ResourceKind::Subtitles => "Subtitles",
+        _ => "Other",
+    }
+}
+
+/// `current` with `kind` switched. Allowing everything again gives `None`.
+fn toggled(current: Option<&Vec<ResourceKind>>, kind: ResourceKind) -> Option<Vec<ResourceKind>> {
+    let all = scope_kinds();
+    let mut list: Vec<ResourceKind> = current.cloned().unwrap_or_else(|| all.to_vec());
+    match list.iter().position(|item| *item == kind) {
+        Some(index) => {
+            list.remove(index);
+        }
+        None => list.push(kind),
+    }
+    if list.len() == all.len() && all.iter().all(|item| list.contains(item)) {
+        return None;
+    }
+    list.sort_by_key(|item| all.iter().position(|a| a == item).unwrap_or(all.len()));
+    Some(list)
 }
 
 /// Where the install flow is.
@@ -72,6 +121,14 @@ pub enum Msg {
     ConfirmRemove,
     /// The user kept the addon.
     CancelRemove,
+    /// Open or close the settings of a row.
+    ToggleSettings(usize),
+    /// Fetch the manifest of a row again.
+    Refresh(usize),
+    /// Allow or block one resource for a row.
+    ToggleScope(usize, ResourceKind),
+    /// Allow or stop sending the video file hash to a row.
+    ToggleHash(usize),
 }
 
 /// State of the addons screen.
@@ -82,13 +139,18 @@ pub struct AddonsModel {
     local: bool,
     install: Install,
     removing: Option<ProviderId>,
+    expanded: Option<ProviderId>,
 }
 
 impl AddonsModel {
     /// Takes a new snapshot from the engine. The install flow is left alone.
     /// Returns false when nothing visible changed, so the view can skip a redraw.
     pub fn apply(&mut self, view: &AddonsView) -> bool {
-        let before = (self.rows.clone(), self.removing.clone());
+        let before = (
+            self.rows.clone(),
+            self.removing.clone(),
+            self.expanded.clone(),
+        );
         self.rows = view
             .providers
             .iter()
@@ -101,13 +163,18 @@ impl AddonsModel {
                 health: addon.health.state,
                 success_percent: addon.health.success_percent,
                 latency_ms: u64::try_from(addon.health.latency.as_millis()).unwrap_or(u64::MAX),
+                scopes: addon.scopes.clone(),
+                send_video_hash: addon.send_video_hash,
             })
             .collect();
         let still_there = |id: &ProviderId| self.rows.iter().any(|row| &row.id == id);
         if !self.removing.as_ref().is_some_and(still_there) {
             self.removing = None;
         }
-        before.0 != self.rows || before.1 != self.removing
+        if !self.expanded.as_ref().is_some_and(still_there) {
+            self.expanded = None;
+        }
+        before.0 != self.rows || before.1 != self.removing || before.2 != self.expanded
     }
 
     /// Installed addons in priority order.
@@ -138,6 +205,11 @@ impl AddonsModel {
     /// The addon waiting for "really remove?".
     pub fn removing(&self) -> Option<&ProviderId> {
         self.removing.as_ref()
+    }
+
+    /// The addon whose settings are open.
+    pub fn expanded(&self) -> Option<&ProviderId> {
+        self.expanded.as_ref()
     }
 
     /// True while the engine works on an install; the form is locked.
@@ -211,6 +283,26 @@ impl AddonsModel {
                 self.removing = None;
                 Action::None
             }
+            Msg::ToggleSettings(index) => {
+                let id = self.rows.get(index).map(|row| row.id.clone());
+                self.expanded = if self.expanded == id { None } else { id };
+                Action::None
+            }
+            Msg::Refresh(index) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Dispatch(Command::RefreshAddon(row.id.clone()))
+            }),
+            Msg::ToggleScope(index, kind) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Dispatch(Command::SetAddonScopes {
+                    provider: row.id.clone(),
+                    scopes: toggled(row.scopes.as_ref(), kind),
+                })
+            }),
+            Msg::ToggleHash(index) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Dispatch(Command::SetSendVideoHash {
+                    provider: row.id.clone(),
+                    allowed: !row.send_video_hash,
+                })
+            }),
         }
     }
 
@@ -426,6 +518,67 @@ mod tests {
         model.update(Msg::AskRemove(0));
         model.update(Msg::CancelRemove);
         assert_eq!(model.update(Msg::ConfirmRemove), Action::None);
+    }
+
+    #[test]
+    fn settings_open_and_close() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("one", true)]));
+        model.update(Msg::ToggleSettings(0));
+        assert_eq!(model.expanded(), Some(&ProviderId::new("id:one")));
+        model.update(Msg::ToggleSettings(0));
+        assert_eq!(model.expanded(), None);
+    }
+
+    #[test]
+    fn refresh_asks_the_engine() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("one", true)]));
+        assert_eq!(
+            model.update(Msg::Refresh(0)),
+            Action::Dispatch(Command::RefreshAddon(ProviderId::new("id:one")))
+        );
+    }
+
+    #[test]
+    fn blocking_a_scope_lists_the_rest_and_allowing_it_again_gives_none() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("one", true)]));
+        assert_eq!(
+            model.update(Msg::ToggleScope(0, ResourceKind::Stream)),
+            Action::Dispatch(Command::SetAddonScopes {
+                provider: ProviderId::new("id:one"),
+                scopes: Some(vec![
+                    ResourceKind::Catalog,
+                    ResourceKind::Meta,
+                    ResourceKind::Subtitles
+                ]),
+            })
+        );
+        let mut narrowed = addon("one", true);
+        narrowed.scopes = Some(vec![ResourceKind::Catalog, ResourceKind::Meta, ResourceKind::Subtitles]);
+        model.apply(&view(vec![narrowed]));
+        assert!(!model.rows()[0].allows(&ResourceKind::Stream));
+        assert_eq!(
+            model.update(Msg::ToggleScope(0, ResourceKind::Stream)),
+            Action::Dispatch(Command::SetAddonScopes {
+                provider: ProviderId::new("id:one"),
+                scopes: None,
+            })
+        );
+    }
+
+    #[test]
+    fn the_hash_toggle_sends_the_opposite() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("one", true)]));
+        assert_eq!(
+            model.update(Msg::ToggleHash(0)),
+            Action::Dispatch(Command::SetSendVideoHash {
+                provider: ProviderId::new("id:one"),
+                allowed: true,
+            })
+        );
     }
 
     #[test]

@@ -2,9 +2,10 @@
 //! It executes the `Action`s the screens return and feeds them engine views.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use duckly::model::{MediaRef, ProviderId, QueryId};
-use duckly::protocol::{AddonsView, Command, InstallPreview, View};
+use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
     WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
@@ -19,9 +20,13 @@ use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::search::SearchScreen;
 use crate::theme;
+use crate::toasts::{self, Severity, Toast, ToastQueue};
 use crate::widgets::button::{Kind, icon_button};
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::notice::notice;
+
+/// How long a toast stays.
+const TOAST_TIME: Duration = Duration::from_secs(6);
 
 /// Where the screens get their data from.
 pub enum Boot {
@@ -56,6 +61,8 @@ pub struct Root {
     home: Entity<HomeScreen>,
     addons: Entity<AddonsScreen>,
     search: Entity<SearchScreen>,
+    /// Notices in the corner.
+    toasts: ToastQueue,
     /// The live search. Replacing or dropping it cancels the engine query.
     search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
@@ -97,6 +104,14 @@ impl Root {
             let home_feed = bridge.home();
             home_query = Some(home_feed.query());
             feeds.push(pump(home_feed, cx, apply_home));
+            let mut events = bridge.events();
+            feeds.push(cx.spawn(async move |this, cx| {
+                while let Some(event) = events.next().await {
+                    if this.update(cx, |root, cx| root.on_event(&event, cx)).is_err() {
+                        break;
+                    }
+                }
+            }));
         }
         let start = if demo { Route::Home } else { Route::Addons };
         let mut root = Self {
@@ -111,6 +126,7 @@ impl Root {
             addons,
             search,
             search_feed: None,
+            toasts: ToastQueue::default(),
             detail: None,
             _feeds: feeds,
             _subscriptions: vec![home_subscription, addons_subscription, search_subscription],
@@ -141,8 +157,7 @@ impl Root {
         self.search_feed = None;
         if self.demo {
             let view = demo::search(&text);
-            self.search
-                .update(cx, |screen, cx| screen.apply(&view, cx));
+            self.search.update(cx, |screen, cx| screen.apply(&view, cx));
         } else if let Some(bridge) = &self.bridge {
             let feed = bridge.search(text);
             self.search_feed = Some(pump(feed, cx, apply_search));
@@ -166,7 +181,13 @@ impl Root {
             Action::ClearSearch => self.search_feed = None,
             Action::LoadMoreRow(row) => {
                 if let Some(id) = self.home_query {
-                    self.dispatch(Command::LoadMore { id, shelf: Some(row) }, cx);
+                    self.dispatch(
+                        Command::LoadMore {
+                            id,
+                            shelf: Some(row),
+                        },
+                        cx,
+                    );
                 }
             }
         }
@@ -219,16 +240,85 @@ impl Root {
 
     fn dispatch(&mut self, command: Command, cx: &mut Context<Self>) {
         let Some(bridge) = &self.bridge else {
-            tracing::warn!("{}", self.offline_reason());
+            let reason = if self.demo {
+                "Not available in demo mode.".to_owned()
+            } else {
+                self.offline_reason()
+            };
+            self.toast(Toast::new(Severity::Warning, reason), cx);
             return;
         };
         let pending = bridge.dispatch(command);
-        cx.spawn(async move |_this, _cx| {
+        cx.spawn(async move |this, cx| {
             if let Err(error) = pending.await {
-                tracing::warn!(%error, "command failed");
+                let _ = this.update(cx, |root, cx| {
+                    root.toast(Toast::new(Severity::Error, error), cx);
+                });
             }
         })
         .detach();
+    }
+
+    /// Shows a toast and removes it after `TOAST_TIME`.
+    fn toast(&mut self, toast: Toast, cx: &mut Context<Self>) {
+        let id = self.toasts.push(toast);
+        cx.notify();
+        let timer = cx.background_executor().timer(TOAST_TIME);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |root, cx| {
+                if root.toasts.dismiss(id) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn on_event(&mut self, event: &Event, cx: &mut Context<Self>) {
+        if let Some(toast) = toasts::from_event(event, &self.names) {
+            self.toast(toast, cx);
+        }
+    }
+
+    fn toast_stack(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut stack = div()
+            .absolute()
+            .bottom(px(20.))
+            .right(px(20.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(360.));
+        for (id, toast) in self.toasts.items() {
+            let id = *id;
+            let color = match toast.severity {
+                Severity::Info => theme::accent(),
+                Severity::Warning => theme::warn(),
+                Severity::Error => theme::danger(),
+            };
+            stack = stack.child(
+                div()
+                    .id(("toast", usize::try_from(id).unwrap_or(usize::MAX)))
+                    .flex()
+                    .items_start()
+                    .gap_3()
+                    .p_3()
+                    .rounded(px(12.))
+                    .bg(theme::surface_hi())
+                    .border_1()
+                    .border_color(theme::border())
+                    .cursor_pointer()
+                    .child(div().w(px(4.)).h(px(18.)).flex_none().rounded_full().bg(color))
+                    .child(div().flex_1().text_size(px(13.)).child(toast.text.clone()))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        if this.toasts.dismiss(id) {
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        stack
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -382,28 +472,28 @@ impl Root {
         .child(div().flex_1())
         .when(!on_search, |bar| {
             bar.child(
-            div()
-                .id("search-pill")
-                .flex()
-                .items_center()
-                .gap_2()
-                .w(px(320.))
-                .h(px(36.))
-                .px_4()
-                .rounded_full()
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::border())
-                .text_size(px(13.))
-                .text_color(theme::muted())
-                .cursor_pointer()
-                .hover(|style| style.border_color(theme::accent()))
-                .child(icon(Icon::Search, 16., theme::muted()))
-                .child("Search titles")
-                .on_click(cx.listener(|this, _event, window, cx| {
-                    this.go(Route::Search, cx);
-                    this.focus_search(window, cx);
-                })),
+                div()
+                    .id("search-pill")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w(px(320.))
+                    .h(px(36.))
+                    .px_4()
+                    .rounded_full()
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::border())
+                    .text_size(px(13.))
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(theme::accent()))
+                    .child(icon(Icon::Search, 16., theme::muted()))
+                    .child("Search titles")
+                    .on_click(cx.listener(|this, _event, window, cx| {
+                        this.go(Route::Search, cx);
+                        this.focus_search(window, cx);
+                    })),
             )
         })
     }
@@ -429,7 +519,9 @@ impl Render for Root {
                 theme::danger(),
             ))
         });
+        let toasts = self.toast_stack(cx);
         div()
+            .relative()
             .size_full()
             .flex()
             .bg(theme::bg())
@@ -453,6 +545,7 @@ impl Render for Root {
                             .child(self.content()),
                     ),
             )
+            .child(toasts)
     }
 }
 

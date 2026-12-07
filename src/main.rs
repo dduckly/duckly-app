@@ -14,6 +14,7 @@ mod outcomes;
 mod root;
 mod screens;
 mod theme;
+mod toasts;
 mod widgets;
 
 use gpui::{
@@ -54,7 +55,9 @@ fn main() {
                 window_min_size: Some(size(px(960.), px(600.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Duckly".into()),
-                    appears_transparent: true,
+                    // macOS draws the traffic lights over our sidebar. Elsewhere a
+                    // transparent title bar would hide the close/minimize buttons.
+                    appears_transparent: cfg!(target_os = "macos"),
                     traffic_light_position: Some(point(px(18.), px(20.))),
                 }),
                 ..Default::default()

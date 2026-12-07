@@ -128,28 +128,31 @@ pub struct HomeModel {
     limits: HashMap<(String, String), usize>,
     /// Addon names by id, for row headers and failure messages.
     names: BTreeMap<ProviderId, String>,
-    /// The latest snapshot, to rebuild the rows when names arrive.
-    last: Option<HomeView>,
 }
 
 impl HomeModel {
     /// Takes a new snapshot from the engine. Returns false when nothing visible changed,
     /// so the view can skip a redraw.
     pub fn apply(&mut self, view: &HomeView) -> bool {
-        self.last = Some(view.clone());
         self.rebuild(view)
     }
 
-    /// Which addon is called what. Returns true when the rows changed.
+    /// Which addon is called what. Renames the rows in place; no snapshot is kept for
+    /// this, so a large home view is never copied. Returns true when the rows changed.
     pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) -> bool {
         if names == self.names {
             return false;
         }
         self.names = names;
-        match self.last.clone() {
-            Some(view) => self.rebuild(&view),
-            None => false,
+        let mut changed = false;
+        for row in &mut self.rows {
+            let source = name_of(&self.names, &row.provider);
+            if source != row.source {
+                row.source = source;
+                changed = true;
+            }
         }
+        changed
     }
 
     fn rebuild(&mut self, view: &HomeView) -> bool {
@@ -216,6 +219,14 @@ impl HomeModel {
     }
 }
 
+/// The addon's name, or its id while the name is unknown.
+fn name_of(names: &BTreeMap<ProviderId, String>, provider: &ProviderId) -> String {
+    names
+        .get(provider)
+        .cloned()
+        .unwrap_or_else(|| provider.to_string())
+}
+
 fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
     let state = match &shelf.state {
         Loadable::Idle | Loadable::Loading => RowState::Loading,
@@ -234,10 +245,7 @@ fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
     };
     Row {
         title: format!("{} · {}", shelf.title, shelf.content_type),
-        source: names
-            .get(&shelf.provider)
-            .cloned()
-            .unwrap_or_else(|| shelf.provider.to_string()),
+        source: name_of(names, &shelf.provider),
         provider: shelf.provider.clone(),
         state,
         limit: ROW_LIMIT,

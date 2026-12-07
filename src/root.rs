@@ -7,8 +7,9 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription,
-    Task, Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
+    StyleRefinement, Subscription, Task, Window, WindowControlArea, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;
@@ -629,15 +630,15 @@ impl Root {
 
     fn content(&self) -> AnyElement {
         match self.nav.current() {
-            Route::Home => self.home.clone().into_any_element(),
-            Route::Addons => self.addons.clone().into_any_element(),
-            Route::Search => self.search.clone().into_any_element(),
+            Route::Home => cached(&self.home),
+            Route::Addons => cached(&self.addons),
+            Route::Search => cached(&self.search),
             Route::Detail(_) => match &self.detail {
-                Some(slot) => slot.screen.clone().into_any_element(),
+                Some(slot) => cached(&slot.screen),
                 None => div().into_any_element(),
             },
             Route::Streams { .. } => match &self.streams {
-                Some(slot) => slot.screen.clone().into_any_element(),
+                Some(slot) => cached(&slot.screen),
                 None => div().into_any_element(),
             },
         }
@@ -686,6 +687,21 @@ impl Render for Root {
             )
             .child(toasts)
     }
+}
+
+/// A screen as a cached view: its subtree is reused from the last frame unless the screen
+/// itself called `notify`. A toast, a timer or a hover elsewhere then no longer rebuilds
+/// hundreds of poster cards.
+fn cached<V: Render>(screen: &Entity<V>) -> AnyElement {
+    AnyView::from(screen.clone())
+        .cached(
+            StyleRefinement::default()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0(),
+        )
+        .into_any_element()
 }
 
 /// Runs a GPUI task that hands every view of `feed` to `apply`. Dropping the task drops the

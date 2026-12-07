@@ -7,8 +7,8 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription, Task,
-    Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription,
+    Task, Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;
@@ -315,7 +315,9 @@ impl Root {
         }
     }
 
-    fn toast_stack(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Returns a concrete `Div`: with `impl IntoElement` (Rust 2024 capture rules) the
+    /// result would keep `cx` borrowed while the rest of `render` still needs it.
+    fn toast_stack(&self, cx: &mut Context<Self>) -> Div {
         let mut stack = div()
             .absolute()
             .bottom(px(20.))

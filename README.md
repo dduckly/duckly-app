@@ -25,7 +25,7 @@ Addons screen; nothing is installed until you confirm the preview.
 | macOS | Windows / Linux | |
 |---|---|---|
 | ⌘F | Ctrl+F | Search |
-| Esc, ⌘[ | Esc, Alt+← | Back |
+| Esc, ⌘[, mouse back button | Esc, Alt+←, mouse back button | Back |
 | ⌘R | Ctrl+R, F5 | Reload the screen |
 | ⌘Q | Ctrl+Q | Quit |
 

@@ -8,8 +8,8 @@ use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, Render, StyleRefinement, Subscription, Task, Window, WindowControlArea, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    IntoElement, MouseButton, NavigationDirection, Render, StyleRefinement, Subscription, Task,
+    Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;
@@ -700,6 +700,11 @@ impl Render for Root {
             }))
             .on_action(cx.listener(|this, _: &GoBack, _window, cx| this.back(cx)))
             .on_action(cx.listener(|this, _: &Refresh, _window, cx| this.reload(cx)))
+            // The mouse's side "back" button.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _event, _window, cx| this.back(cx)),
+            )
             .relative()
             .size_full()
             .flex()

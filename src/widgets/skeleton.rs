@@ -92,16 +92,19 @@ pub fn poster_grid(id: impl Into<ElementId>, count: usize) -> impl IntoElement {
 pub fn rows(id: impl Into<ElementId>, count: usize, height: f32) -> impl IntoElement {
     pulse(
         id,
-        div().flex().flex_col().gap_2().max_w(px(900.)).children(
-            (0..count).map(move |_| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .max_w(px(900.))
+            .children((0..count).map(move |_| {
                 div()
                     .h(px(height))
                     .rounded(px(14.))
                     .bg(theme::surface())
                     .border_1()
                     .border_color(theme::border())
-            }),
-        ),
+            })),
     )
 }
 

@@ -14,8 +14,8 @@ use crate::action::Action;
 use crate::navigator::Route;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
-use crate::widgets::notice::notice;
 use crate::widgets::icon::spinner;
+use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
 
@@ -195,9 +195,8 @@ fn render_row(
                 theme::danger(),
             ))
             .child(
-                button(("retry-row", index), "Try again", Kind::Ghost).on_click(cx.listener(
-                    |_this, _event, _window, cx| cx.emit(Action::Reload),
-                )),
+                button(("retry-row", index), "Try again", Kind::Ghost)
+                    .on_click(cx.listener(|_this, _event, _window, cx| cx.emit(Action::Reload))),
             )
             .into_any_element(),
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),

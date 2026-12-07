@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::SearchView;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, ScrollHandle,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
@@ -14,8 +15,8 @@ use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
-use crate::widgets::skeleton;
 use crate::widgets::poster;
+use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 use crate::widgets::text_input::{InputEvent, TextInput};
 

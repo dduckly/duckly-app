@@ -670,7 +670,11 @@ mod tests {
     #[test]
     fn moving_sends_the_whole_new_order() {
         let mut model = AddonsModel::default();
-        model.apply(&view(vec![addon("a", true), addon("b", true), addon("c", true)]));
+        model.apply(&view(vec![
+            addon("a", true),
+            addon("b", true),
+            addon("c", true),
+        ]));
         let ids = |names: &[&str]| -> Vec<ProviderId> {
             names
                 .iter()

@@ -295,7 +295,11 @@ fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
         ),
     };
     Row {
-        title: format!("{} · {}", shelf.title, type_label(shelf.content_type.as_str())),
+        title: format!(
+            "{} · {}",
+            shelf.title,
+            type_label(shelf.content_type.as_str())
+        ),
         source: name_of(names, &shelf.provider),
         provider: shelf.provider.clone(),
         state,

@@ -11,8 +11,8 @@ use super::model::{AddonRow, AddonsModel, Install, Msg, scope_kinds, scope_label
 use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button, chip, loading_button};
-use crate::widgets::skeleton;
 use crate::widgets::notice::notice;
+use crate::widgets::skeleton;
 use crate::widgets::text_input::{InputEvent, TextInput};
 
 /// The addons screen entity.
@@ -331,12 +331,7 @@ fn addon_row(
 }
 
 /// Per-addon settings: refresh, which resources it may receive, and the file hash.
-fn settings_panel(
-    index: usize,
-    row: &AddonRow,
-    last: bool,
-    cx: &mut Context<AddonsScreen>,
-) -> Div {
+fn settings_panel(index: usize, row: &AddonRow, last: bool, cx: &mut Context<AddonsScreen>) -> Div {
     let up = if index == 0 {
         button(("up", index), "Move up", Kind::Disabled)
     } else {

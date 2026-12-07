@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::MetaView;
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window, div, hsla, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window,
+    div, hsla, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, Episode, Msg, State};
@@ -76,9 +77,12 @@ impl Render for DetailScreen {
             .flex()
             .flex_col();
         match self.model.state() {
-            State::Loading => page
-                .child(skeleton::hero("detail-sk"))
-                .child(div().px_8().pt_10().child(status_list(self.model.statuses()))),
+            State::Loading => page.child(skeleton::hero("detail-sk")).child(
+                div()
+                    .px_8()
+                    .pt_10()
+                    .child(status_list(self.model.statuses())),
+            ),
             State::Failed(text) => page
                 .child(padded(notice(
                     format!("Could not load the details: {text}"),
@@ -213,13 +217,19 @@ fn body(
         }
         let hidden = model.hidden_episodes();
         if hidden > 0 {
-            list = list.child(div().pt_2().child(
-                button("more-episodes", format!("Show {hidden} more episodes"), Kind::Ghost)
+            list = list.child(
+                div().pt_2().child(
+                    button(
+                        "more-episodes",
+                        format!("Show {hidden} more episodes"),
+                        Kind::Ghost,
+                    )
                     .on_click(cx.listener(|this, _event, _window, cx| {
                         this.model.update(Msg::MoreEpisodes);
                         cx.notify();
                     })),
-            ));
+                ),
+            );
         }
         body = body.child(chips).child(list);
     }

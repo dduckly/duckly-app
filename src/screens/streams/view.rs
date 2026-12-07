@@ -14,8 +14,8 @@ use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button, chip, icon_button, loading_button};
 use crate::widgets::icon::{Icon, spinner};
-use crate::widgets::skeleton;
 use crate::widgets::notice::notice;
+use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 
 /// The streams screen entity for one video.
@@ -112,12 +112,13 @@ impl Render for StreamsScreen {
                     ),
             )
             .children(
-                (!self.model.items().is_empty() && !matches!(self.model.play(), Play::Preparing(_)))
-                    .then(|| {
-                        icon_button("play-best", Icon::Play, "Play best", Kind::Primary).on_click(
-                            cx.listener(|this, _event, _window, cx| this.send(Msg::Play(0), cx)),
-                        )
-                    }),
+                (!self.model.items().is_empty()
+                    && !matches!(self.model.play(), Play::Preparing(_)))
+                .then(|| {
+                    icon_button("play-best", Icon::Play, "Play best", Kind::Primary).on_click(
+                        cx.listener(|this, _event, _window, cx| this.send(Msg::Play(0), cx)),
+                    )
+                }),
             )
             .children(self.model.complete().then(|| {
                 button("retry", "Refresh", Kind::Ghost)

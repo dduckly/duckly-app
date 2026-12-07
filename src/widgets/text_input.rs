@@ -76,8 +76,8 @@ impl TextInput {
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.platform || keystroke.modifiers.control;
         // Word steps: Option on macOS, Ctrl elsewhere.
-        let word = keystroke.modifiers.alt
-            || (keystroke.modifiers.control && !cfg!(target_os = "macos"));
+        let word =
+            keystroke.modifiers.alt || (keystroke.modifiers.control && !cfg!(target_os = "macos"));
         let line = keystroke.modifiers.platform;
         let changed = match keystroke.key.as_str() {
             "enter" => {

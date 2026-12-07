@@ -7,9 +7,9 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
-    StyleRefinement, Subscription, Task, Window, WindowControlArea, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    Animation, AnimationExt, AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight,
+    IntoElement, Render, StyleRefinement, Subscription, Task, Window, WindowControlArea, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;

@@ -233,14 +233,26 @@ pub fn streams(video: &VideoRef) -> StreamsView {
         demo_stream(
             video,
             1,
-            demo_attrs(Resolution::P1080, Codec::H264, None, SourceKind::BluRay, 2_400_000_000),
+            demo_attrs(
+                Resolution::P1080,
+                Codec::H264,
+                None,
+                SourceKind::BluRay,
+                2_400_000_000,
+            ),
             None,
             None,
         ),
         demo_stream(
             video,
             2,
-            demo_attrs(Resolution::P720, Codec::H264, None, SourceKind::WebRip, 900_000_000),
+            demo_attrs(
+                Resolution::P720,
+                Codec::H264,
+                None,
+                SourceKind::WebRip,
+                900_000_000,
+            ),
             None,
             None,
         ),

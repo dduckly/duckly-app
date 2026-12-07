@@ -36,7 +36,9 @@ pub struct AddonRow {
 impl AddonRow {
     /// True when the addon may receive requests for `kind`.
     pub fn allows(&self, kind: &ResourceKind) -> bool {
-        self.scopes.as_ref().is_none_or(|scopes| scopes.contains(kind))
+        self.scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.contains(kind))
     }
 }
 
@@ -587,8 +589,10 @@ mod tests {
         });
         assert_eq!(
             model.overlap(),
-            ["Alpha and Beta both serve movie streams for ids starting with tt. \
-              Switching one off avoids duplicate results."]
+            [
+                "Alpha and Beta both serve movie streams for ids starting with tt. \
+              Switching one off avoids duplicate results."
+            ]
         );
     }
 
@@ -628,7 +632,11 @@ mod tests {
             })
         );
         let mut narrowed = addon("one", true);
-        narrowed.scopes = Some(vec![ResourceKind::Catalog, ResourceKind::Meta, ResourceKind::Subtitles]);
+        narrowed.scopes = Some(vec![
+            ResourceKind::Catalog,
+            ResourceKind::Meta,
+            ResourceKind::Subtitles,
+        ]);
         model.apply(&view(vec![narrowed]));
         assert!(!model.rows()[0].allows(&ResourceKind::Stream));
         assert_eq!(

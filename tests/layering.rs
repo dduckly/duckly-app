@@ -229,7 +229,15 @@ fn only_allowlisted_crates_are_dependencies() -> Result<()> {
 #[test]
 fn only_the_player_starts_processes_and_never_a_shell() -> Result<()> {
     // Spec sections 7 and 10: argument vector, no shell.
-    const SHELLS: &[&str] = &["\"sh\"", "\"bash\"", "\"zsh\"", "\"cmd\"", "\"powershell\"", "\"-c\"", "\"/C\""];
+    const SHELLS: &[&str] = &[
+        "\"sh\"",
+        "\"bash\"",
+        "\"zsh\"",
+        "\"cmd\"",
+        "\"powershell\"",
+        "\"-c\"",
+        "\"/C\"",
+    ];
     for path in sources()? {
         let name = relative(&path);
         for line in shipped_code(&path)? {
@@ -269,7 +277,10 @@ fn no_addon_or_content_url_is_built_in() -> Result<()> {
         let name = relative(&path);
         for line in shipped_code(&path)? {
             if line.contains("://") {
-                assert!(line.contains(".invalid"), "{name} has a built-in URL: {line}");
+                assert!(
+                    line.contains(".invalid"),
+                    "{name} has a built-in URL: {line}"
+                );
             }
         }
     }
@@ -281,7 +292,10 @@ fn every_icon_file_is_bundled() -> Result<()> {
     let assets = fs::read_to_string(Path::new(ROOT).join("src/assets.rs"))?;
     for entry in fs::read_dir(Path::new(ROOT).join("assets/icons"))? {
         let path = entry?.path();
-        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         assert!(
             assets.contains(&format!("assets/icons/{file}")),
             "{file} is not in src/assets.rs"

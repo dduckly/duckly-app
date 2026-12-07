@@ -106,7 +106,11 @@ impl Render for AddonsScreen {
             page = page.child(first_run());
         }
         for warning in self.model.overlap() {
-            page = page.child(div().max_w(px(760.)).child(notice(warning.clone(), theme::warn())));
+            page = page.child(
+                div()
+                    .max_w(px(760.))
+                    .child(notice(warning.clone(), theme::warn())),
+            );
         }
         for (index, row) in self.model.rows().iter().enumerate() {
             let removing = self.model.removing() == Some(&row.id);

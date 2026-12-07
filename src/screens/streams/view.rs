@@ -157,11 +157,18 @@ impl Render for StreamsScreen {
             } else {
                 format!("Show {hidden} unsupported")
             };
-            page = page.child(div().child(button("toggle-unsupported", label, Kind::Ghost).on_click(
-                cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleUnsupported, cx)),
-            )));
+            page = page.child(div().child(
+                button("toggle-unsupported", label, Kind::Ghost).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleUnsupported, cx)),
+                ),
+            ));
             if showing {
-                let mut rows = div().flex().flex_col().gap_2().max_w(px(900.)).opacity(0.75);
+                let mut rows = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .max_w(px(900.))
+                    .opacity(0.75);
                 for row in self.model.unsupported() {
                     rows = rows.child(stream_row(row));
                 }
@@ -174,10 +181,12 @@ impl Render for StreamsScreen {
 
 /// One stream line without its button; the caller appends Play for playable ones.
 fn stream_row(row: &StreamRow) -> Div {
-    let reason = row
-        .unsupported
-        .as_ref()
-        .map(|text| div().text_size(px(12.)).text_color(theme::warn()).child(text.clone()));
+    let reason = row.unsupported.as_ref().map(|text| {
+        div()
+            .text_size(px(12.))
+            .text_color(theme::warn())
+            .child(text.clone())
+    });
     let reasons = (!row.reasons.is_empty()).then(|| {
         div()
             .text_size(px(11.))
@@ -269,9 +278,9 @@ fn why_panel(why: &Why, cx: &mut Context<StreamsScreen>) -> Option<Div> {
                             .text_color(theme::muted())
                             .child("WHY THESE STREAMS"),
                     )
-                    .child(button("close-why", "Close", Kind::Ghost).on_click(cx.listener(
-                        |this, _event, _window, cx| this.send(Msg::CloseWhy, cx),
-                    ))),
+                    .child(button("close-why", "Close", Kind::Ghost).on_click(
+                        cx.listener(|this, _event, _window, cx| this.send(Msg::CloseWhy, cx)),
+                    )),
             )
             .child(div().text_size(px(13.)).child(text)),
     )

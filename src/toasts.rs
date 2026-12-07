@@ -135,7 +135,10 @@ mod tests {
             errors: Vec::new(),
             warnings: Vec::new(),
         };
-        assert_eq!(from_event(&Event::InstallPreview(preview), &BTreeMap::new()), None);
+        assert_eq!(
+            from_event(&Event::InstallPreview(preview), &BTreeMap::new()),
+            None
+        );
     }
 
     #[test]

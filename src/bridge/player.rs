@@ -66,7 +66,11 @@ pub fn choose(installed: &Installed, needs_headers: bool) -> Player {
 }
 
 /// The process that plays `url` in `player`, sending `headers` where the player can.
-pub fn plan(player: &Player, url: &Url, headers: &[(String, String)]) -> Result<LaunchPlan, String> {
+pub fn plan(
+    player: &Player,
+    url: &Url,
+    headers: &[(String, String)],
+) -> Result<LaunchPlan, String> {
     check_scheme(url)?;
     let link = url.as_str().to_owned();
     let dropped = |name: &str| {
@@ -170,7 +174,10 @@ fn run(launch: &LaunchPlan) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("could not start {}: {error}", launch.name))?;
-    tracing::info!(player = launch.name, "handed a stream to an external player");
+    tracing::info!(
+        player = launch.name,
+        "handed a stream to an external player"
+    );
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -188,7 +195,11 @@ fn detect() -> Installed {
         .into_iter()
         .flatten()
         .any(|path| path.is_dir());
-    let exe = if cfg!(target_os = "windows") { "mpv.exe" } else { "mpv" };
+    let exe = if cfg!(target_os = "windows") {
+        "mpv.exe"
+    } else {
+        "mpv"
+    };
     let from_path: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
@@ -231,10 +242,16 @@ mod tests {
     #[test]
     fn the_order_is_iina_then_mpv_then_the_default() {
         let mpv = Some(PathBuf::from("/bin/mpv"));
-        let both = Installed { iina: true, mpv: mpv.clone() };
+        let both = Installed {
+            iina: true,
+            mpv: mpv.clone(),
+        };
         let only_mpv = Installed { iina: false, mpv };
         assert_eq!(choose(&both, false), Player::Iina);
-        assert_eq!(choose(&only_mpv, false), Player::Mpv(PathBuf::from("/bin/mpv")));
+        assert_eq!(
+            choose(&only_mpv, false),
+            Player::Mpv(PathBuf::from("/bin/mpv"))
+        );
         assert_eq!(choose(&Installed::default(), false), Player::SystemDefault);
     }
 
@@ -245,7 +262,10 @@ mod tests {
             mpv: Some(PathBuf::from("/bin/mpv")),
         };
         assert_eq!(choose(&both, true), Player::Mpv(PathBuf::from("/bin/mpv")));
-        let only_iina = Installed { iina: true, mpv: None };
+        let only_iina = Installed {
+            iina: true,
+            mpv: None,
+        };
         assert_eq!(choose(&only_iina, true), Player::Iina);
     }
 

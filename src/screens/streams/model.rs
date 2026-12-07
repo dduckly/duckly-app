@@ -419,7 +419,11 @@ mod tests {
         }
     }
 
-    fn view(items: Vec<RankedStream>, unsupported: Vec<RankedStream>, complete: bool) -> StreamsView {
+    fn view(
+        items: Vec<RankedStream>,
+        unsupported: Vec<RankedStream>,
+        complete: bool,
+    ) -> StreamsView {
         StreamsView {
             items,
             unsupported,

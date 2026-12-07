@@ -7,9 +7,8 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription,
-    Task, Window,
-    WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription, Task,
+    Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;
@@ -123,7 +122,10 @@ impl Root {
             let mut events = bridge.events();
             feeds.push(cx.spawn(async move |this, cx| {
                 while let Some(event) = events.next().await {
-                    if this.update(cx, |root, cx| root.on_event(&event, cx)).is_err() {
+                    if this
+                        .update(cx, |root, cx| root.on_event(&event, cx))
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -341,7 +343,14 @@ impl Root {
                     .border_1()
                     .border_color(theme::border())
                     .cursor_pointer()
-                    .child(div().w(px(4.)).h(px(18.)).flex_none().rounded_full().bg(color))
+                    .child(
+                        div()
+                            .w(px(4.))
+                            .h(px(18.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(color),
+                    )
                     .child(div().flex_1().text_size(px(13.)).child(toast.text.clone()))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         if this.toasts.dismiss(id) {
@@ -412,7 +421,11 @@ impl Root {
     }
 
     fn ensure_streams(&mut self, video: VideoRef, title: String, cx: &mut Context<Self>) {
-        if self.streams.as_ref().is_some_and(|slot| slot.video == video) {
+        if self
+            .streams
+            .as_ref()
+            .is_some_and(|slot| slot.video == video)
+        {
             return;
         }
         let screen = cx.new(|_| StreamsScreen::new(video.clone(), title));

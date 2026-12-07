@@ -82,9 +82,9 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
                 .child("Nothing to watch yet"),
         )
         .child(
-            div()
-                .text_color(theme::muted())
-                .child("No addon offers a feed. Add one with catalogs in Addons, or switch one on."),
+            div().text_color(theme::muted()).child(
+                "No addon offers a feed. Add one with catalogs in Addons, or switch one on.",
+            ),
         )
         .child(
             button("open-addons", "Open Addons", Kind::Primary).on_click(

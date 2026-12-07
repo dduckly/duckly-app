@@ -123,12 +123,12 @@ fn hero(details: &Details, cx: &mut Context<DetailScreen>) -> impl IntoElement {
         .children(description)
         .children(details.movie.is_some().then(|| {
             div().child(
-                icon_button("streams", Icon::Play, "Streams", Kind::Primary).on_click(
-                    cx.listener(|this, _event, _window, cx| {
+                icon_button("streams", Icon::Play, "Streams", Kind::Primary).on_click(cx.listener(
+                    |this, _event, _window, cx| {
                         let action = this.model.update(Msg::MovieStreams);
                         cx.emit(action);
-                    }),
-                ),
+                    },
+                )),
             )
         }));
     div()

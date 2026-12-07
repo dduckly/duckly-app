@@ -206,12 +206,8 @@ impl Bridge {
         let id = subscription.id();
         let (tx, rx) = watch::channel(None);
         let (explain_tx, explain_rx) = mpsc::unbounded_channel();
-        self.runtime.spawn(forward(
-            subscription,
-            tx,
-            self.handle.clone(),
-            explain_rx,
-        ));
+        self.runtime
+            .spawn(forward(subscription, tx, self.handle.clone(), explain_rx));
         ViewFeed {
             id,
             rx,

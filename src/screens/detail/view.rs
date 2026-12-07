@@ -89,6 +89,15 @@ impl Render for DetailScreen {
                         .hint()
                         .map(|hint| padded(notice(hint, theme::text()))),
                 )
+                .child(padded(div().child(
+                    button("retry", "Try again", Kind::Ghost).on_click(cx.listener(
+                        |this, _event, _window, cx| {
+                            let action = this.model.update(Msg::Retry);
+                            cx.emit(action);
+                            cx.notify();
+                        },
+                    )),
+                )))
                 .child(padded(status_list(self.model.statuses()))),
             State::Ready(details) => {
                 page.child(hero(details, cx))

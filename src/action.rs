@@ -34,6 +34,8 @@ pub enum Action {
         /// The video it plays.
         video: VideoRef,
     },
+    /// Ask again: drop the current screen's query and start a new one.
+    Reload,
     /// Explain the live streams query ("Why?").
     Explain,
     /// Send a command to the engine.

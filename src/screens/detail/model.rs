@@ -70,6 +70,8 @@ pub enum Msg {
     OpenEpisode(usize),
     /// Scrolled near the bottom, or "Show more" clicked: draw more episodes.
     MoreEpisodes,
+    /// "Try again" after a failed load.
+    Retry,
 }
 
 /// Episodes drawn at first, and added per step. Some anime seasons have hundreds.
@@ -213,6 +215,13 @@ impl DetailModel {
                     self.extra_episodes = 0;
                 }
                 Action::None
+            }
+            Msg::Retry => {
+                if !matches!(self.state, State::Failed(_)) {
+                    return Action::None;
+                }
+                self.state = State::Loading;
+                Action::Reload
             }
             Msg::MoreEpisodes => {
                 if self.hidden_episodes() > 0 {
@@ -493,6 +502,18 @@ mod tests {
         model.update(Msg::MoreEpisodes);
         model.update(Msg::SelectSeason(2));
         assert_eq!(model.visible_episodes().len(), EPISODES_STEP);
+    }
+
+    #[test]
+    fn retry_only_after_a_failure() {
+        let mut model = DetailModel::default();
+        assert_eq!(model.update(Msg::Retry), Action::None);
+        model.apply(&MetaView {
+            state: Loadable::Failed(ApiError::new(ErrorCode::ProviderFailed, "down")),
+            outcomes: Vec::new(),
+        });
+        assert_eq!(model.update(Msg::Retry), Action::Reload);
+        assert_eq!(model.state(), &State::Loading);
     }
 
     #[test]

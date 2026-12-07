@@ -212,6 +212,7 @@ impl Root {
             Action::Dispatch(command) => self.dispatch(command, cx),
             Action::Search(text) => self.search(text, cx),
             Action::Explain => self.explain(cx),
+            Action::Reload => self.reload(cx),
             Action::Play { stream, video } => self.play(stream, video, cx),
             Action::ClearSearch => self.search_feed = None,
             Action::LoadMoreRow(row) => {
@@ -486,6 +487,18 @@ impl Root {
             let _ = screen.update(cx, |screen, cx| screen.played(result, cx));
         })
         .detach();
+    }
+
+    /// "Try again": the current detail or streams screen is dropped (which cancels its
+    /// query) and built again with a fresh one.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        match self.nav.current() {
+            Route::Detail(_) => self.detail = None,
+            Route::Streams { .. } => self.streams = None,
+            _ => return,
+        }
+        self.sync_screens(cx);
+        cx.notify();
     }
 
     /// "Why?" on the streams screen: the engine's explanation of the live query.

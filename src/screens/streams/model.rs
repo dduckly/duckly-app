@@ -89,6 +89,8 @@ pub enum Msg {
     Play(usize),
     /// The play request ended.
     Played(Result<String, String>),
+    /// "Try again" once every addon has answered.
+    Retry,
 }
 
 /// State of the streams screen.
@@ -232,6 +234,17 @@ impl StreamsModel {
                     stream: row.id.clone(),
                     video: self.video.clone(),
                 }
+            }
+            Msg::Retry => {
+                if !self.complete {
+                    return Action::None;
+                }
+                self.complete = false;
+                self.items.clear();
+                self.unsupported.clear();
+                self.why = Why::Closed;
+                self.play = Play::Idle;
+                Action::Reload
             }
             Msg::Played(result) => {
                 if matches!(self.play, Play::Preparing(_)) {
@@ -521,6 +534,15 @@ mod tests {
         assert_eq!(model.why(), &Why::Open("p: 1 stream".to_owned()));
         model.update(Msg::CloseWhy);
         assert_eq!(model.why(), &Why::Closed);
+    }
+
+    #[test]
+    fn retry_once_complete_and_back_to_looking() {
+        let mut model = model_with(&view(Vec::new(), Vec::new(), false));
+        assert_eq!(model.update(Msg::Retry), Action::None);
+        let mut model = model_with(&view(Vec::new(), Vec::new(), true));
+        assert_eq!(model.update(Msg::Retry), Action::Reload);
+        assert_eq!(model.phase(), Phase::Looking);
     }
 
     #[test]

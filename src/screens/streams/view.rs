@@ -119,6 +119,10 @@ impl Render for StreamsScreen {
                         )
                     }),
             )
+            .children(self.model.complete().then(|| {
+                button("retry", "Refresh", Kind::Ghost)
+                    .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Retry, cx)))
+            }))
             .child(
                 button("why", "Why?", Kind::Ghost)
                     .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Why, cx))),

@@ -157,6 +157,10 @@ pub enum Msg {
     ToggleScope(usize, ResourceKind),
     /// Allow or stop sending the video file hash to a row.
     ToggleHash(usize),
+    /// Give a row a higher priority (towards the top).
+    MoveUp(usize),
+    /// Give a row a lower priority.
+    MoveDown(usize),
 }
 
 /// State of the addons screen.
@@ -351,6 +355,11 @@ impl AddonsModel {
                     scopes: toggled(row.scopes.as_deref(), kind),
                 })
             }),
+            Msg::MoveUp(index) => match index.checked_sub(1) {
+                Some(above) => self.reorder(index, above),
+                None => Action::None,
+            },
+            Msg::MoveDown(index) => self.reorder(index, index.saturating_add(1)),
             Msg::ToggleHash(index) => self.rows.get(index).map_or(Action::None, |row| {
                 Action::Dispatch(Command::SetSendVideoHash {
                     provider: row.id.clone(),
@@ -358,6 +367,16 @@ impl AddonsModel {
                 })
             }),
         }
+    }
+
+    /// Swaps two rows and sends the whole new priority order.
+    fn reorder(&self, from: usize, to: usize) -> Action {
+        if from == to || from >= self.rows.len() || to >= self.rows.len() {
+            return Action::None;
+        }
+        let mut order: Vec<ProviderId> = self.rows.iter().map(|row| row.id.clone()).collect();
+        order.swap(from, to);
+        Action::Dispatch(Command::ReorderAddons(order))
     }
 
     fn submit(&mut self) -> Action {
@@ -646,6 +665,35 @@ mod tests {
                 scopes: None,
             })
         );
+    }
+
+    #[test]
+    fn moving_sends_the_whole_new_order() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("a", true), addon("b", true), addon("c", true)]));
+        let ids = |names: &[&str]| -> Vec<ProviderId> {
+            names
+                .iter()
+                .map(|n| ProviderId::new(format!("id:{n}")))
+                .collect()
+        };
+        assert_eq!(
+            model.update(Msg::MoveUp(2)),
+            Action::Dispatch(Command::ReorderAddons(ids(&["a", "c", "b"])))
+        );
+        assert_eq!(
+            model.update(Msg::MoveDown(0)),
+            Action::Dispatch(Command::ReorderAddons(ids(&["b", "a", "c"])))
+        );
+    }
+
+    #[test]
+    fn moving_past_the_ends_does_nothing() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("a", true), addon("b", true)]));
+        assert_eq!(model.update(Msg::MoveUp(0)), Action::None);
+        assert_eq!(model.update(Msg::MoveDown(1)), Action::None);
+        assert_eq!(model.update(Msg::MoveDown(7)), Action::None);
     }
 
     #[test]

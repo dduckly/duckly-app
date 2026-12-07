@@ -116,7 +116,8 @@ impl Render for AddonsScreen {
         for (index, row) in self.model.rows().iter().enumerate() {
             let removing = self.model.removing() == Some(&row.id);
             let expanded = self.model.expanded() == Some(&row.id);
-            page = page.child(addon_row(index, row, removing, expanded, cx));
+            let last = index + 1 == self.model.rows().len();
+            page = page.child(addon_row(index, row, removing, expanded, last, cx));
         }
         let dialog = match self.model.install() {
             Install::Preview(preview) => Some(preview_dialog(preview, false, cx)),
@@ -220,6 +221,7 @@ fn addon_row(
     row: &AddonRow,
     removing: bool,
     expanded: bool,
+    last: bool,
     cx: &mut Context<AddonsScreen>,
 ) -> impl IntoElement {
     let actions: Div = if removing {
@@ -318,7 +320,7 @@ fn addon_row(
         )
         .children(row.local.then(|| chip("local")))
         .child(actions);
-    let settings = expanded.then(|| settings_panel(index, row, cx));
+    let settings = expanded.then(|| settings_panel(index, row, last, cx));
     div()
         .flex()
         .flex_col()
@@ -329,7 +331,24 @@ fn addon_row(
 }
 
 /// Per-addon settings: refresh, which resources it may receive, and the file hash.
-fn settings_panel(index: usize, row: &AddonRow, cx: &mut Context<AddonsScreen>) -> Div {
+fn settings_panel(
+    index: usize,
+    row: &AddonRow,
+    last: bool,
+    cx: &mut Context<AddonsScreen>,
+) -> Div {
+    let up = if index == 0 {
+        button(("up", index), "Move up", Kind::Disabled)
+    } else {
+        button(("up", index), "Move up", Kind::Ghost)
+            .on_click(AddonsScreen::on(Msg::MoveUp(index), cx))
+    };
+    let down = if last {
+        button(("down", index), "Move down", Kind::Disabled)
+    } else {
+        button(("down", index), "Move down", Kind::Ghost)
+            .on_click(AddonsScreen::on(Msg::MoveDown(index), cx))
+    };
     let mut scopes = div().flex().flex_wrap().items_center().gap_2().child(
         div()
             .w(px(96.))
@@ -366,10 +385,26 @@ fn settings_panel(index: usize, row: &AddonRow, cx: &mut Context<AddonsScreen>) 
             .on_click(AddonsScreen::on(Msg::ToggleHash(index), cx)),
         )
         .child(
-            div().child(
-                button(("refresh", index), "Refresh manifest", Kind::Ghost)
-                    .on_click(AddonsScreen::on(Msg::Refresh(index), cx)),
-            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_none()
+                        .text_size(px(13.))
+                        .text_color(theme::muted())
+                        .child("Priority"),
+                )
+                .child(up)
+                .child(down)
+                .child(div().flex_1())
+                .child(
+                    button(("refresh", index), "Refresh manifest", Kind::Ghost)
+                        .on_click(AddonsScreen::on(Msg::Refresh(index), cx)),
+                ),
         )
 }
 

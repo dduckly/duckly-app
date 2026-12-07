@@ -12,8 +12,9 @@ use gpui::{
 use super::model::{Msg, Phase, Play, StreamRow, StreamsModel, Why};
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, chip, icon_button};
-use crate::widgets::icon::Icon;
+use crate::widgets::button::{Kind, button, chip, icon_button, loading_button};
+use crate::widgets::icon::{Icon, spinner};
+use crate::widgets::skeleton;
 use crate::widgets::notice::notice;
 use crate::widgets::status_list::status_list;
 
@@ -98,10 +99,25 @@ impl Render for StreamsScreen {
                     )
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .text_size(px(13.))
                             .text_color(theme::muted())
+                            .children(
+                                (!self.model.complete())
+                                    .then(|| spinner("streams-spin", 14., theme::accent())),
+                            )
                             .child(summary),
                     ),
+            )
+            .children(
+                (!self.model.items().is_empty() && !matches!(self.model.play(), Play::Preparing(_)))
+                    .then(|| {
+                        icon_button("play-best", Icon::Play, "Play best", Kind::Primary).on_click(
+                            cx.listener(|this, _event, _window, cx| this.send(Msg::Play(0), cx)),
+                        )
+                    }),
             )
             .child(
                 button("why", "Why?", Kind::Ghost)
@@ -133,19 +149,19 @@ impl Render for StreamsScreen {
         for (index, row) in self.model.items().iter().enumerate() {
             let busy = preparing.is_some();
             let this_one = preparing.as_ref() == Some(&row.id);
-            let play = if busy {
-                icon_button(
-                    ("play", index),
-                    Icon::Play,
-                    if this_one { "Preparing…" } else { "Play" },
-                    Kind::Disabled,
-                )
+            let play = if this_one {
+                loading_button(("play", index), "Preparing…")
+            } else if busy {
+                icon_button(("play", index), Icon::Play, "Play", Kind::Disabled)
             } else {
                 icon_button(("play", index), Icon::Play, "Play", Kind::Primary).on_click(
                     cx.listener(move |this, _event, _window, cx| this.send(Msg::Play(index), cx)),
                 )
             };
-            list = list.child(stream_row(row).child(play));
+            list = list.child(stream_row(row, index == 0).child(play));
+        }
+        if self.model.phase() == Phase::Looking {
+            page = page.child(skeleton::rows("streams-sk", 4, 92.));
         }
         page = page.child(list);
 
@@ -170,7 +186,7 @@ impl Render for StreamsScreen {
                     .max_w(px(900.))
                     .opacity(0.75);
                 for row in self.model.unsupported() {
-                    rows = rows.child(stream_row(row));
+                    rows = rows.child(stream_row(row, false));
                 }
                 page = page.child(rows);
             }
@@ -180,7 +196,7 @@ impl Render for StreamsScreen {
 }
 
 /// One stream line without its button; the caller appends Play for playable ones.
-fn stream_row(row: &StreamRow) -> Div {
+fn stream_row(row: &StreamRow, best: bool) -> Div {
     let reason = row.unsupported.as_ref().map(|text| {
         div()
             .text_size(px(12.))
@@ -214,6 +230,7 @@ fn stream_row(row: &StreamRow) -> Div {
                         .flex()
                         .flex_wrap()
                         .gap_2()
+                        .children(best.then(best_badge))
                         .children(row.tags.iter().map(|tag| chip(tag.clone()))),
                 )
                 .child(
@@ -239,6 +256,21 @@ fn stream_row(row: &StreamRow) -> Div {
                 .text_color(theme::muted())
                 .child(row.addon.clone()),
         )
+}
+
+/// Marks the stream the engine ranked first.
+fn best_badge() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .h(px(26.))
+        .px_3()
+        .rounded_full()
+        .bg(theme::accent_soft())
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::accent_hi())
+        .child("Best match")
 }
 
 fn play_status(play: &Play) -> Option<Div> {

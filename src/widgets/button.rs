@@ -3,7 +3,7 @@
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use crate::theme;
-use crate::widgets::icon::{Icon, icon};
+use crate::widgets::icon::{Icon, icon, spinner};
 
 /// Look of a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +73,14 @@ pub fn icon_button(
     shell(id, kind)
         .pl_3()
         .child(icon(glyph, 16., color))
+        .child(label.into())
+}
+
+/// A disabled pill with a spinner: the action is on its way.
+pub fn loading_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    shell(id, Kind::Disabled)
+        .pl_3()
+        .child(spinner("spin", 16., theme::muted()))
         .child(label.into())
 }
 

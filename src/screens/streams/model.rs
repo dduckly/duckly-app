@@ -147,6 +147,11 @@ impl StreamsModel {
         true
     }
 
+    /// Every addon has answered.
+    pub fn complete(&self) -> bool {
+        self.complete
+    }
+
     /// Header title.
     pub fn title(&self) -> &str {
         &self.title

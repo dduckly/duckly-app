@@ -15,7 +15,9 @@ use crate::navigator::Route;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::notice::notice;
+use crate::widgets::icon::spinner;
 use crate::widgets::poster;
+use crate::widgets::skeleton;
 
 /// The home screen entity. It owns the model and reports user input as an `Action`.
 #[derive(Default)]
@@ -56,7 +58,7 @@ impl Render for HomeScreen {
             .pt_2()
             .pb_10();
         if !self.model.is_loaded() {
-            return page.child(notice("Loading your feeds…", theme::muted()));
+            return page.children((0..3).map(|n| skeleton::poster_row(("home-sk", n), 8)));
         }
         if self.model.is_empty() {
             return page.child(empty_state(cx));
@@ -111,7 +113,7 @@ fn render_row(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl Int
                 .child(row.source.clone()),
         );
     let body = match &row.state {
-        RowState::Loading => notice("Loading…", theme::muted()).into_any_element(),
+        RowState::Loading => skeleton::poster_strip(("row-sk", index), 8).into_any_element(),
         RowState::Failed(text) => notice(
             format!("{} could not load this row: {text}", row.source),
             theme::danger(),
@@ -168,9 +170,18 @@ fn strip(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl IntoElem
         More::None => return strip,
         More::Reveal(hidden) => (format!("+{hidden}"), "show more"),
         More::Fetch => ("More".to_owned(), "load the next page"),
-        More::Loading => ("…".to_owned(), "loading"),
+        More::Loading => (String::new(), "loading the next page"),
     };
     let clickable = !matches!(row.more(), More::Loading);
+    let headline = if clickable {
+        div()
+            .text_size(px(22.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(big)
+            .into_any_element()
+    } else {
+        spinner("more-spin", 26., theme::accent()).into_any_element()
+    };
     strip.child(
         div()
             .id(("more", index))
@@ -197,12 +208,7 @@ fn strip(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl IntoElem
                         cx.notify();
                     }))
             })
-            .child(
-                div()
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(big),
-            )
+            .child(headline)
             .child(
                 div()
                     .text_size(px(12.))

@@ -4,6 +4,7 @@ pub mod button;
 pub mod icon;
 pub mod notice;
 pub mod poster;
+pub mod skeleton;
 pub mod status_list;
 pub mod text_buffer;
 pub mod text_input;

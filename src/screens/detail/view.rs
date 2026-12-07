@@ -16,6 +16,7 @@ use crate::widgets::button::{Kind, button, chip, icon_button};
 use crate::widgets::icon::Icon;
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
+use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 
 /// The detail screen entity for one title.
@@ -52,8 +53,8 @@ impl Render for DetailScreen {
             .flex_col();
         match self.model.state() {
             State::Loading => page
-                .child(padded(notice("Loading…", theme::muted())))
-                .child(padded(status_list(self.model.statuses()))),
+                .child(skeleton::hero("detail-sk"))
+                .child(div().px_8().pt_10().child(status_list(self.model.statuses()))),
             State::Failed(text) => page
                 .child(padded(notice(
                     format!("Could not load the details: {text}"),

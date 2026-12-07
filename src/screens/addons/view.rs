@@ -10,7 +10,8 @@ use gpui::{
 use super::model::{AddonRow, AddonsModel, Install, Msg, scope_kinds, scope_label};
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, chip};
+use crate::widgets::button::{Kind, button, chip, loading_button};
+use crate::widgets::skeleton;
 use crate::widgets::notice::notice;
 use crate::widgets::text_input::{InputEvent, TextInput};
 
@@ -101,7 +102,7 @@ impl Render for AddonsScreen {
                 ))
                 .child(self.install_card(cx));
         if !self.model.is_loaded() {
-            page = page.child(notice("Loading your addons…", theme::muted()));
+            page = page.child(skeleton::rows("addons-sk", 2, 74.));
         } else if self.model.is_empty() {
             page = page.child(first_run());
         }
@@ -137,7 +138,7 @@ impl AddonsScreen {
     fn install_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.model.busy();
         let submit = if busy {
-            button("install", "Fetching…", Kind::Disabled)
+            loading_button("install", "Fetching…")
         } else {
             button("install", "Install", Kind::Primary).on_click(Self::on(Msg::Submit, cx))
         };
@@ -470,7 +471,7 @@ fn preview_dialog(
 ) -> Stateful<Div> {
     let blocked = !preview.errors.is_empty();
     let confirm = if installing {
-        button("confirm", "Installing…", Kind::Disabled)
+        loading_button("confirm", "Installing…")
     } else if blocked {
         button("confirm", "Install", Kind::Disabled)
     } else {

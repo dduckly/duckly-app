@@ -146,6 +146,18 @@ impl SearchModel {
         }
     }
 
+    /// True while typed text waits for its search (the debounce is running).
+    pub fn typing(&self) -> bool {
+        let query = self.text.trim();
+        !query.is_empty() && self.searched.as_deref() != Some(query)
+    }
+
+    /// True while something is on its way: typed text not searched yet, or addons that
+    /// have not answered.
+    pub fn busy(&self) -> bool {
+        self.typing() || (self.searched.is_some() && !self.complete)
+    }
+
     /// Results to draw.
     pub fn visible(&self) -> &[Hit] {
         self.hits
@@ -356,6 +368,18 @@ mod tests {
             }
         );
         assert_eq!(model.statuses().len(), 1);
+    }
+
+    #[test]
+    fn busy_while_typing_and_while_addons_answer() {
+        let (mut model, generation) = typed("harbor");
+        assert!(model.typing());
+        assert!(model.busy());
+        model.update(Msg::Debounced(generation));
+        assert!(!model.typing());
+        assert!(model.busy());
+        model.apply(&view("harbor", vec![hit("a")], true));
+        assert!(!model.busy());
     }
 
     #[test]

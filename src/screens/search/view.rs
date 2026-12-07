@@ -14,7 +14,8 @@ use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
 use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
-use crate::widgets::icon::{Icon, icon};
+use crate::widgets::icon::{Icon, icon, spinner};
+use crate::widgets::skeleton;
 use crate::widgets::poster;
 use crate::widgets::status_list::status_list;
 use crate::widgets::text_input::{InputEvent, TextInput};
@@ -104,6 +105,16 @@ impl Render for SearchScreen {
             }
             Phase::NothingFound(query) => format!("Nothing found for “{query}”."),
         };
+        let busy = self.model.busy();
+        let summary_line = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(20.))
+            .text_size(px(13.))
+            .text_color(theme::muted())
+            .children(busy.then(|| spinner("search-spin", 14., theme::accent())))
+            .child(summary);
         let mut page = div()
             .id("search")
             .flex_1()
@@ -117,14 +128,16 @@ impl Render for SearchScreen {
             .pt_2()
             .pb_10()
             .child(field)
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme::muted())
-                    .child(summary),
-            );
-        if self.model.phase() != Phase::Idle {
+            .child(summary_line);
+        let phase = self.model.phase();
+        // Before any result the addon list explains the wait; once results are in, it
+        // moves below them.
+        let statuses_first = matches!(phase, Phase::Searching | Phase::NothingFound(_));
+        if statuses_first {
             page = page.child(status_list(self.model.statuses()));
+        }
+        if phase == Phase::Searching {
+            page = page.child(skeleton::poster_grid("search-sk", 12));
         }
         let mut grid = div().flex().flex_wrap().gap_4();
         for (index, hit) in self.model.visible().iter().enumerate() {
@@ -142,6 +155,9 @@ impl Render for SearchScreen {
                     cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
                 ),
             ));
+        }
+        if matches!(phase, Phase::Results { .. }) {
+            page = page.child(status_list(self.model.statuses()));
         }
         page
     }

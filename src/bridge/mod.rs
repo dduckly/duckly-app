@@ -9,12 +9,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, QueryId};
+use duckly::model::{MediaRef, QueryId, VideoRef};
 use duckly::protocol::{Command, Event, InstallPreview, View};
 use duckly::{Engine, EngineHandle, Options, StartError, Subscription};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// How long closing the app waits for the engine to stop.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
@@ -89,6 +89,11 @@ impl Bridge {
     /// Search every addon that can search.
     pub fn search(&self, text: String) -> ViewFeed {
         self.watch(move |handle| handle.search(&text))
+    }
+
+    /// Ranked streams of one video.
+    pub fn streams(&self, video: VideoRef) -> ViewFeed {
+        self.watch(move |handle| handle.streams(video))
     }
 
     /// Details of one title.
@@ -183,8 +188,18 @@ impl Bridge {
         let subscription = subscribe(&self.handle);
         let id = subscription.id();
         let (tx, rx) = watch::channel(None);
-        self.runtime.spawn(forward(subscription, tx));
-        ViewFeed { id, rx }
+        let (explain_tx, explain_rx) = mpsc::unbounded_channel();
+        self.runtime.spawn(forward(
+            subscription,
+            tx,
+            self.handle.clone(),
+            explain_rx,
+        ));
+        ViewFeed {
+            id,
+            rx,
+            explainer: Explainer { tx: explain_tx },
+        }
     }
 }
 
@@ -205,7 +220,12 @@ impl Drop for Bridge {
 
 /// Copies every view of `subscription` into `tx` until the engine stops or nobody listens
 /// any more. Returning drops the subscription, which cancels the query in the engine.
-async fn forward(mut subscription: Subscription, tx: watch::Sender<Option<Arc<View>>>) {
+async fn forward(
+    mut subscription: Subscription,
+    tx: watch::Sender<Option<Arc<View>>>,
+    handle: EngineHandle,
+    mut explain: mpsc::UnboundedReceiver<oneshot::Sender<String>>,
+) {
     if let Some(view) = subscription.current()
         && tx.send(Some(view)).is_err()
     {
@@ -214,6 +234,9 @@ async fn forward(mut subscription: Subscription, tx: watch::Sender<Option<Arc<Vi
     loop {
         tokio::select! {
             () = tx.closed() => return,
+            Some(reply) = explain.recv() => {
+                let _ = reply.send(handle.explain(&subscription));
+            }
             changed = subscription.changed() => match changed {
                 Some(view) => {
                     if tx.send(Some(view)).is_err() {
@@ -222,6 +245,28 @@ async fn forward(mut subscription: Subscription, tx: watch::Sender<Option<Arc<Vi
                 }
                 None => return,
             },
+        }
+    }
+}
+
+/// Asks the engine to explain one live query: who answered, who failed and why.
+#[derive(Clone)]
+pub struct Explainer {
+    tx: mpsc::UnboundedSender<oneshot::Sender<String>>,
+}
+
+impl Explainer {
+    /// The explanation text. The query must still be live.
+    pub fn explain(&self) -> impl Future<Output = String> + 'static {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.tx.send(reply).is_ok();
+        async move {
+            if !sent {
+                return "This list is closed.".to_owned();
+            }
+            answer
+                .await
+                .unwrap_or_else(|_| "This list is closed.".to_owned())
         }
     }
 }
@@ -243,9 +288,15 @@ impl EventFeed {
 pub struct ViewFeed {
     id: QueryId,
     rx: watch::Receiver<Option<Arc<View>>>,
+    explainer: Explainer,
 }
 
 impl ViewFeed {
+    /// Asks "why these results?" about this query, also after the feed moved into a task.
+    pub fn explainer(&self) -> Explainer {
+        self.explainer.clone()
+    }
+
     /// The engine query behind this feed, for commands such as `LoadMore`.
     pub fn query(&self) -> QueryId {
         self.id

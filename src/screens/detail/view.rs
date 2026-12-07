@@ -66,7 +66,7 @@ impl Render for DetailScreen {
                 )
                 .child(padded(status_list(self.model.statuses()))),
             State::Ready(details) => {
-                page.child(hero(details))
+                page.child(hero(details, cx))
                     .child(body(&self.model, details, cx))
             }
         }
@@ -77,7 +77,7 @@ fn padded(inner: Div) -> Div {
     div().px_8().pt_4().child(inner)
 }
 
-fn hero(details: &Details) -> impl IntoElement {
+fn hero(details: &Details, cx: &mut Context<DetailScreen>) -> impl IntoElement {
     let hue = poster::hue_for(&details.title);
     let backdrop = linear_gradient(
         180.,
@@ -121,24 +121,16 @@ fn hero(details: &Details) -> impl IntoElement {
                 .children(details.genres.iter().map(|genre| chip(genre.clone()))),
         )
         .children(description)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(icon_button(
-                    "streams",
-                    Icon::Play,
-                    "Streams",
-                    Kind::Disabled,
-                ))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme::muted())
-                        .child("The stream list arrives in step A5.1."),
+        .children(details.movie.is_some().then(|| {
+            div().child(
+                icon_button("streams", Icon::Play, "Streams", Kind::Primary).on_click(
+                    cx.listener(|this, _event, _window, cx| {
+                        let action = this.model.update(Msg::MovieStreams);
+                        cx.emit(action);
+                    }),
                 ),
-        );
+            )
+        }));
     div()
         .flex()
         .gap_8()
@@ -178,7 +170,12 @@ fn body(
         }
         let mut list = div().flex().flex_col().gap_2();
         for (index, episode) in model.visible_episodes().into_iter().enumerate() {
-            list = list.child(episode_row(index, episode));
+            list = list.child(episode_row(index, episode).on_click(cx.listener(
+                move |this, _event, _window, cx| {
+                    let action = this.model.update(Msg::OpenEpisode(index));
+                    cx.emit(action);
+                },
+            )));
         }
         body = body.child(chips).child(list);
     }
@@ -206,6 +203,7 @@ fn episode_row(index: usize, episode: &Episode) -> Stateful<Div> {
         .p_3()
         .rounded(px(12.))
         .bg(theme::surface())
+        .cursor_pointer()
         .hover(|style| style.bg(theme::surface_hi()))
         .child(
             div()

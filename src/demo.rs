@@ -3,10 +3,15 @@
 
 use std::time::Duration;
 
-use duckly::model::{ContentType, MediaDetails, MediaPreview, MediaRef, ProviderId, VideoEntry};
+use duckly::model::{
+    Codec, ContentType, Hdr, MediaDetails, MediaPreview, MediaRef, ProviderId, Resolution,
+    SourceKind, StreamAttrs, StreamCandidate, StreamHints, StreamId, StreamSource, Unsupported,
+    Url, VideoEntry, VideoRef,
+};
 use duckly::protocol::{
     AddonOutcome, AddonView, AddonsView, ApiError, ErrorCode, HealthState, HealthView, HomeView,
-    Loadable, MetaView, SearchHit, SearchView, ShelfView, TargetOutcome,
+    Loadable, MetaView, RankedStream, ScoreReason, SearchHit, SearchView, ShelfView, StreamsView,
+    TargetOutcome,
 };
 
 const MOVIES: [&str; 12] = [
@@ -155,6 +160,120 @@ pub fn search(text: &str) -> SearchView {
     }
 }
 
+/// One invented stream. The address uses the reserved `.invalid` domain: nothing is ever
+/// fetched from it, and demo mode does not play anyway.
+fn demo_stream(
+    video: &VideoRef,
+    n: usize,
+    attrs: StreamAttrs,
+    source: Option<StreamSource>,
+    unsupported: Option<Unsupported>,
+) -> Option<RankedStream> {
+    let source = match source {
+        Some(source) => source,
+        None => StreamSource::Url {
+            url: Url::parse(&format!("https://demo.invalid/{n}.mp4")).ok()?,
+        },
+    };
+    let score = i32::try_from(10 * (4 - n.min(4))).unwrap_or(0);
+    Some(RankedStream {
+        stream: StreamCandidate {
+            id: StreamId::new(format!("demo:{}:{n}", video.id)),
+            provider: provider(),
+            source,
+            raw_name: Some(format!("Demo source {}", n + 1)),
+            raw_title: Some("Invented stream for the demo".to_owned()),
+            attrs,
+            hints: StreamHints::default(),
+            embedded_subtitles: Vec::new(),
+        },
+        score,
+        reasons: vec![ScoreReason {
+            label: "demo rank".to_owned(),
+            points: score,
+        }],
+        also_from: Vec::new(),
+        unsupported,
+    })
+}
+
+fn demo_attrs(
+    resolution: Resolution,
+    codec: Codec,
+    hdr: Option<Hdr>,
+    kind: SourceKind,
+    size: u64,
+) -> StreamAttrs {
+    StreamAttrs {
+        resolution: Some(resolution),
+        codec: Some(codec),
+        hdr,
+        source_kind: Some(kind),
+        size_bytes: Some(size),
+        ..StreamAttrs::default()
+    }
+}
+
+/// Three playable streams and one this build cannot play.
+pub fn streams(video: &VideoRef) -> StreamsView {
+    let items = [
+        demo_stream(
+            video,
+            0,
+            demo_attrs(
+                Resolution::P2160,
+                Codec::Hevc,
+                Some(Hdr::DolbyVision),
+                SourceKind::WebDl,
+                14_200_000_000,
+            ),
+            None,
+            None,
+        ),
+        demo_stream(
+            video,
+            1,
+            demo_attrs(Resolution::P1080, Codec::H264, None, SourceKind::BluRay, 2_400_000_000),
+            None,
+            None,
+        ),
+        demo_stream(
+            video,
+            2,
+            demo_attrs(Resolution::P720, Codec::H264, None, SourceKind::WebRip, 900_000_000),
+            None,
+            None,
+        ),
+    ];
+    let torrent = StreamSource::Torrent {
+        info_hash: "0".repeat(40),
+        file_idx: None,
+        sources: Vec::new(),
+    };
+    let unsupported = demo_stream(
+        video,
+        3,
+        StreamAttrs::default(),
+        Some(torrent),
+        Some(Unsupported::NeedsResolver {
+            kind: "torrent".to_owned(),
+        }),
+    );
+    StreamsView {
+        items: items.into_iter().flatten().collect(),
+        unsupported: unsupported.into_iter().collect(),
+        outcomes: vec![TargetOutcome {
+            provider: provider(),
+            target: "stream".to_owned(),
+            outcome: AddonOutcome::Ok {
+                count: 4,
+                elapsed: Duration::from_millis(48),
+            },
+        }],
+        complete: true,
+    }
+}
+
 /// Two invented addons, one healthy and one struggling.
 pub fn addons() -> AddonsView {
     let addon =
@@ -293,6 +412,13 @@ mod tests {
             assert!(matches!(meta(&hit.media).state, Loadable::Ready(_)));
         }
         assert!(search("zzz").hits.is_empty());
+    }
+
+    #[test]
+    fn streams_has_playable_and_unsupported() {
+        let view = streams(&VideoRef::new(ContentType::movie(), "demo:movie:0"));
+        assert_eq!(view.items.len(), 3);
+        assert_eq!(view.unsupported.len(), 1);
     }
 
     #[test]

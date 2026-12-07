@@ -1,5 +1,6 @@
 //! What a screen asks the root to do. The Command pattern, one level above the engine's own.
 
+use duckly::model::{StreamId, VideoRef};
 use duckly::protocol::{Command, InstallPreview};
 
 use crate::navigator::Route;
@@ -26,6 +27,15 @@ pub enum Action {
     ClearSearch,
     /// Load the next page of row `n` of the home feed.
     LoadMoreRow(u32),
+    /// Prepare a stream and hand it to a player.
+    Play {
+        /// A stream from the live streams query.
+        stream: StreamId,
+        /// The video it plays.
+        video: VideoRef,
+    },
+    /// Explain the live streams query ("Why?").
+    Explain,
     /// Send a command to the engine.
     Dispatch(Command),
 }

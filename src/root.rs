@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, ProviderId, QueryId};
+use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
@@ -12,13 +12,14 @@ use gpui::{
 };
 
 use crate::action::Action;
-use crate::bridge::{Bridge, ViewFeed};
+use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
 use crate::navigator::{Navigator, Route};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::search::SearchScreen;
+use crate::screens::streams::StreamsScreen;
 use crate::theme;
 use crate::toasts::{self, Severity, Toast, ToastQueue};
 use crate::widgets::button::{Kind, icon_button};
@@ -46,6 +47,15 @@ struct DetailSlot {
     _subscription: Subscription,
 }
 
+/// The open streams screen. Dropping it cancels its engine query.
+struct StreamsSlot {
+    video: VideoRef,
+    screen: Entity<StreamsScreen>,
+    explainer: Option<Explainer>,
+    _feed: Option<Task<()>>,
+    _subscription: Subscription,
+}
+
 /// The window's root view.
 pub struct Root {
     nav: Navigator,
@@ -66,6 +76,7 @@ pub struct Root {
     /// The live search. Replacing or dropping it cancels the engine query.
     search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
+    streams: Option<StreamsSlot>,
     _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -128,6 +139,7 @@ impl Root {
             search_feed: None,
             toasts: ToastQueue::default(),
             detail: None,
+            streams: None,
             _feeds: feeds,
             _subscriptions: vec![home_subscription, addons_subscription, search_subscription],
         };
@@ -147,6 +159,11 @@ impl Root {
         self.search
             .update(cx, |screen, _cx| screen.set_names(names.clone()));
         if let Some(slot) = &self.detail {
+            let names = names.clone();
+            slot.screen
+                .update(cx, |screen, cx| screen.set_names(names, cx));
+        }
+        if let Some(slot) = &self.streams {
             slot.screen
                 .update(cx, |screen, cx| screen.set_names(names, cx));
         }
@@ -178,6 +195,8 @@ impl Root {
             Action::ConfirmInstall(preview) => self.confirm_install(preview, cx),
             Action::Dispatch(command) => self.dispatch(command, cx),
             Action::Search(text) => self.search(text, cx),
+            Action::Explain => self.explain(cx),
+            Action::Play { stream, video } => self.play(stream, video, cx),
             Action::ClearSearch => self.search_feed = None,
             Action::LoadMoreRow(row) => {
                 if let Some(id) = self.home_query {
@@ -323,27 +342,35 @@ impl Root {
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
         self.nav.navigate(route);
-        self.sync_detail(cx);
+        self.sync_screens(cx);
         cx.notify();
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
         if self.nav.back() {
-            self.sync_detail(cx);
+            self.sync_screens(cx);
             cx.notify();
         }
     }
 
     /// Keeps exactly one detail screen while the current route is a detail, none otherwise.
-    fn sync_detail(&mut self, cx: &mut Context<Self>) {
-        let wanted = match self.nav.current() {
-            Route::Detail(media) => Some(media.clone()),
-            _ => None,
-        };
-        let Some(media) = wanted else {
-            self.detail = None;
-            return;
-        };
+    /// Keeps the screens of the current route: a detail stays alive under its streams,
+    /// so Back is instant; going to a sidebar section drops both (and their queries).
+    fn sync_screens(&mut self, cx: &mut Context<Self>) {
+        match self.nav.current().clone() {
+            Route::Detail(media) => {
+                self.streams = None;
+                self.ensure_detail(media, cx);
+            }
+            Route::Streams { video, title } => self.ensure_streams(video, title, cx),
+            _ => {
+                self.detail = None;
+                self.streams = None;
+            }
+        }
+    }
+
+    fn ensure_detail(&mut self, media: MediaRef, cx: &mut Context<Self>) {
         if self.detail.as_ref().is_some_and(|slot| slot.media == media) {
             return;
         }
@@ -369,6 +396,66 @@ impl Root {
             _feed: feed,
             _subscription: subscription,
         });
+    }
+
+    fn ensure_streams(&mut self, video: VideoRef, title: String, cx: &mut Context<Self>) {
+        if self.streams.as_ref().is_some_and(|slot| slot.video == video) {
+            return;
+        }
+        let screen = cx.new(|_| StreamsScreen::new(video.clone(), title));
+        let names = self.names.clone();
+        screen.update(cx, |screen, cx| screen.set_names(names, cx));
+        let subscription = cx
+            .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
+        if self.demo {
+            let view = demo::streams(&video);
+            screen.update(cx, |screen, cx| screen.apply(&view, cx));
+        }
+        let (explainer, feed) = match &self.bridge {
+            Some(bridge) => {
+                let feed = bridge.streams(video.clone());
+                (Some(feed.explainer()), Some(pump(feed, cx, apply_streams)))
+            }
+            None => (None, None),
+        };
+        self.streams = Some(StreamsSlot {
+            video,
+            screen,
+            explainer,
+            _feed: feed,
+            _subscription: subscription,
+        });
+    }
+
+    /// Play: arrives with the player launcher (A5.2).
+    fn play(&mut self, _stream: StreamId, _video: VideoRef, cx: &mut Context<Self>) {
+        if let Some(slot) = &self.streams {
+            let text = "Playback arrives with the player launcher (step A5.2).".to_owned();
+            slot.screen
+                .update(cx, |screen, cx| screen.played(Err(text), cx));
+        }
+    }
+
+    /// "Why?" on the streams screen: the engine's explanation of the live query.
+    fn explain(&mut self, cx: &mut Context<Self>) {
+        let Some(slot) = &self.streams else {
+            return;
+        };
+        let Some(explainer) = &slot.explainer else {
+            let text = "Demo data: one invented addon answered with the streams shown.".to_owned();
+            slot.screen
+                .update(cx, |screen, cx| screen.why_arrived(text, cx));
+            return;
+        };
+        let pending = explainer.explain();
+        let screen = slot.screen.downgrade();
+        cx.spawn(async move |_this, cx| {
+            let text = pending.await;
+            let _ = screen.update(cx, |screen, cx| screen.why_arrived(text, cx));
+        })
+        .detach();
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -507,6 +594,10 @@ impl Root {
                 Some(slot) => slot.screen.clone().into_any_element(),
                 None => div().into_any_element(),
             },
+            Route::Streams { .. } => match &self.streams {
+                Some(slot) => slot.screen.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
         }
     }
 }
@@ -588,6 +679,13 @@ fn names_of(addons: &AddonsView) -> BTreeMap<ProviderId, String> {
         .iter()
         .map(|addon| (addon.id.clone(), addon.name.clone()))
         .collect()
+}
+
+fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let (View::Streams(streams), Some(slot)) = (view, &root.streams) {
+        slot.screen
+            .update(cx, |screen, cx| screen.apply(streams, cx));
+    }
 }
 
 fn apply_search(root: &mut Root, view: &View, cx: &mut Context<Root>) {

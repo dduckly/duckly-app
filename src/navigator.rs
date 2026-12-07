@@ -1,6 +1,6 @@
 //! Where the user is. Pure: no windows, no engine, no I/O.
 
-use duckly::model::MediaRef;
+use duckly::model::{MediaRef, VideoRef};
 
 /// A place the user can be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,12 +13,19 @@ pub enum Route {
     Addons,
     /// Details of one title.
     Detail(MediaRef),
+    /// Ranked streams of one video.
+    Streams {
+        /// The video.
+        video: VideoRef,
+        /// What to call it in the header, e.g. `Show · S1E2 Pilot`.
+        title: String,
+    },
 }
 
 impl Route {
     /// Root routes are the sidebar entries. Going to one clears the history.
     pub fn is_root(&self) -> bool {
-        !matches!(self, Self::Detail(_))
+        !matches!(self, Self::Detail(_) | Self::Streams { .. })
     }
 
     /// Short name for the top bar.
@@ -28,6 +35,7 @@ impl Route {
             Self::Search => "Search",
             Self::Addons => "Addons",
             Self::Detail(_) => "Details",
+            Self::Streams { .. } => "Streams",
         }
     }
 }
@@ -128,6 +136,20 @@ mod tests {
         nav.navigate(Route::Search);
         assert_eq!(nav.current(), &Route::Search);
         assert!(!nav.can_back());
+    }
+
+    #[test]
+    fn streams_stack_on_top_of_a_detail() {
+        let mut nav = Navigator::new(Route::Home);
+        nav.navigate(detail("a"));
+        nav.navigate(Route::Streams {
+            video: VideoRef::new(ContentType::movie(), "a"),
+            title: "A".to_owned(),
+        });
+        assert!(nav.back());
+        assert_eq!(nav.current(), &detail("a"));
+        assert!(nav.back());
+        assert_eq!(nav.current(), &Route::Home);
     }
 
     #[test]

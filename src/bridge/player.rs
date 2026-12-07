@@ -277,7 +277,15 @@ mod tests {
         assert!(check_scheme(&url("http://a.test/v.mp4")).is_ok());
         assert!(check_scheme(&url("file:///etc/passwd")).is_err());
         assert!(check_scheme(&url("javascript:alert(1)")).is_err());
-        assert!(plan(&Player::Iina, &url("ftp://a.test/v"), &[], &Extras::default()).is_err());
+        assert!(
+            plan(
+                &Player::Iina,
+                &url("ftp://a.test/v"),
+                &[],
+                &Extras::default()
+            )
+            .is_err()
+        );
         assert!(browser_plan(&url("smb://a.test/v")).is_err());
     }
 

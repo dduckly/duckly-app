@@ -41,7 +41,7 @@ fn main() {
             tracing::warn!("no data folder on this platform; keeping everything in memory");
         }
         match Bridge::start(data_dir) {
-            Ok(bridge) => Boot::Engine(bridge),
+            Ok(bridge) => Boot::Engine(Box::new(bridge)),
             Err(error) => {
                 tracing::error!(%error, "engine start failed");
                 Boot::Failed(error.to_string())

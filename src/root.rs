@@ -37,8 +37,8 @@ const TOAST_TIME: Duration = Duration::from_secs(6);
 pub enum Boot {
     /// Synthetic views from `demo.rs`.
     Demo,
-    /// A running engine.
-    Engine(Bridge),
+    /// A running engine (boxed: the bridge is large and `Boot` is moved around once).
+    Engine(Box<Bridge>),
     /// The engine could not start; the text is shown in the window.
     Failed(String),
 }
@@ -96,7 +96,7 @@ impl Root {
     pub fn new(boot: Boot, cx: &mut Context<Self>) -> Self {
         let (demo, bridge, engine_error) = match boot {
             Boot::Demo => (true, None, None),
-            Boot::Engine(bridge) => (false, Some(bridge), None),
+            Boot::Engine(bridge) => (false, Some(*bridge), None),
             Boot::Failed(error) => (false, None, Some(error)),
         };
         let posters = cx.new(|_| Posters::default());

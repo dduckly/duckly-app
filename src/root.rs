@@ -16,7 +16,7 @@ use crate::action::Action;
 use crate::bridge::player;
 use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
-use crate::keys::{FocusSearch, GoBack};
+use crate::keys::{FocusSearch, GoBack, Refresh};
 use crate::navigator::{Navigator, Route};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
@@ -71,6 +71,8 @@ pub struct Root {
     started: bool,
     /// The engine query behind the home feed, for `LoadMore`.
     home_query: Option<QueryId>,
+    /// The home feed; replaced on reload, which cancels the old query.
+    home_feed: Option<Task<()>>,
     /// Addon names by id, from the latest addons view.
     names: BTreeMap<ProviderId, String>,
     home: Entity<HomeScreen>,
@@ -115,11 +117,12 @@ impl Root {
         }
         let mut feeds = Vec::new();
         let mut home_query = None;
+        let mut home_feed = None;
         if let Some(bridge) = &bridge {
             feeds.push(pump(bridge.addons(), cx, apply_addons));
-            let home_feed = bridge.home();
-            home_query = Some(home_feed.query());
-            feeds.push(pump(home_feed, cx, apply_home));
+            let feed = bridge.home();
+            home_query = Some(feed.query());
+            home_feed = Some(pump(feed, cx, apply_home));
             let mut events = bridge.events();
             feeds.push(cx.spawn(async move |this, cx| {
                 while let Some(event) = events.next().await {
@@ -141,6 +144,7 @@ impl Root {
             engine_error,
             started: demo,
             home_query,
+            home_feed,
             names: BTreeMap::new(),
             home,
             addons,
@@ -492,10 +496,24 @@ impl Root {
     /// "Try again": the current detail or streams screen is dropped (which cancels its
     /// query) and built again with a fresh one.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        match self.nav.current() {
+        match self.nav.current().clone() {
+            Route::Home => {
+                if let Some(bridge) = &self.bridge {
+                    let feed = bridge.home();
+                    self.home_query = Some(feed.query());
+                    self.home_feed = Some(pump(feed, cx, apply_home));
+                }
+                return;
+            }
+            Route::Search => {
+                if let Some(query) = self.search.read(cx).searched() {
+                    self.search(query, cx);
+                }
+                return;
+            }
+            Route::Addons => return,
             Route::Detail(_) => self.detail = None,
             Route::Streams { .. } => self.streams = None,
-            _ => return,
         }
         self.sync_screens(cx);
         cx.notify();
@@ -681,6 +699,7 @@ impl Render for Root {
                 this.focus_search(window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoBack, _window, cx| this.back(cx)))
+            .on_action(cx.listener(|this, _: &Refresh, _window, cx| this.reload(cx)))
             .relative()
             .size_full()
             .flex()

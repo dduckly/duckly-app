@@ -26,6 +26,7 @@ Addons screen; nothing is installed until you confirm the preview.
 |---|---|---|
 | ⌘F | Ctrl+F | Search |
 | Esc, ⌘[ | Esc, Alt+← | Back |
+| ⌘R | Ctrl+R, F5 | Reload the screen |
 | ⌘Q | Ctrl+Q | Quit |
 
 ## Layout

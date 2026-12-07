@@ -166,6 +166,11 @@ impl SearchModel {
         self.typing() || (self.searched.is_some() && !self.complete)
     }
 
+    /// The query of the current search, if one runs.
+    pub fn searched(&self) -> Option<&str> {
+        self.searched.as_deref()
+    }
+
     /// The text as typed (or set from a recent search).
     pub fn text(&self) -> &str {
         &self.text

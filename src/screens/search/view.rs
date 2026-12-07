@@ -60,6 +60,11 @@ impl SearchScreen {
         self.input.read(cx).focus_handle()
     }
 
+    /// The query of the current search, for reloading it.
+    pub fn searched(&self) -> Option<String> {
+        self.model.searched().map(str::to_owned)
+    }
+
     /// Which addon is called what, for status lines.
     pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) {
         self.model.set_names(names);

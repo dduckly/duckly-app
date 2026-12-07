@@ -186,11 +186,20 @@ fn render_row(
         );
     let body = match &row.state {
         RowState::Loading => skeleton::poster_strip(("row-sk", index), 8).into_any_element(),
-        RowState::Failed(text) => notice(
-            format!("{} could not load this row: {text}", row.source),
-            theme::danger(),
-        )
-        .into_any_element(),
+        RowState::Failed(text) => div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(notice(
+                format!("{} could not load this row: {text}", row.source),
+                theme::danger(),
+            ))
+            .child(
+                button(("retry-row", index), "Try again", Kind::Ghost).on_click(cx.listener(
+                    |_this, _event, _window, cx| cx.emit(Action::Reload),
+                )),
+            )
+            .into_any_element(),
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
         RowState::Items(_) => div()
             .relative()

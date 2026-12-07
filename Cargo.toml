@@ -1,0 +1,34 @@
+# The GPUI app. Its own workspace, so GPUI's hundreds of crates never enter the engine's
+# Cargo.lock, cargo-deny or CI (duckly-app.md, section 2).
+[workspace]
+resolver = "2"
+members = ["."]
+
+[package]
+name = "duckly-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+# The engine, through the facade only (section 4).
+duckly = { path = "../engine/crates/duckly" }
+# GPUI from Zed's repository, pinned to a tag. See docs/decisions/001-gpui-version.md.
+gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.26.2" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.26.2", features = ["font-kit", "wayland", "x11"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

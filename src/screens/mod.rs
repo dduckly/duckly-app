@@ -1,0 +1,5 @@
+//! One folder per screen: a pure `model` and a GPUI `view`.
+
+pub mod addons;
+pub mod detail;
+pub mod home;

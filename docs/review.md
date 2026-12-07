@@ -2,10 +2,8 @@
 
 State at the end of the roadmap. ✅ done · ⚠️ done with a note · ⛔ blocked · ➖ out of scope.
 
-> **Not compiled by the author.** The code after layer A4 was written without a Rust
-> toolchain. Run `./scripts/ci.sh` first; GPUI signatures that move between versions
-> are the likeliest errors (`actions!`, `KeyBinding::new`, `on_action`, `track_focus`,
-> `background_executor().timer`, `bottom`/`right`). The compiler is the source of truth.
+> Code was written without a local compiler and checked by `./scripts/ci.sh` on the
+> developer's machine; the compiler is the source of truth.
 
 ## Roadmap (section 9)
 
@@ -72,6 +70,24 @@ State at the end of the roadmap. ✅ done · ⚠️ done with a note · ⛔ bloc
   holds no handles here; the root's slots own the feeds, and dropping a slot drops its GPUI
   task → feed → forwarder → engine `Subscription`. Testing that needs GPUI's test context
   (allowed later by section 8).
+
+## After the roadmap: performance and UX
+
+- **Rendering:** screens are `AnyView::cached` (rebuilt only when they notify);
+  models report whether anything visible changed; dev builds optimize dependencies.
+- **Lazy:** home draws 6 rows, then 6 more near the bottom; a row reveals or fetches
+  its next titles near its right end (the end tile stays as a fallback, one request per
+  page); search draws results a page at a time while scrolling; long seasons draw 40
+  episodes at a time.
+- **Loaders:** pulsing skeletons (home rows, search grid, detail hero, streams and addon
+  rows) and spinners on waiting buttons, the "More" tile and busy summaries.
+- **Recovery:** "Try again" on failed details and home rows, "Refresh" on streams,
+  ⌘R reloads any screen, the mouse back button goes back.
+- **Input:** word moves and deletes, ⌘⌫, ⌘←/→, a × to clear; recent searches (memory
+  only); `stremio://` install links accepted.
+- **Playing:** "Best match" badge and "Play best"; mpv gets the title, known subtitles
+  and the resume position.
+- **Addons:** priority (Move up / Move down), overlap hints.
 
 ## Open
 

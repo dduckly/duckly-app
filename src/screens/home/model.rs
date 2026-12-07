@@ -251,6 +251,25 @@ impl HomeModel {
     }
 }
 
+/// A content type as a row heading reads it: `movie` → `Movies`, `tv` → `TV`; types an
+/// addon invented itself keep their spelling with a capital first letter.
+pub fn type_label(content_type: &str) -> String {
+    match content_type {
+        "movie" => "Movies".to_owned(),
+        "series" => "Series".to_owned(),
+        "channel" => "Channels".to_owned(),
+        "tv" => "TV".to_owned(),
+        "anime" => "Anime".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            }
+        }
+    }
+}
+
 /// The addon's name, or its id while the name is unknown.
 fn name_of(names: &BTreeMap<ProviderId, String>, provider: &ProviderId) -> String {
     names
@@ -276,7 +295,7 @@ fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
         ),
     };
     Row {
-        title: format!("{} · {}", shelf.title, shelf.content_type),
+        title: format!("{} · {}", shelf.title, type_label(shelf.content_type.as_str())),
         source: name_of(names, &shelf.provider),
         provider: shelf.provider.clone(),
         state,
@@ -340,9 +359,18 @@ mod tests {
     fn a_ready_shelf_becomes_a_row_with_name_and_type() {
         let model = model_with(Loadable::Ready(vec![preview("a", "A")]));
         let row = &model.rows()[0];
-        assert_eq!(row.title, "Popular · movie");
+        assert_eq!(row.title, "Popular · Movies");
         assert_eq!(row.visible().len(), 1);
         assert_eq!(row.more(), More::None);
+    }
+
+    #[test]
+    fn content_types_read_like_headings() {
+        assert_eq!(type_label("movie"), "Movies");
+        assert_eq!(type_label("tv"), "TV");
+        assert_eq!(type_label("documentary"), "Documentary");
+        assert_eq!(type_label("ćevapi"), "Ćevapi");
+        assert_eq!(type_label(""), "");
     }
 
     #[test]

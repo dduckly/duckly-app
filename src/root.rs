@@ -7,7 +7,7 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
+    Animation, AnimationExt, AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
     StyleRefinement, Subscription, Task, Window, WindowControlArea, div, linear_color_stop,
     linear_gradient, prelude::*, px,
 };
@@ -329,6 +329,7 @@ impl Root {
             .w(px(360.));
         for (id, toast) in self.toasts.items() {
             let id = *id;
+            let key = usize::try_from(id).unwrap_or(usize::MAX);
             let color = match toast.severity {
                 Severity::Info => theme::accent(),
                 Severity::Warning => theme::warn(),
@@ -336,7 +337,7 @@ impl Root {
             };
             stack = stack.child(
                 div()
-                    .id(("toast", usize::try_from(id).unwrap_or(usize::MAX)))
+                    .id(("toast", key))
                     .flex()
                     .items_start()
                     .gap_3()
@@ -359,7 +360,13 @@ impl Root {
                         if this.toasts.dismiss(id) {
                             cx.notify();
                         }
-                    })),
+                    }))
+                    // Fades in once when it appears.
+                    .with_animation(
+                        ("toast-in", key),
+                        Animation::new(Duration::from_millis(180)),
+                        |toast, delta| toast.opacity(delta),
+                    ),
             );
         }
         stack

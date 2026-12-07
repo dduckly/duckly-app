@@ -196,7 +196,7 @@ impl Render for SearchScreen {
         let mut grid = div().flex().flex_wrap().gap_4();
         for (index, hit) in self.model.visible().iter().enumerate() {
             grid = grid.child(
-                poster::card(("hit", index), &hit.title, hit.year.as_deref()).on_click(
+                poster::card(("hit", index), &hit.title, Some(hit.caption.as_str())).on_click(
                     cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
                 ),
             );

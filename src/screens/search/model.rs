@@ -30,8 +30,8 @@ pub struct Hit {
     pub media: MediaRef,
     /// Display title.
     pub title: String,
-    /// Year text exactly as the addon sent it.
-    pub year: Option<String>,
+    /// The line under the title: year and kind, e.g. `2010 · Series`.
+    pub caption: String,
 }
 
 /// What the line under the field says.
@@ -126,7 +126,7 @@ impl SearchModel {
             .map(|hit| Hit {
                 media: hit.media.clone(),
                 title: hit.title.clone(),
-                year: hit.year_text.clone(),
+                caption: caption(hit.year_text.as_deref(), hit.media.content_type.as_str()),
             })
             .collect();
         let statuses = outcomes::statuses(&view.outcomes, &self.names);
@@ -286,6 +286,21 @@ impl SearchModel {
         self.statuses.clear();
         self.complete = false;
         self.limit = PAGE;
+    }
+}
+
+/// Year and kind of a result; results mix movies and series, unlike home rows.
+fn caption(year: Option<&str>, content_type: &str) -> String {
+    let kind = match content_type {
+        "movie" => "Movie".to_owned(),
+        "series" => "Series".to_owned(),
+        "channel" => "Channel".to_owned(),
+        "tv" => "TV".to_owned(),
+        other => crate::screens::home::type_label(other),
+    };
+    match year {
+        Some(year) if !year.trim().is_empty() => format!("{} · {kind}", year.trim()),
+        _ => kind,
     }
 }
 
@@ -509,6 +524,13 @@ mod tests {
         );
         assert_eq!(model.text(), "harbor");
         assert_eq!(model.update(Msg::UseRecent(5)), Action::None);
+    }
+
+    #[test]
+    fn captions_name_year_and_kind() {
+        assert_eq!(caption(Some("2010"), "series"), "2010 · Series");
+        assert_eq!(caption(None, "movie"), "Movie");
+        assert_eq!(caption(Some(" "), "anime"), "Anime");
     }
 
     #[test]

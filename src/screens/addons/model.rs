@@ -134,6 +134,8 @@ pub enum Msg {
 /// State of the addons screen.
 #[derive(Debug, Default)]
 pub struct AddonsModel {
+    /// A list from the engine has arrived. Before that, "no addons" would be a lie.
+    loaded: bool,
     rows: Vec<AddonRow>,
     url: String,
     local: bool,
@@ -146,6 +148,8 @@ impl AddonsModel {
     /// Takes a new snapshot from the engine. The install flow is left alone.
     /// Returns false when nothing visible changed, so the view can skip a redraw.
     pub fn apply(&mut self, view: &AddonsView) -> bool {
+        let first = !self.loaded;
+        self.loaded = true;
         let before = (
             self.rows.clone(),
             self.removing.clone(),
@@ -174,7 +178,7 @@ impl AddonsModel {
         if !self.expanded.as_ref().is_some_and(still_there) {
             self.expanded = None;
         }
-        before.0 != self.rows || before.1 != self.removing || before.2 != self.expanded
+        first || before.0 != self.rows || before.1 != self.removing || before.2 != self.expanded
     }
 
     /// Installed addons in priority order.
@@ -182,9 +186,14 @@ impl AddonsModel {
         &self.rows
     }
 
-    /// True on the first run, before anything is installed.
+    /// True once the engine has sent the list.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// True on the first run: the engine answered and nothing is installed.
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.loaded && self.rows.is_empty()
     }
 
     /// The URL as typed.
@@ -386,9 +395,11 @@ mod tests {
     }
 
     #[test]
-    fn nothing_installed_is_the_first_run() {
+    fn nothing_installed_is_the_first_run_once_the_engine_answered() {
         let mut model = AddonsModel::default();
-        model.apply(&view(Vec::new()));
+        assert!(!model.is_empty());
+        assert!(!model.is_loaded());
+        assert!(model.apply(&view(Vec::new())));
         assert!(model.is_empty());
     }
 

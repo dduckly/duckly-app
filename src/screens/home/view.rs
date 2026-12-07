@@ -45,6 +45,9 @@ impl Render for HomeScreen {
             .px_8()
             .pt_2()
             .pb_10();
+        if !self.model.is_loaded() {
+            return page.child(notice("Loading your feeds…", theme::muted()));
+        }
         if self.model.is_empty() {
             return page.child(empty_state(cx));
         }
@@ -71,7 +74,7 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
         .child(
             div()
                 .text_color(theme::muted())
-                .child("Duckly starts empty. Add a source in Addons to fill your home feed."),
+                .child("No addon offers a feed. Add one with catalogs in Addons, or switch one on."),
         )
         .child(
             button("open-addons", "Open Addons", Kind::Primary).on_click(

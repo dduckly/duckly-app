@@ -117,6 +117,9 @@ pub enum Msg {
 /// State of the home screen.
 #[derive(Debug, Default)]
 pub struct HomeModel {
+    /// A snapshot from the engine has arrived. Before that the screen is loading,
+    /// not empty.
+    loaded: bool,
     rows: Vec<Row>,
     /// How far each row was opened, by (source, title), so it survives new snapshots
     /// and rows moving when addons change.
@@ -136,9 +139,10 @@ impl HomeModel {
                 row
             })
             .collect();
-        if rows == self.rows {
+        if self.loaded && rows == self.rows {
             return false;
         }
+        self.loaded = true;
         self.rows = rows;
         true
     }
@@ -148,9 +152,14 @@ impl HomeModel {
         &self.rows
     }
 
-    /// True when no addon offers a feed.
+    /// True once the engine has answered at all.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// True when the engine answered and no addon offers a feed.
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.loaded && self.rows.is_empty()
     }
 
     /// Answers a user input.
@@ -392,7 +401,13 @@ mod tests {
     }
 
     #[test]
-    fn no_shelves_means_empty() {
-        assert!(HomeModel::default().is_empty());
+    fn no_shelves_means_empty_only_after_the_engine_answered() {
+        let mut model = HomeModel::default();
+        assert!(!model.is_loaded());
+        assert!(!model.is_empty());
+        assert!(model.apply(&HomeView {
+            shelves: Vec::new()
+        }));
+        assert!(model.is_empty());
     }
 }

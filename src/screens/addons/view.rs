@@ -100,7 +100,9 @@ impl Render for AddonsScreen {
                     "Addons are the sources Duckly pulls catalogs, details and streams from.",
                 ))
                 .child(self.install_card(cx));
-        if self.model.is_empty() {
+        if !self.model.is_loaded() {
+            page = page.child(notice("Loading your addons…", theme::muted()));
+        } else if self.model.is_empty() {
             page = page.child(first_run());
         }
         for (index, row) in self.model.rows().iter().enumerate() {

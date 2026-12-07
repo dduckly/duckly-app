@@ -9,6 +9,7 @@ mod action;
 mod assets;
 mod bridge;
 mod demo;
+mod keys;
 mod navigator;
 mod outcomes;
 mod root;
@@ -62,7 +63,14 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            let opened = cx.open_window(options, |_window, cx| cx.new(|cx| Root::new(boot, cx)));
+            keys::register(cx);
+            let opened = cx.open_window(options, |window, cx| {
+                let root = cx.new(|cx| Root::new(boot, cx));
+                // Shortcuts work from the first frame, before anything is clicked.
+                let focus = root.read(cx).focus_handle();
+                focus.focus(window, cx);
+                root
+            });
             if let Err(error) = opened {
                 tracing::error!(%error, "could not open the window");
                 cx.quit();

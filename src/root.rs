@@ -7,7 +7,8 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, Render, Subscription,
+    Task, Window,
     WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
@@ -15,6 +16,7 @@ use crate::action::Action;
 use crate::bridge::player;
 use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
+use crate::keys::{FocusSearch, GoBack};
 use crate::navigator::{Navigator, Route};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
@@ -59,6 +61,8 @@ struct StreamsSlot {
 
 /// The window's root view.
 pub struct Root {
+    /// Root of the key dispatch: shortcuts reach the root from wherever focus is.
+    focus: FocusHandle,
     nav: Navigator,
     demo: bool,
     bridge: Option<Bridge>,
@@ -127,6 +131,7 @@ impl Root {
         }
         let start = if demo { Route::Home } else { Route::Addons };
         let mut root = Self {
+            focus: cx.focus_handle(),
             nav: Navigator::new(start),
             demo,
             bridge,
@@ -148,6 +153,11 @@ impl Root {
             root.set_names(names_of(&demo::addons()), cx);
         }
         root
+    }
+
+    /// The window focuses this at start so shortcuts work at once.
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     /// New addon names: passed on to the screens that show status lines.
@@ -627,6 +637,12 @@ impl Render for Root {
         });
         let toasts = self.toast_stack(cx);
         div()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.go(Route::Search, cx);
+                this.focus_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoBack, _window, cx| this.back(cx)))
             .relative()
             .size_full()
             .flex()

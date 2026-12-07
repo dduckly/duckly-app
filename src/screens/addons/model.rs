@@ -4,7 +4,7 @@
 //! preview, and only an explicit Confirm installs it.
 
 use duckly::model::{ProviderId, ResourceKind};
-use duckly::protocol::{AddonsView, Command, HealthState, InstallPreview};
+use duckly::protocol::{AddonsView, Command, HealthState, InstallPreview, OverlapWarning};
 
 use crate::action::Action;
 
@@ -38,6 +38,32 @@ impl AddonRow {
     pub fn allows(&self, kind: &ResourceKind) -> bool {
         self.scopes.as_ref().is_none_or(|scopes| scopes.contains(kind))
     }
+}
+
+/// "Alpha and Beta both serve movie streams for ids starting with tt. …"
+fn overlap_text(warning: &OverlapWarning, rows: &[AddonRow]) -> String {
+    let names: Vec<String> = warning
+        .providers
+        .iter()
+        .map(|id| {
+            rows.iter()
+                .find(|row| &row.id == id)
+                .map_or_else(|| id.to_string(), |row| row.name.clone())
+        })
+        .collect();
+    let who = match names.as_slice() {
+        [one, two] => format!("{one} and {two} both serve"),
+        _ => format!("{} all serve", names.join(", ")),
+    };
+    let ids = if warning.prefix == "*" {
+        String::new()
+    } else {
+        format!(" for ids starting with {}", warning.prefix)
+    };
+    format!(
+        "{who} {} streams{ids}. Switching one off avoids duplicate results.",
+        warning.content_type
+    )
 }
 
 /// The resources a user can allow or block per addon (decision 030 in the engine).
@@ -142,6 +168,8 @@ pub struct AddonsModel {
     install: Install,
     removing: Option<ProviderId>,
     expanded: Option<ProviderId>,
+    /// Engine hints that several enabled addons serve the same streams.
+    overlap: Vec<String>,
 }
 
 impl AddonsModel {
@@ -154,6 +182,7 @@ impl AddonsModel {
             self.rows.clone(),
             self.removing.clone(),
             self.expanded.clone(),
+            self.overlap.clone(),
         );
         self.rows = view
             .providers
@@ -178,7 +207,16 @@ impl AddonsModel {
         if !self.expanded.as_ref().is_some_and(still_there) {
             self.expanded = None;
         }
-        first || before.0 != self.rows || before.1 != self.removing || before.2 != self.expanded
+        self.overlap = view
+            .overlap
+            .iter()
+            .map(|warning| overlap_text(warning, &self.rows))
+            .collect();
+        first
+            || before.0 != self.rows
+            || before.1 != self.removing
+            || before.2 != self.expanded
+            || before.3 != self.overlap
     }
 
     /// Installed addons in priority order.
@@ -214,6 +252,11 @@ impl AddonsModel {
     /// The addon waiting for "really remove?".
     pub fn removing(&self) -> Option<&ProviderId> {
         self.removing.as_ref()
+    }
+
+    /// "These addons serve the same streams" hints, ready to show.
+    pub fn overlap(&self) -> &[String] {
+        &self.overlap
     }
 
     /// The addon whose settings are open.
@@ -529,6 +572,24 @@ mod tests {
         model.update(Msg::AskRemove(0));
         model.update(Msg::CancelRemove);
         assert_eq!(model.update(Msg::ConfirmRemove), Action::None);
+    }
+
+    #[test]
+    fn overlapping_addons_are_named() {
+        let mut model = AddonsModel::default();
+        model.apply(&AddonsView {
+            providers: vec![addon("Alpha", true), addon("Beta", true)],
+            overlap: vec![OverlapWarning {
+                content_type: "movie".to_owned(),
+                prefix: "tt".to_owned(),
+                providers: vec![ProviderId::new("id:Alpha"), ProviderId::new("id:Beta")],
+            }],
+        });
+        assert_eq!(
+            model.overlap(),
+            ["Alpha and Beta both serve movie streams for ids starting with tt. \
+              Switching one off avoids duplicate results."]
+        );
     }
 
     #[test]

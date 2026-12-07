@@ -127,10 +127,12 @@ impl DetailModel {
                     title: details.title.clone(),
                     description: details.description.clone(),
                     genres: details.genres.clone(),
-                    facts: [&details.runtime_text, &details.rating_text]
+                    facts: details
+                        .released
+                        .map(|date| year_of(date.as_unix_millis()).to_string())
                         .into_iter()
-                        .flatten()
-                        .cloned()
+                        .chain(details.runtime_text.clone())
+                        .chain(details.rating_text.clone())
                         .collect(),
                     cast: details.cast.clone(),
                     directors: details.directors.clone(),
@@ -216,6 +218,21 @@ impl DetailModel {
             }
         }
     }
+}
+
+/// Calendar year (UTC) of a Unix time in milliseconds. Civil-from-days (H. Hinnant),
+/// exact for every date, no clock and no time zone database needed.
+fn year_of(unix_millis: i64) -> i64 {
+    let days = unix_millis.div_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let year = yoe + era * 400;
+    // Months are counted from March, so January and February belong to the next year.
+    if mp >= 10 { year + 1 } else { year }
 }
 
 /// `Show · S1E2 Pilot`, or without the numbers when the addon gave none.
@@ -401,6 +418,31 @@ mod tests {
         );
         assert_eq!(model.update(Msg::OpenEpisode(9)), Action::None);
         assert_eq!(model.update(Msg::MovieStreams), Action::None);
+    }
+
+    #[test]
+    fn years_come_out_right_around_the_edges() {
+        assert_eq!(year_of(0), 1970);
+        assert_eq!(year_of(-1), 1969);
+        assert_eq!(year_of(946_684_800_000), 2000); // 2000-01-01T00:00:00Z
+        assert_eq!(year_of(951_782_400_000), 2000); // 2000-02-29
+        assert_eq!(year_of(1_704_067_199_000), 2023); // 2023-12-31T23:59:59Z
+        assert_eq!(year_of(1_704_067_200_000), 2024); // 2024-01-01T00:00:00Z
+    }
+
+    #[test]
+    fn the_release_year_leads_the_facts() {
+        use duckly::model::Timestamp;
+        let media = MediaRef::new(ContentType::movie(), "m");
+        let mut details = MediaDetails::new(media, "Film", ProviderId::new("p"));
+        details.released = Some(Timestamp::from_unix_millis(946_684_800_000));
+        details.runtime_text = Some("112 min".to_owned());
+        let mut model = DetailModel::default();
+        model.apply(&MetaView {
+            state: Loadable::Ready(Box::new(details)),
+            outcomes: Vec::new(),
+        });
+        assert!(matches!(model.state(), State::Ready(d) if d.facts == ["2000", "112 min"]));
     }
 
     #[test]

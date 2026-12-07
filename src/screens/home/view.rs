@@ -1,5 +1,8 @@
 //! GPUI view of the home screen: one horizontal row of posters per shelf.
 
+use std::collections::BTreeMap;
+
+use duckly::model::ProviderId;
 use duckly::protocol::HomeView;
 use gpui::{
     Context, EventEmitter, FontWeight, IntoElement, Render, Window, div, linear_color_stop,
@@ -21,6 +24,13 @@ pub struct HomeScreen {
 }
 
 impl HomeScreen {
+    /// Which addon is called what, for row headers and failure messages.
+    pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>, cx: &mut Context<Self>) {
+        if self.model.set_names(names) {
+            cx.notify();
+        }
+    }
+
     /// Shows a new snapshot from the engine.
     pub fn apply(&mut self, view: &HomeView, cx: &mut Context<Self>) {
         if self.model.apply(view) {

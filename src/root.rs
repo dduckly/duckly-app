@@ -169,6 +169,8 @@ impl Root {
         let names = self.names.clone();
         self.search
             .update(cx, |screen, _cx| screen.set_names(names.clone()));
+        self.home
+            .update(cx, |screen, cx| screen.set_names(names.clone(), cx));
         if let Some(slot) = &self.detail {
             let names = names.clone();
             slot.screen

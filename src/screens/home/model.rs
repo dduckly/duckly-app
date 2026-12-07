@@ -1,8 +1,8 @@
 //! Presentation model of the home screen. Pure: it reads engine views and answers inputs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use duckly::model::MediaRef;
+use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{HomeView, Loadable, ShelfView};
 
 use crate::action::Action;
@@ -54,8 +54,10 @@ pub enum More {
 pub struct Row {
     /// `"<name> · <content type>"`.
     pub title: String,
-    /// Which provider the row comes from.
+    /// Name of the addon the row comes from (its id while the name is unknown).
     pub source: String,
+    /// The addon's id; rows are remembered by it, so a rename keeps them open.
+    pub provider: ProviderId,
     /// What to draw.
     pub state: RowState,
     /// How many titles are drawn.
@@ -93,7 +95,7 @@ impl Row {
     }
 
     fn key(&self) -> (String, String) {
-        (self.source.clone(), self.title.clone())
+        (self.provider.to_string(), self.title.clone())
     }
 }
 
@@ -124,17 +126,38 @@ pub struct HomeModel {
     /// How far each row was opened, by (source, title), so it survives new snapshots
     /// and rows moving when addons change.
     limits: HashMap<(String, String), usize>,
+    /// Addon names by id, for row headers and failure messages.
+    names: BTreeMap<ProviderId, String>,
+    /// The latest snapshot, to rebuild the rows when names arrive.
+    last: Option<HomeView>,
 }
 
 impl HomeModel {
     /// Takes a new snapshot from the engine. Returns false when nothing visible changed,
     /// so the view can skip a redraw.
     pub fn apply(&mut self, view: &HomeView) -> bool {
+        self.last = Some(view.clone());
+        self.rebuild(view)
+    }
+
+    /// Which addon is called what. Returns true when the rows changed.
+    pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) -> bool {
+        if names == self.names {
+            return false;
+        }
+        self.names = names;
+        match self.last.clone() {
+            Some(view) => self.rebuild(&view),
+            None => false,
+        }
+    }
+
+    fn rebuild(&mut self, view: &HomeView) -> bool {
         let rows: Vec<Row> = view
             .shelves
             .iter()
             .map(|shelf| {
-                let mut row = row_from(shelf);
+                let mut row = row_from(shelf, &self.names);
                 row.limit = self.limits.get(&row.key()).copied().unwrap_or(ROW_LIMIT);
                 row
             })
@@ -193,7 +216,7 @@ impl HomeModel {
     }
 }
 
-fn row_from(shelf: &ShelfView) -> Row {
+fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
     let state = match &shelf.state {
         Loadable::Idle | Loadable::Loading => RowState::Loading,
         Loadable::Failed(error) => RowState::Failed(error.message.clone()),
@@ -211,7 +234,11 @@ fn row_from(shelf: &ShelfView) -> Row {
     };
     Row {
         title: format!("{} · {}", shelf.title, shelf.content_type),
-        source: shelf.provider.to_string(),
+        source: names
+            .get(&shelf.provider)
+            .cloned()
+            .unwrap_or_else(|| shelf.provider.to_string()),
+        provider: shelf.provider.clone(),
         state,
         limit: ROW_LIMIT,
         next_page: shelf.next_skip.is_some(),
@@ -389,6 +416,31 @@ mod tests {
         model.apply(&paged(60, None, false));
         model.update(Msg::More { row: 0 });
         model.apply(&paged(61, None, false));
+        assert_eq!(model.rows()[0].visible().len(), 2 * ROW_LIMIT);
+    }
+
+    #[test]
+    fn rows_name_their_addon_once_names_arrive() {
+        let mut model = model_with(Loadable::Failed(ApiError::new(
+            ErrorCode::ProviderFailed,
+            "timeout",
+        )));
+        assert_eq!(model.rows()[0].source, "p");
+        let mut names = BTreeMap::new();
+        names.insert(ProviderId::new("p"), "Alpha".to_owned());
+        assert!(model.set_names(names.clone()));
+        assert_eq!(model.rows()[0].source, "Alpha");
+        assert!(!model.set_names(names));
+    }
+
+    #[test]
+    fn an_opened_row_stays_open_when_its_addon_gets_a_name() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(60, None, false));
+        model.update(Msg::More { row: 0 });
+        let mut names = BTreeMap::new();
+        names.insert(ProviderId::new("p"), "Alpha".to_owned());
+        model.set_names(names);
         assert_eq!(model.rows()[0].visible().len(), 2 * ROW_LIMIT);
     }
 

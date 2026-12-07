@@ -114,7 +114,7 @@ impl Render for HomeScreen {
             .pt_2()
             .pb_10();
         if !self.model.is_loaded() {
-            return page.children((0..3).map(|n| skeleton::poster_row(("home-sk", n), 8)));
+            return page.children((0..3_usize).map(|n| skeleton::poster_row(("home-sk", n), 8)));
         }
         if self.model.is_empty() {
             return page.child(empty_state(cx));

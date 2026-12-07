@@ -1,0 +1,7 @@
+# Cross-build for Windows from macOS with MinGW-w64: run scripts/build-windows.sh.
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+ar = "x86_64-w64-mingw32-ar"
+# Link the MinGW runtime (libgcc, winpthread) into the .exe, so it runs on a Windows
+# machine that has no MinGW installed.
+rustflags = ["-C", "link-args=-static"]

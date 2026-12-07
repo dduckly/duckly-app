@@ -275,7 +275,10 @@ mod tests {
     #[test]
     fn typing_does_not_search_before_the_timer() {
         let mut model = SearchModel::default();
-        assert_eq!(model.update(Msg::TextChanged("ha".to_owned())), Action::None);
+        assert_eq!(
+            model.update(Msg::TextChanged("ha".to_owned())),
+            Action::None
+        );
         assert!(model.take_timer().is_some());
         assert!(model.take_timer().is_none());
         assert_eq!(model.phase(), Phase::Idle);
@@ -306,7 +309,10 @@ mod tests {
     #[test]
     fn enter_searches_at_once_and_the_late_timer_does_nothing() {
         let (mut model, generation) = typed("harbor");
-        assert_eq!(model.update(Msg::Submit), Action::Search("harbor".to_owned()));
+        assert_eq!(
+            model.update(Msg::Submit),
+            Action::Search("harbor".to_owned())
+        );
         assert_eq!(model.update(Msg::Debounced(generation)), Action::None);
     }
 
@@ -323,7 +329,10 @@ mod tests {
         let mut model = searching("harbor");
         model.update(Msg::TextChanged(String::new()));
         let generation = model.take_timer().expect("a timer");
-        assert_eq!(model.update(Msg::Debounced(generation)), Action::ClearSearch);
+        assert_eq!(
+            model.update(Msg::Debounced(generation)),
+            Action::ClearSearch
+        );
         assert_eq!(model.phase(), Phase::Idle);
     }
 

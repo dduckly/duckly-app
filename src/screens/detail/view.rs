@@ -77,7 +77,6 @@ fn padded(inner: Div) -> Div {
     div().px_8().pt_4().child(inner)
 }
 
-
 fn hero(details: &Details) -> impl IntoElement {
     let hue = poster::hue_for(&details.title);
     let backdrop = linear_gradient(

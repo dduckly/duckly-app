@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::SearchView;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
-    Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
 use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
@@ -137,13 +137,11 @@ impl Render for SearchScreen {
         page = page.child(grid);
         let hidden = self.model.hidden();
         if hidden > 0 {
-            page = page.child(
-                div().child(
-                    button("show-more", format!("Show {hidden} more"), Kind::Ghost).on_click(
-                        cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
-                    ),
+            page = page.child(div().child(
+                button("show-more", format!("Show {hidden} more"), Kind::Ghost).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
                 ),
-            );
+            ));
         }
         page
     }

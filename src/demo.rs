@@ -5,9 +5,8 @@ use std::time::Duration;
 
 use duckly::model::{ContentType, MediaDetails, MediaPreview, MediaRef, ProviderId, VideoEntry};
 use duckly::protocol::{
-    AddonOutcome, SearchHit, SearchView, TargetOutcome,
-    AddonView, AddonsView, ApiError, ErrorCode, HealthState, HealthView, HomeView, Loadable,
-    MetaView, ShelfView,
+    AddonOutcome, AddonView, AddonsView, ApiError, ErrorCode, HealthState, HealthView, HomeView,
+    Loadable, MetaView, SearchHit, SearchView, ShelfView, TargetOutcome,
 };
 
 const MOVIES: [&str; 12] = [

@@ -12,6 +12,9 @@ use crate::navigator::Route;
 /// 100 items; drawing them all on every engine update made the window sluggish.
 pub const ROW_LIMIT: usize = 24;
 
+/// Rows drawn at first, and added each time the page nears its bottom.
+pub const ROWS_STEP: usize = 6;
+
 /// One title in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
@@ -94,7 +97,8 @@ impl Row {
         }
     }
 
-    fn key(&self) -> (String, String) {
+    /// Identity of the row across snapshots: (addon id, title).
+    pub fn key(&self) -> (String, String) {
         (self.provider.to_string(), self.title.clone())
     }
 }
@@ -109,11 +113,13 @@ pub enum Msg {
         /// Card index within the row.
         index: usize,
     },
-    /// The tile at the end of a row was clicked.
+    /// The tile at the end of a row was clicked, or the row was scrolled to its end.
     More {
         /// Row index.
         row: usize,
     },
+    /// The page was scrolled close to its bottom: draw more rows.
+    NearBottom,
 }
 
 /// State of the home screen.
@@ -128,6 +134,8 @@ pub struct HomeModel {
     limits: HashMap<(String, String), usize>,
     /// Addon names by id, for row headers and failure messages.
     names: BTreeMap<ProviderId, String>,
+    /// Rows drawn beyond the first `ROWS_STEP`, grown as the page is scrolled.
+    extra_rows: usize,
 }
 
 impl HomeModel {
@@ -173,6 +181,19 @@ impl HomeModel {
         true
     }
 
+    /// The rows to draw now: the first ones, more as the page is scrolled.
+    pub fn visible_rows(&self) -> &[Row] {
+        let shown = ROWS_STEP.saturating_add(self.extra_rows);
+        self.rows
+            .get(..shown.min(self.rows.len()))
+            .unwrap_or_default()
+    }
+
+    /// Rows not drawn yet.
+    pub fn hidden_rows(&self) -> usize {
+        self.rows.len().saturating_sub(self.visible_rows().len())
+    }
+
     /// Rows in provider priority order.
     pub fn rows(&self) -> &[Row] {
         &self.rows
@@ -205,7 +226,12 @@ impl HomeModel {
                 let action = match row.more() {
                     More::Reveal(_) => Action::None,
                     More::Fetch => match u32::try_from(index) {
-                        Ok(index) => Action::LoadMoreRow(index),
+                        Ok(page) => {
+                            // Show the spinner now and ask once, even if scrolling
+                            // reports the end again before the engine answers.
+                            row.loading_more = true;
+                            Action::LoadMoreRow(page)
+                        }
                         Err(_) => return Action::None,
                     },
                     More::Loading | More::None => return Action::None,
@@ -214,6 +240,12 @@ impl HomeModel {
                 row.limit = row.limit.saturating_add(ROW_LIMIT);
                 self.limits.insert(row.key(), row.limit);
                 action
+            }
+            Msg::NearBottom => {
+                if self.hidden_rows() > 0 {
+                    self.extra_rows = self.extra_rows.saturating_add(ROWS_STEP);
+                }
+                Action::None
             }
         }
     }
@@ -450,6 +482,30 @@ mod tests {
         names.insert(ProviderId::new("p"), "Alpha".to_owned());
         model.set_names(names);
         assert_eq!(model.rows()[0].visible().len(), 2 * ROW_LIMIT);
+    }
+
+    #[test]
+    fn rows_are_drawn_a_few_at_a_time() {
+        let mut model = HomeModel::default();
+        model.apply(&HomeView {
+            shelves: (0..10).map(|_| shelf(Loadable::Loading)).collect(),
+        });
+        assert_eq!(model.visible_rows().len(), ROWS_STEP);
+        assert_eq!(model.hidden_rows(), 10 - ROWS_STEP);
+        model.update(Msg::NearBottom);
+        assert_eq!(model.visible_rows().len(), 10);
+        assert_eq!(model.hidden_rows(), 0);
+        model.update(Msg::NearBottom);
+        assert_eq!(model.visible_rows().len(), 10);
+    }
+
+    #[test]
+    fn reaching_the_end_twice_asks_for_one_page() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(10, Some(10), false));
+        assert_eq!(model.update(Msg::More { row: 0 }), Action::LoadMoreRow(0));
+        assert_eq!(model.rows()[0].more(), More::Loading);
+        assert_eq!(model.update(Msg::More { row: 0 }), Action::None);
     }
 
     #[test]

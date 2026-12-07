@@ -1,12 +1,12 @@
 //! GPUI view of the home screen: one horizontal row of posters per shelf.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use duckly::model::ProviderId;
 use duckly::protocol::HomeView;
 use gpui::{
-    Context, EventEmitter, FontWeight, IntoElement, Render, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    Context, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{HomeModel, More, Msg, Row, RowState};
@@ -19,10 +19,28 @@ use crate::widgets::icon::spinner;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
 
+/// How close to an end (in pixels) scrolling must come before more is drawn or loaded.
+/// About two posters sideways, a bit more than a row downwards.
+const LOOKAHEAD_X: f32 = 2.0 * poster::CARD_WIDTH;
+const LOOKAHEAD_Y: f32 = 480.0;
+
 /// The home screen entity. It owns the model and reports user input as an `Action`.
-#[derive(Default)]
 pub struct HomeScreen {
     model: HomeModel,
+    /// Scroll position of the page, to draw more rows near its bottom.
+    page_scroll: ScrollHandle,
+    /// Scroll position of each row, by row key, to load more near its right end.
+    row_scrolls: HashMap<(String, String), ScrollHandle>,
+}
+
+impl Default for HomeScreen {
+    fn default() -> Self {
+        Self {
+            model: HomeModel::default(),
+            page_scroll: ScrollHandle::new(),
+            row_scrolls: HashMap::new(),
+        }
+    }
 }
 
 impl HomeScreen {
@@ -39,6 +57,42 @@ impl HomeScreen {
             cx.notify();
         }
     }
+
+    /// Page scrolled: near the bottom, draw the next rows.
+    fn page_scrolled(&mut self, cx: &mut Context<Self>) {
+        if self.model.hidden_rows() == 0 {
+            return;
+        }
+        let offset = self.page_scroll.offset();
+        let max = self.page_scroll.max_offset();
+        // Offsets are negative while scrolled; `max + offset` is what is left below.
+        if max.y + offset.y <= px(LOOKAHEAD_Y) {
+            self.model.update(Msg::NearBottom);
+            cx.notify();
+        }
+    }
+
+    /// A row scrolled sideways: near its right end, reveal or load the next titles.
+    fn row_scrolled(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.model.visible_rows().get(index) else {
+            return;
+        };
+        if !matches!(row.more(), More::Reveal(_) | More::Fetch) {
+            return;
+        }
+        let Some(handle) = self.row_scrolls.get(&row.key()) else {
+            return;
+        };
+        let offset = handle.offset();
+        let max = handle.max_offset();
+        if max.x + offset.x <= px(LOOKAHEAD_X) {
+            let action = self.model.update(Msg::More { row: index });
+            if action != Action::None {
+                cx.emit(action);
+            }
+            cx.notify();
+        }
+    }
 }
 
 impl EventEmitter<Action> for HomeScreen {}
@@ -49,6 +103,8 @@ impl Render for HomeScreen {
             .id("home")
             .flex_1()
             .overflow_y_scroll()
+            .track_scroll(&self.page_scroll)
+            .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             // One axis per trackpad gesture: a sideways swipe over a row never moves the page.
             .restrict_scroll_to_axis()
             .flex()
@@ -63,8 +119,19 @@ impl Render for HomeScreen {
         if self.model.is_empty() {
             return page.child(empty_state(cx));
         }
-        for (index, row) in self.model.rows().iter().enumerate() {
-            page = page.child(render_row(index, row, cx));
+        // Forget scroll handles of rows that are gone.
+        let keys: Vec<(String, String)> = self.model.rows().iter().map(Row::key).collect();
+        self.row_scrolls.retain(|key, _| keys.contains(key));
+        for (index, row) in self.model.visible_rows().iter().enumerate() {
+            let handle = self
+                .row_scrolls
+                .entry(row.key())
+                .or_insert_with(ScrollHandle::new)
+                .clone();
+            page = page.child(render_row(index, row, handle, cx));
+        }
+        if self.model.hidden_rows() > 0 {
+            page = page.child(skeleton::poster_row("home-more-sk", 8));
         }
         page
     }
@@ -95,7 +162,12 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
         )
 }
 
-fn render_row(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl IntoElement {
+fn render_row(
+    index: usize,
+    row: &Row,
+    scroll: ScrollHandle,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
     let header = div()
         .flex()
         .items_baseline()
@@ -122,7 +194,7 @@ fn render_row(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl Int
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
         RowState::Items(_) => div()
             .relative()
-            .child(strip(index, row, cx))
+            .child(strip(index, row, scroll, cx))
             .child(edge_fade())
             .into_any_element(),
     };
@@ -144,7 +216,12 @@ fn edge_fade() -> impl IntoElement {
         ))
 }
 
-fn strip(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl IntoElement {
+fn strip(
+    index: usize,
+    row: &Row,
+    scroll: ScrollHandle,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
     let mut strip = div()
         .id(("row", index))
         .flex()
@@ -153,6 +230,8 @@ fn strip(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl IntoElem
         .w_full()
         .pb_3()
         .overflow_x_scroll()
+        .track_scroll(&scroll)
+        .on_scroll(cx.listener(move |this, _event, _window, cx| this.row_scrolled(index, cx)))
         // A vertical wheel scrolls the page, not this row (GPUI would turn it sideways).
         .restrict_scroll_to_axis();
     for (card_index, card) in row.visible().iter().enumerate() {

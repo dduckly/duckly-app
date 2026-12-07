@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::SearchView;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, Subscription, Task,
-    Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
@@ -20,12 +19,17 @@ use crate::widgets::poster;
 use crate::widgets::status_list::status_list;
 use crate::widgets::text_input::{InputEvent, TextInput};
 
+/// How close to the bottom (in pixels) scrolling must come before the next page is drawn.
+const LOOKAHEAD: f32 = 600.0;
+
 /// The search screen entity.
 pub struct SearchScreen {
     model: SearchModel,
     input: Entity<TextInput>,
     /// The running debounce timer. Replacing it drops (cancels) the previous one.
     debounce: Option<Task<()>>,
+    /// Scroll position of the results, to draw the next page near the bottom.
+    page_scroll: ScrollHandle,
     _input_events: Subscription,
 }
 
@@ -46,6 +50,7 @@ impl SearchScreen {
             model: SearchModel::default(),
             input,
             debounce: None,
+            page_scroll: ScrollHandle::new(),
             _input_events: input_events,
         }
     }
@@ -64,6 +69,18 @@ impl SearchScreen {
     pub fn apply(&mut self, view: &SearchView, cx: &mut Context<Self>) {
         if self.model.apply(view) {
             cx.notify();
+        }
+    }
+
+    /// Results scrolled: near the bottom, draw the next page (the button stays as well).
+    fn page_scrolled(&mut self, cx: &mut Context<Self>) {
+        if self.model.hidden() == 0 {
+            return;
+        }
+        let offset = self.page_scroll.offset();
+        let max = self.page_scroll.max_offset();
+        if max.y + offset.y <= px(LOOKAHEAD) {
+            self.send(Msg::ShowMore, cx);
         }
     }
 
@@ -120,6 +137,8 @@ impl Render for SearchScreen {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.page_scroll)
+            .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             .restrict_scroll_to_axis()
             .flex()
             .flex_col()

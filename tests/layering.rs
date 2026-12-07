@@ -174,8 +174,16 @@ fn images_come_only_as_bytes_from_the_engine() -> Result<()> {
     for path in sources()? {
         let name = relative(&path);
         for line in shipped_code(&path)? {
-            for banned in ["SharedUri", "ImageSource::Resource", "Resource::Uri", "gpui::img"] {
-                assert!(!line.contains(banned), "{name} loads an image from a URL: {line}");
+            for banned in [
+                "SharedUri",
+                "ImageSource::Resource",
+                "Resource::Uri",
+                "gpui::img",
+            ] {
+                assert!(
+                    !line.contains(banned),
+                    "{name} loads an image from a URL: {line}"
+                );
             }
             if line.contains("img(") {
                 assert!(

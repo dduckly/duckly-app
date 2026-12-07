@@ -150,7 +150,6 @@ impl Render for SearchScreen {
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
-            .restrict_scroll_to_axis()
             .flex()
             .flex_col()
             .gap_6()

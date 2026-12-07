@@ -7,9 +7,9 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, MouseButton, NavigationDirection, Render, StyleRefinement, Subscription, Task,
-    Window, WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
+    MouseButton, NavigationDirection, Render, Subscription, Task, Window, WindowControlArea, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;
@@ -668,15 +668,15 @@ impl Root {
 
     fn content(&self) -> AnyElement {
         match self.nav.current() {
-            Route::Home => cached(&self.home),
-            Route::Addons => cached(&self.addons),
-            Route::Search => cached(&self.search),
+            Route::Home => screen(&self.home),
+            Route::Addons => screen(&self.addons),
+            Route::Search => screen(&self.search),
             Route::Detail(_) => match &self.detail {
-                Some(slot) => cached(&slot.screen),
+                Some(slot) => screen(&slot.screen),
                 None => div().into_any_element(),
             },
             Route::Streams { .. } => match &self.streams {
-                Some(slot) => cached(&slot.screen),
+                Some(slot) => screen(&slot.screen),
                 None => div().into_any_element(),
             },
         }
@@ -733,19 +733,9 @@ impl Render for Root {
     }
 }
 
-/// A screen as a cached view: its subtree is reused from the last frame unless the screen
-/// itself called `notify`. A toast, a timer or a hover elsewhere then no longer rebuilds
-/// hundreds of poster cards.
-fn cached<V: Render>(screen: &Entity<V>) -> AnyElement {
-    AnyView::from(screen.clone())
-        .cached(
-            StyleRefinement::default()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0(),
-        )
-        .into_any_element()
+/// A screen entity as an element of the root.
+fn screen<V: Render>(entity: &Entity<V>) -> AnyElement {
+    entity.clone().into_any_element()
 }
 
 /// Runs a GPUI task that hands every view of `feed` to `apply`. Dropping the task drops the

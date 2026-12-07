@@ -72,8 +72,6 @@ impl Render for DetailScreen {
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
-            // One axis per trackpad gesture: a sideways swipe over a row never moves the page.
-            .restrict_scroll_to_axis()
             .flex()
             .flex_col();
         match self.model.state() {

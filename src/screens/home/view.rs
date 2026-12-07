@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use duckly::model::ProviderId;
 use duckly::protocol::HomeView;
 use gpui::{
-    Context, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Window, div,
+    Context, EventEmitter, FontWeight, IntoElement, Render, ScrollDelta, ScrollHandle, Window, div,
     linear_color_stop, linear_gradient, prelude::*, px,
 };
 
@@ -105,8 +105,6 @@ impl Render for HomeScreen {
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
-            // One axis per trackpad gesture: a sideways swipe over a row never moves the page.
-            .restrict_scroll_to_axis()
             .flex()
             .flex_col()
             .gap_8()
@@ -198,11 +196,26 @@ fn render_row(
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
         RowState::Items(_) => div()
             .relative()
+            // Runs after the row has scrolled and before the page: a mostly sideways
+            // swipe (and its momentum) stops here, so it never moves the page.
+            .on_scroll(|event, _window, cx| {
+                if mostly_sideways(&event.delta) {
+                    cx.stop_propagation();
+                }
+            })
             .child(strip(index, row, scroll, cx))
             .child(edge_fade())
             .into_any_element(),
     };
     div().flex().flex_col().gap_3().child(header).child(body)
+}
+
+/// True when a scroll moves more sideways than up or down.
+fn mostly_sideways(delta: &ScrollDelta) -> bool {
+    match delta {
+        ScrollDelta::Pixels(point) => point.x.abs() > point.y.abs(),
+        ScrollDelta::Lines(point) => point.x.abs() > point.y.abs(),
+    }
 }
 
 /// Fades the right edge, so a cut poster reads as "scroll for more".

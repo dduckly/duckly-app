@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, VideoRef};
+use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, Url, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
@@ -18,6 +18,7 @@ use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
 use crate::keys::{FocusSearch, GoBack, Refresh};
 use crate::navigator::{Navigator, Route};
+use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
@@ -84,6 +85,8 @@ pub struct Root {
     search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
     streams: Option<StreamsSlot>,
+    /// Poster images shared by home, search and detail.
+    posters: Entity<Posters>,
     _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -96,7 +99,12 @@ impl Root {
             Boot::Engine(bridge) => (false, Some(bridge), None),
             Boot::Failed(error) => (false, None, Some(error)),
         };
-        let home = cx.new(|_| HomeScreen::default());
+        let posters = cx.new(|_| Posters::default());
+        let posters_subscription = cx.subscribe(
+            &posters,
+            |this: &mut Self, _posters, wanted: &Wanted, cx| this.fetch_posters(&wanted.0, cx),
+        );
+        let home = cx.new(|cx| HomeScreen::new(posters.clone(), cx));
         let addons = cx.new(AddonsScreen::new);
         let home_subscription = cx
             .subscribe(&home, |this: &mut Self, _screen, action: &Action, cx| {
@@ -106,7 +114,7 @@ impl Root {
             .subscribe(&addons, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
-        let search = cx.new(SearchScreen::new);
+        let search = cx.new(|cx| SearchScreen::new(posters.clone(), cx));
         let search_subscription = cx
             .subscribe(&search, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
@@ -154,12 +162,37 @@ impl Root {
             detail: None,
             streams: None,
             _feeds: feeds,
-            _subscriptions: vec![home_subscription, addons_subscription, search_subscription],
+            posters,
+            _subscriptions: vec![
+                home_subscription,
+                addons_subscription,
+                search_subscription,
+                posters_subscription,
+            ],
         };
         if demo {
             root.set_names(names_of(&demo::addons()), cx);
         }
         root
+    }
+
+    /// Fetches newly wanted posters through the engine (decision 032 in the engine) and
+    /// hands the bytes to the posters entity. Without an engine (demo) they stay as
+    /// placeholders.
+    fn fetch_posters(&mut self, urls: &[Url], cx: &mut Context<Self>) {
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        for url in urls {
+            let pending = bridge.image(url.clone());
+            let posters = self.posters.downgrade();
+            let url = url.clone();
+            cx.spawn(async move |_this, cx| {
+                let bytes = pending.await;
+                let _ = posters.update(cx, |posters, cx| posters.arrived(&url, bytes, cx));
+            })
+            .detach();
+        }
     }
 
     /// The window focuses this at start so shortcuts work at once.
@@ -411,7 +444,8 @@ impl Root {
         if self.detail.as_ref().is_some_and(|slot| slot.media == media) {
             return;
         }
-        let screen = cx.new(|_| DetailScreen::default());
+        let posters = self.posters.clone();
+        let screen = cx.new(|cx| DetailScreen::new(posters, cx));
         let names = self.names.clone();
         screen.update(cx, |screen, cx| screen.set_names(names, cx));
         let subscription = cx

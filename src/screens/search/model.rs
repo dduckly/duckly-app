@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, ProviderId};
+use duckly::model::{MediaRef, ProviderId, Url};
 use duckly::protocol::SearchView;
 
 use crate::action::Action;
@@ -32,6 +32,8 @@ pub struct Hit {
     pub title: String,
     /// The line under the title: year and kind, e.g. `2010 · Series`.
     pub caption: String,
+    /// Poster address; the image itself comes from the engine.
+    pub poster: Option<Url>,
 }
 
 /// What the line under the field says.
@@ -127,6 +129,7 @@ impl SearchModel {
                 media: hit.media.clone(),
                 title: hit.title.clone(),
                 caption: caption(hit.year_text.as_deref(), hit.media.content_type.as_str()),
+                poster: hit.poster.clone(),
             })
             .collect();
         let statuses = outcomes::statuses(&view.outcomes, &self.names);

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, QueryId, StreamId, VideoRef};
+use duckly::model::{MediaRef, QueryId, StreamId, Url, VideoRef};
 use duckly::protocol::{Command, Event, InstallPreview, View};
 use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
@@ -157,6 +157,19 @@ impl Bridge {
                 .confirm_install(&preview)
                 .await
                 .map(|_id| ())
+                .map_err(|error| error.message)
+        })
+    }
+
+    /// The bytes of a poster or other image, through the engine's transport and rules
+    /// (https, no private addresses, size and time limits, decision 032 in the engine).
+    pub fn image(&self, url: Url) -> impl Future<Output = Result<Vec<u8>, String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            handle
+                .fetch_image(&url)
+                .await
+                .map(|bytes| bytes.to_vec())
                 .map_err(|error| error.message)
         })
     }

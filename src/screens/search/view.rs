@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use duckly::model::ProviderId;
+use duckly::model::{ProviderId, Url};
 use duckly::protocol::SearchView;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, ScrollHandle,
@@ -12,6 +12,7 @@ use gpui::{
 
 use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
 use crate::action::Action;
+use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
@@ -31,14 +32,18 @@ pub struct SearchScreen {
     debounce: Option<Task<()>>,
     /// Scroll position of the results, to draw the next page near the bottom.
     page_scroll: ScrollHandle,
+    /// Poster images, shared by the screens.
+    posters: Entity<Posters>,
     _input_events: Subscription,
+    _posters_changed: Subscription,
 }
 
 impl EventEmitter<Action> for SearchScreen {}
 
 impl SearchScreen {
-    /// An empty search.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// An empty search that draws its posters from `posters`.
+    pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
+        let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
         let input = cx.new(|cx| TextInput::new("Search movies and series", cx));
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
@@ -52,7 +57,9 @@ impl SearchScreen {
             input,
             debounce: None,
             page_scroll: ScrollHandle::new(),
+            posters,
             _input_events: input_events,
+            _posters_changed: posters_changed,
         }
     }
 
@@ -192,10 +199,25 @@ impl Render for SearchScreen {
         if phase == Phase::Searching {
             page = page.child(skeleton::poster_grid("search-sk", 12));
         }
+        let wanted: Vec<Url> = self
+            .model
+            .visible()
+            .iter()
+            .filter_map(|hit| hit.poster.clone())
+            .collect();
+        if !wanted.is_empty() {
+            self.posters
+                .update(cx, |posters, cx| posters.want(wanted, cx));
+        }
         let mut grid = div().flex().flex_wrap().gap_4();
         for (index, hit) in self.model.visible().iter().enumerate() {
+            let image = hit
+                .poster
+                .as_ref()
+                .and_then(|url| self.posters.read(cx).get(url));
+            let caption = Some(hit.caption.as_str());
             grid = grid.child(
-                poster::card(("hit", index), &hit.title, Some(hit.caption.as_str())).on_click(
+                poster::card(("hit", index), &hit.title, caption, image).on_click(
                     cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
                 ),
             );

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use duckly::model::{MediaRef, ProviderId};
+use duckly::model::{MediaRef, ProviderId, Url};
 use duckly::protocol::{HomeView, Loadable, ShelfView};
 
 use crate::action::Action;
@@ -24,6 +24,8 @@ pub struct Card {
     pub title: String,
     /// Year text exactly as the addon sent it.
     pub year: Option<String>,
+    /// Poster address; the image itself comes from the engine.
+    pub poster: Option<Url>,
 }
 
 /// What a row shows. Loading, failed and empty stay different things.
@@ -290,6 +292,7 @@ fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
                     media: item.media.clone(),
                     title: item.title.clone(),
                     year: item.year_text.clone(),
+                    poster: item.poster.clone(),
                 })
                 .collect(),
         ),

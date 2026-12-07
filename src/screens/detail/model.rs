@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use duckly::model::{ProviderId, VideoRef};
+use duckly::model::{ProviderId, Url, VideoRef};
 use duckly::protocol::{Loadable, MetaView};
 
 use crate::action::Action;
@@ -45,6 +45,8 @@ pub struct Details {
     pub source: String,
     /// The video to play when there are no episodes (a movie).
     pub movie: Option<VideoRef>,
+    /// Poster address; the image itself comes from the engine.
+    pub poster: Option<Url>,
 }
 
 /// Loading state of the screen.
@@ -152,6 +154,7 @@ impl DetailModel {
                         .cloned()
                         .unwrap_or_else(|| details.provider.to_string()),
                     movie: details.videos.is_empty().then(|| details.movie_video()),
+                    poster: details.poster.clone(),
                 }))
             }
         };

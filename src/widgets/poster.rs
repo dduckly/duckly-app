@@ -1,9 +1,12 @@
-//! Placeholder posters. Real images arrive as bytes from the engine (spec section 6);
-//! until then a tile is a gradient derived from the title, with its initials.
+//! Posters. Images arrive as bytes from the engine (spec section 6), never from a URL;
+//! until one arrives, or when it cannot be loaded, a tile is a gradient derived from the
+//! title, with its initials.
+
+use std::sync::Arc;
 
 use gpui::{
-    Div, ElementId, FontWeight, Stateful, div, hsla, linear_color_stop, linear_gradient,
-    prelude::*, px, transparent_black,
+    Div, ElementId, FontWeight, Image, ObjectFit, Stateful, StyledImage, div, hsla, img,
+    linear_color_stop, linear_gradient, prelude::*, px, transparent_black,
 };
 
 use crate::theme;
@@ -32,17 +35,18 @@ pub fn initials(title: &str) -> String {
 }
 
 /// A gradient tile of the given size.
-pub fn tile(title: &str, width: f32, height: f32) -> Div {
+pub fn tile(title: &str, width: f32, height: f32, image: Option<Arc<Image>>) -> Div {
     let hue = hue_for(title);
     let top = hsla(hue, 0.55, 0.38, 1.0);
     let bottom = hsla((hue + 0.07) % 1.0, 0.5, 0.13, 1.0);
-    div()
+    let base = div()
         .w(px(width))
         .h(px(height))
         .flex_none()
         .rounded(px(14.))
         .border_1()
         .border_color(transparent_black())
+        .overflow_hidden()
         .flex()
         .items_center()
         .justify_center()
@@ -50,15 +54,30 @@ pub fn tile(title: &str, width: f32, height: f32) -> Div {
             160.,
             linear_color_stop(top, 0.0),
             linear_color_stop(bottom, 1.0),
-        ))
-        .text_color(theme::text())
-        .text_size(px(width / 4.0))
-        .font_weight(FontWeight::BOLD)
-        .child(initials(title))
+        ));
+    match image {
+        // Bytes from the engine, never a URL: `img()` gets an `Arc<Image>` only here.
+        Some(image) => base.child(
+            img(image)
+                .size_full()
+                .rounded(px(13.))
+                .object_fit(ObjectFit::Cover),
+        ),
+        None => base
+            .text_color(theme::text())
+            .text_size(px(width / 4.0))
+            .font_weight(FontWeight::BOLD)
+            .child(initials(title)),
+    }
 }
 
 /// A poster with its title and year underneath. The caller adds `.on_click(..)`.
-pub fn card(id: impl Into<ElementId>, title: &str, year: Option<&str>) -> Stateful<Div> {
+pub fn card(
+    id: impl Into<ElementId>,
+    title: &str,
+    year: Option<&str>,
+    image: Option<Arc<Image>>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .group("poster-card")
@@ -69,7 +88,7 @@ pub fn card(id: impl Into<ElementId>, title: &str, year: Option<&str>) -> Statef
         .w(px(CARD_WIDTH))
         .cursor_pointer()
         .child(
-            tile(title, CARD_WIDTH, CARD_HEIGHT)
+            tile(title, CARD_WIDTH, CARD_HEIGHT, image)
                 .group_hover("poster-card", |style| style.border_color(theme::accent())),
         )
         .child(

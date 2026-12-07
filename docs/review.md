@@ -10,7 +10,7 @@ State at the end of the roadmap. ✅ done · ⚠️ done with a note · ⛔ bloc
 | Step | Status | Where |
 |---|---|---|
 | A0.0 engine moved to `engine/` | ✅ | separate git repos `app/` and `engine/` (spec D2 says one repo; your choice, still works through `../engine`) |
-| A0.1 engine image fetch | ⛔ | engine work, not done; blocks A3.2 |
+| A0.1 engine image fetch | ✅ | engine decision 032, `EngineHandle::fetch_image` |
 | A1.1 workspace, lints, CI, layering test | ✅ | `Cargo.toml`, `scripts/ci.sh`, `tests/layering.rs`, decision 001 |
 | A1.2 window and root view | ✅ | `main.rs`, `root.rs` |
 | A1.3 bridge: runtime, engine start, `run()` | ✅ | `bridge/mod.rs`, decision 003 (start fails → red banner) |
@@ -19,7 +19,7 @@ State at the end of the roadmap. ✅ done · ⚠️ done with a note · ⛔ bloc
 | A2.3 install with preview + confirm, remove, enable | ✅ | preview dialog, remove asks first |
 | A2.4 refresh, scopes, hash, toasts | ✅ | Settings panel per addon, `toasts.rs` |
 | A3.1 home rows | ✅ | `screens/home` |
-| A3.2 posters | ⛔ | placeholder tiles until the engine fetches images (A0.1); `img()` never used |
+| A3.2 posters | ✅ | bytes from the engine into `img(Arc<Image>)`; only drawn posters are fetched; gradient placeholder |
 | A3.3 "More" per row | ✅ | reveal loaded titles, then `LoadMore` |
 | A4.1 search with debounce and per-addon status | ✅ | `screens/search` |
 | A4.2 detail for movies | ✅ | year, runtime, rating, genres, description, Streams |
@@ -36,7 +36,7 @@ State at the end of the roadmap. ✅ done · ⚠️ done with a note · ⛔ bloc
 - **5.1 Addons** ✅ name, version, health, `local`, scopes, hash; on/off, remove (asks first); install URL + local checkbox → preview (name, domain, resources, types, warnings, blocking errors) → Confirm/Cancel; Refresh; first run opens here, explains, suggests nothing. Extra: the engine's overlap hints.
 - **5.2 Home** ✅ one row per shelf, `"<name> · <type>"`, title and `year_text` as sent, failed rows name the addon, other rows unaffected, "More". ⚠️ 24 posters per row at first (performance); more on click.
 - **5.3 Search** ✅ 300 ms debounce by timer message, new text replaces the subscription, progressive results, status per addon.
-- **5.4 Detail** ✅ ⚠️ poster and background are placeholders (A3.2).
+- **5.4 Detail** ✅ poster from the engine; the background image is not used yet.
 - **5.5 Streams** ✅ title, attributes, addon (+N), size, score reasons; "Show N unsupported" with the reason; "Why?"; Play.
 
 ## States (A6.2, section 3.4)
@@ -92,8 +92,7 @@ State at the end of the roadmap. ✅ done · ⚠️ done with a note · ⛔ bloc
 ## Open
 
 1. **Compile and run `./scripts/ci.sh`** (see the note at the top).
-2. **Engine A0.1** `fetch_image` in the facade, then A3.2 posters in the app.
-3. Windows build unverified (decision 005).
-4. "Later" items from section 5: subtitles picker, continue watching (needs player
+2. Windows build unverified (decision 005).
+3. "Later" items from section 5: subtitles picker, continue watching (needs player
    progress, decision 004), settings (player, data folder), full keyboard navigation,
    diagnostics panel.

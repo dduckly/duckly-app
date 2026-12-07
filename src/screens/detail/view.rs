@@ -1,16 +1,18 @@
 //! GPUI view of the detail screen: a hero, then seasons and episodes or the credits.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use duckly::model::ProviderId;
 use duckly::protocol::MetaView;
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window,
-    div, hsla, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, ScrollHandle,
+    Stateful, Subscription, Window, div, hsla, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, Episode, Msg, State};
 use crate::action::Action;
+use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::button::{Kind, button, chip, icon_button};
 use crate::widgets::icon::Icon;
@@ -24,18 +26,23 @@ pub struct DetailScreen {
     model: DetailModel,
     /// Scroll position, to draw more episodes near the bottom.
     page_scroll: ScrollHandle,
-}
-
-impl Default for DetailScreen {
-    fn default() -> Self {
-        Self {
-            model: DetailModel::default(),
-            page_scroll: ScrollHandle::new(),
-        }
-    }
+    /// Poster images, shared by the screens.
+    posters: Entity<Posters>,
+    _posters_changed: Subscription,
 }
 
 impl DetailScreen {
+    /// A screen waiting for the engine, drawing its poster from `posters`.
+    pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
+        let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
+        Self {
+            model: DetailModel::default(),
+            page_scroll: ScrollHandle::new(),
+            posters,
+            _posters_changed: posters_changed,
+        }
+    }
+
     /// Scrolled: near the bottom, draw the next episodes.
     fn page_scrolled(&mut self, cx: &mut Context<Self>) {
         if self.model.hidden_episodes() == 0 {
@@ -102,7 +109,15 @@ impl Render for DetailScreen {
                 )))
                 .child(padded(status_list(self.model.statuses()))),
             State::Ready(details) => {
-                page.child(hero(details, cx))
+                if let Some(url) = details.poster.clone() {
+                    self.posters
+                        .update(cx, |posters, cx| posters.want(vec![url], cx));
+                }
+                let image = details
+                    .poster
+                    .as_ref()
+                    .and_then(|url| self.posters.read(cx).get(url));
+                page.child(hero(details, image, cx))
                     .child(body(&self.model, details, cx))
             }
         }
@@ -113,7 +128,11 @@ fn padded(inner: Div) -> Div {
     div().px_8().pt_4().child(inner)
 }
 
-fn hero(details: &Details, cx: &mut Context<DetailScreen>) -> impl IntoElement {
+fn hero(
+    details: &Details,
+    image: Option<Arc<Image>>,
+    cx: &mut Context<DetailScreen>,
+) -> impl IntoElement {
     let hue = poster::hue_for(&details.title);
     let backdrop = linear_gradient(
         180.,
@@ -174,7 +193,7 @@ fn hero(details: &Details, cx: &mut Context<DetailScreen>) -> impl IntoElement {
         .pt_8()
         .pb_10()
         .bg(backdrop)
-        .child(poster::tile(&details.title, 200.0, 300.0))
+        .child(poster::tile(&details.title, 200.0, 300.0, image))
         .child(info)
 }
 

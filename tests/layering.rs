@@ -167,14 +167,24 @@ fn no_unwrap_expect_or_panic_outside_tests() -> Result<()> {
 }
 
 #[test]
-fn no_posters_through_gpui_img() -> Result<()> {
-    // Poster bytes come from the engine; `img()` with a URL would bypass its network rules.
-    let found = violations(&sources()?, &["img(", "gpui::img"])?;
-    assert!(
-        found.is_empty(),
-        "img() is not allowed:\n{}",
-        found.join("\n")
-    );
+fn images_come_only_as_bytes_from_the_engine() -> Result<()> {
+    // Spec 6: GPUI must never load an image from a URL (that would bypass the engine's
+    // network rules). The only `img(` is in the poster widget, and it takes an
+    // `Arc<Image>` built from engine bytes.
+    for path in sources()? {
+        let name = relative(&path);
+        for line in shipped_code(&path)? {
+            for banned in ["SharedUri", "ImageSource::Resource", "Resource::Uri", "gpui::img"] {
+                assert!(!line.contains(banned), "{name} loads an image from a URL: {line}");
+            }
+            if line.contains("img(") {
+                assert!(
+                    name == "src/widgets/poster.rs" && line.contains("img(image)"),
+                    "{name} uses img() outside the poster widget: {line}"
+                );
+            }
+        }
+    }
     Ok(())
 }
 

@@ -2,16 +2,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use duckly::model::ProviderId;
+use duckly::model::{ProviderId, Url};
 use duckly::protocol::HomeView;
 use gpui::{
-    Context, EventEmitter, FontWeight, IntoElement, Render, ScrollDelta, ScrollHandle, Window, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollDelta, ScrollHandle,
+    Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{HomeModel, More, Msg, Row, RowState};
 use crate::action::Action;
 use crate::navigator::Route;
+use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::spinner;
@@ -31,19 +32,24 @@ pub struct HomeScreen {
     page_scroll: ScrollHandle,
     /// Scroll position of each row, by row key, to load more near its right end.
     row_scrolls: HashMap<(String, String), ScrollHandle>,
+    /// Poster images, shared by the screens.
+    posters: Entity<Posters>,
+    _posters_changed: Subscription,
 }
 
-impl Default for HomeScreen {
-    fn default() -> Self {
+impl HomeScreen {
+    /// An empty home that draws its posters from `posters`.
+    pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
+        let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
         Self {
             model: HomeModel::default(),
             page_scroll: ScrollHandle::new(),
             row_scrolls: HashMap::new(),
+            posters,
+            _posters_changed: posters_changed,
         }
     }
-}
 
-impl HomeScreen {
     /// Which addon is called what, for row headers and failure messages.
     pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>, cx: &mut Context<Self>) {
         if self.model.set_names(names) {
@@ -120,9 +126,20 @@ impl Render for HomeScreen {
         // Forget scroll handles of rows that are gone.
         let keys: Vec<(String, String)> = self.model.rows().iter().map(Row::key).collect();
         self.row_scrolls.retain(|key, _| keys.contains(key));
+        // Ask for the posters about to be drawn; the rest load when they come into view.
+        let wanted: Vec<Url> = self
+            .model
+            .visible_rows()
+            .iter()
+            .flat_map(|row| row.visible().iter().filter_map(|card| card.poster.clone()))
+            .collect();
+        if !wanted.is_empty() {
+            self.posters
+                .update(cx, |posters, cx| posters.want(wanted, cx));
+        }
         for (index, row) in self.model.visible_rows().iter().enumerate() {
             let handle = self.row_scrolls.entry(row.key()).or_default().clone();
-            page = page.child(render_row(index, row, handle, cx));
+            page = page.child(render_row(index, row, handle, &self.posters, cx));
         }
         if self.model.hidden_rows() > 0 {
             page = page.child(skeleton::poster_row("home-more-sk", 8));
@@ -160,6 +177,7 @@ fn render_row(
     index: usize,
     row: &Row,
     scroll: ScrollHandle,
+    posters: &Entity<Posters>,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
     let header = div()
@@ -203,7 +221,7 @@ fn render_row(
                     cx.stop_propagation();
                 }
             })
-            .child(strip(index, row, scroll, cx))
+            .child(strip(index, row, scroll, posters, cx))
             .child(edge_fade())
             .into_any_element(),
     };
@@ -237,6 +255,7 @@ fn strip(
     index: usize,
     row: &Row,
     scroll: ScrollHandle,
+    posters: &Entity<Posters>,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
     let mut strip = div()
@@ -252,14 +271,23 @@ fn strip(
         // A vertical wheel scrolls the page, not this row (GPUI would turn it sideways).
         .restrict_scroll_to_axis();
     for (card_index, card) in row.visible().iter().enumerate() {
-        let poster = poster::card(("card", card_index), &card.title, card.year.as_deref())
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                let action = this.model.update(Msg::OpenCard {
-                    row: index,
-                    index: card_index,
-                });
-                cx.emit(action);
-            }));
+        let image = card
+            .poster
+            .as_ref()
+            .and_then(|url| posters.read(cx).get(url));
+        let poster = poster::card(
+            ("card", card_index),
+            &card.title,
+            card.year.as_deref(),
+            image,
+        )
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            let action = this.model.update(Msg::OpenCard {
+                row: index,
+                index: card_index,
+            });
+            cx.emit(action);
+        }));
         strip = strip.child(poster);
     }
     let (big, small) = match row.more() {

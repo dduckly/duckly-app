@@ -1,25 +1,40 @@
 //! The root view: sidebar, top bar and the screen of the current route.
-//! It executes the `Action`s the screens return.
+//! It executes the `Action`s the screens return and feeds them engine views.
 
 use duckly::model::MediaRef;
+use duckly::protocol::{Command, InstallPreview, View};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Window,
+    AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
     WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::Action;
+use crate::bridge::{Bridge, ViewFeed};
 use crate::demo;
 use crate::navigator::{Navigator, Route};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
 use crate::theme;
-use crate::widgets::button::{Kind, button};
+use crate::widgets::button::{Kind, icon_button};
+use crate::widgets::icon::{Icon, icon};
+use crate::widgets::notice::notice;
 
-/// The open detail screen. Dropping it drops the subscription with it.
+/// Where the screens get their data from.
+pub enum Boot {
+    /// Synthetic views from `demo.rs`.
+    Demo,
+    /// A running engine.
+    Engine(Bridge),
+    /// The engine could not start; the text is shown in the window.
+    Failed(String),
+}
+
+/// The open detail screen. Dropping it drops its feed task, which cancels the engine query.
 struct DetailSlot {
     media: MediaRef,
     screen: Entity<DetailScreen>,
+    _feed: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -27,34 +42,56 @@ struct DetailSlot {
 pub struct Root {
     nav: Navigator,
     demo: bool,
+    bridge: Option<Bridge>,
+    engine_error: Option<String>,
+    /// The first addons view decides the start screen (Addons when empty, Home otherwise).
+    started: bool,
     home: Entity<HomeScreen>,
     addons: Entity<AddonsScreen>,
     detail: Option<DetailSlot>,
+    _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Root {
-    /// With `demo` the screens show synthetic data; without it the app starts empty on the
-    /// Addons screen, as the spec requires.
-    pub fn new(demo: bool, cx: &mut Context<Self>) -> Self {
+    /// Builds the root for the given data source.
+    pub fn new(boot: Boot, cx: &mut Context<Self>) -> Self {
+        let (demo, bridge, engine_error) = match boot {
+            Boot::Demo => (true, None, None),
+            Boot::Engine(bridge) => (false, Some(bridge), None),
+            Boot::Failed(error) => (false, None, Some(error)),
+        };
         let home = cx.new(|_| HomeScreen::default());
-        let addons = cx.new(|_| AddonsScreen::default());
-        let home_subscription = cx.subscribe(
-            &home,
-            |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
-        );
+        let addons = cx.new(AddonsScreen::new);
+        let home_subscription = cx
+            .subscribe(&home, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
+        let addons_subscription = cx
+            .subscribe(&addons, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
         if demo {
             home.update(cx, |screen, cx| screen.apply(&demo::home(), cx));
             addons.update(cx, |screen, cx| screen.apply(&demo::addons(), cx));
+        }
+        let mut feeds = Vec::new();
+        if let Some(bridge) = &bridge {
+            feeds.push(pump(bridge.addons(), cx, apply_addons));
+            feeds.push(pump(bridge.home(), cx, apply_home));
         }
         let start = if demo { Route::Home } else { Route::Addons };
         Self {
             nav: Navigator::new(start),
             demo,
+            bridge,
+            engine_error,
+            started: demo,
             home,
             addons,
             detail: None,
-            _subscriptions: vec![home_subscription],
+            _feeds: feeds,
+            _subscriptions: vec![home_subscription, addons_subscription],
         }
     }
 
@@ -62,7 +99,69 @@ impl Root {
         match action {
             Action::None => {}
             Action::Navigate(route) => self.go(route, cx),
+            Action::Install { url, local } => self.install(url, local, cx),
+            Action::ConfirmInstall(preview) => self.confirm_install(preview, cx),
+            Action::Dispatch(command) => self.dispatch(command, cx),
         }
+    }
+
+    /// Why an engine action cannot run right now.
+    fn offline_reason(&self) -> String {
+        if self.demo {
+            "Installing is off in demo mode. Start without --demo.".to_owned()
+        } else {
+            "The engine is not running.".to_owned()
+        }
+    }
+
+    fn install(&mut self, url: String, local: bool, cx: &mut Context<Self>) {
+        let Some(bridge) = &self.bridge else {
+            let reason = self.offline_reason();
+            self.addons
+                .update(cx, |screen, cx| screen.preview_arrived(Err(reason), cx));
+            return;
+        };
+        let pending = bridge.install(url, local);
+        cx.spawn(async move |this, cx| {
+            let result = pending.await;
+            let _ = this.update(cx, |root, cx| {
+                root.addons
+                    .update(cx, |screen, cx| screen.preview_arrived(result, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_install(&mut self, preview: InstallPreview, cx: &mut Context<Self>) {
+        let Some(bridge) = &self.bridge else {
+            let reason = self.offline_reason();
+            self.addons
+                .update(cx, |screen, cx| screen.install_finished(Err(reason), cx));
+            return;
+        };
+        let pending = bridge.confirm(preview);
+        cx.spawn(async move |this, cx| {
+            let result = pending.await;
+            let _ = this.update(cx, |root, cx| {
+                root.addons
+                    .update(cx, |screen, cx| screen.install_finished(result, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn dispatch(&mut self, command: Command, cx: &mut Context<Self>) {
+        let Some(bridge) = &self.bridge else {
+            tracing::warn!("{}", self.offline_reason());
+            return;
+        };
+        let pending = bridge.dispatch(command);
+        cx.spawn(async move |_this, _cx| {
+            if let Err(error) = pending.await {
+                tracing::warn!(%error, "command failed");
+            }
+        })
+        .detach();
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -92,17 +191,23 @@ impl Root {
             return;
         }
         let screen = cx.new(|_| DetailScreen::default());
-        let subscription = cx.subscribe(
-            &screen,
-            |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
-        );
+        let subscription = cx
+            .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
         if self.demo {
             let view = demo::meta(&media);
             screen.update(cx, |screen, cx| screen.apply(&view, cx));
         }
+        let feed = self
+            .bridge
+            .as_ref()
+            .map(|bridge| bridge.meta(media.clone()))
+            .map(|feed| pump(feed, cx, apply_meta));
         self.detail = Some(DetailSlot {
             media,
             screen,
+            _feed: feed,
             _subscription: subscription,
         });
     }
@@ -110,8 +215,7 @@ impl Root {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.nav.active_root().clone();
         let logo = div()
-            .w(px(40.))
-            .h(px(40.))
+            .size(px(40.))
             .flex()
             .items_center()
             .justify_center()
@@ -124,33 +228,36 @@ impl Root {
                 linear_color_stop(theme::accent(), 1.0),
             ))
             .child("D");
-        let mut items = div().flex().flex_col().items_center().gap_2();
+        let mut items = div().flex().flex_col().items_center().gap_1();
         for (glyph, route) in [
-            ("⌂", Route::Home),
-            ("⌕", Route::Search),
-            ("✦", Route::Addons),
+            (Icon::Home, Route::Home),
+            (Icon::Search, Route::Search),
+            (Icon::Addons, Route::Addons),
         ] {
             let selected = route == active;
+            let color = if selected {
+                theme::text()
+            } else {
+                theme::muted()
+            };
             let label = route.title();
             items = items.child(
                 div()
                     .id(label)
-                    .w(px(64.))
-                    .py_2()
+                    .size(px(64.))
                     .flex()
                     .flex_col()
                     .items_center()
+                    .justify_center()
                     .gap_1()
                     .rounded(px(14.))
                     .cursor_pointer()
-                    .when(selected, |item| {
-                        item.bg(theme::accent_soft()).text_color(theme::text())
-                    })
+                    .text_color(color)
+                    .when(selected, |item| item.bg(theme::accent_soft()))
                     .when(!selected, |item| {
-                        item.text_color(theme::muted())
-                            .hover(|style| style.bg(theme::surface_hi()))
+                        item.hover(|style| style.bg(theme::surface_hi()))
                     })
-                    .child(div().text_size(px(20.)).child(glyph))
+                    .child(icon(glyph, 22., color))
                     .child(
                         div()
                             .text_size(px(11.))
@@ -169,7 +276,7 @@ impl Root {
             .gap_6()
             .flex_none()
             .w(px(88.))
-            .pt_12()
+            .pt(px(52.))
             .bg(theme::surface())
             .border_r_1()
             .border_color(theme::border())
@@ -188,7 +295,7 @@ impl Root {
             .window_control_area(WindowControlArea::Drag);
         if self.nav.can_back() {
             bar = bar.child(
-                button("back", "← Back", Kind::Ghost)
+                icon_button("back", Icon::Back, "Back", Kind::Ghost)
                     .on_click(cx.listener(|this, _event, _window, cx| this.back(cx))),
             );
         }
@@ -202,9 +309,12 @@ impl Root {
         .child(
             div()
                 .id("search-pill")
+                .flex()
+                .items_center()
+                .gap_2()
                 .w(px(320.))
+                .h(px(36.))
                 .px_4()
-                .py_2()
                 .rounded_full()
                 .bg(theme::surface())
                 .border_1()
@@ -213,7 +323,8 @@ impl Root {
                 .text_color(theme::muted())
                 .cursor_pointer()
                 .hover(|style| style.border_color(theme::accent()))
-                .child("⌕  Search titles")
+                .child(icon(Icon::Search, 16., theme::muted()))
+                .child("Search titles")
                 .on_click(cx.listener(|this, _event, _window, cx| {
                     this.go(Route::Search, cx);
                 })),
@@ -230,8 +341,9 @@ impl Root {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_2()
+                .gap_3()
                 .text_color(theme::muted())
+                .child(icon(Icon::Search, 40., theme::muted()))
                 .child(
                     div()
                         .text_size(px(20.))
@@ -251,6 +363,12 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let banner = self.engine_error.as_ref().map(|error| {
+            div().px_8().pb_4().child(notice(
+                format!("The engine is not running: {error}"),
+                theme::danger(),
+            ))
+        });
         div()
             .size_full()
             .flex()
@@ -265,6 +383,7 @@ impl Render for Root {
                     .flex_1()
                     .min_w_0()
                     .child(self.top_bar(cx))
+                    .children(banner)
                     .child(
                         div()
                             .flex()
@@ -274,5 +393,48 @@ impl Render for Root {
                             .child(self.content()),
                     ),
             )
+    }
+}
+
+/// Runs a GPUI task that hands every view of `feed` to `apply`. Dropping the task drops the
+/// feed, which ends the bridge forwarder and cancels the engine query.
+fn pump(
+    mut feed: ViewFeed,
+    cx: &mut Context<Root>,
+    apply: fn(&mut Root, &View, &mut Context<Root>),
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        while let Some(view) = feed.next().await {
+            if this.update(cx, |root, cx| apply(root, &view, cx)).is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn apply_addons(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    let View::Addons(addons) = view else {
+        return;
+    };
+    root.addons
+        .update(cx, |screen, cx| screen.apply(addons, cx));
+    if !root.started {
+        root.started = true;
+        let untouched = root.nav.current() == &Route::Addons && !root.nav.can_back();
+        if untouched && !addons.providers.is_empty() {
+            root.go(Route::Home, cx);
+        }
+    }
+}
+
+fn apply_home(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let View::Home(home) = view {
+        root.home.update(cx, |screen, cx| screen.apply(home, cx));
+    }
+}
+
+fn apply_meta(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let (View::Meta(meta), Some(slot)) = (view, &root.detail) {
+        slot.screen.update(cx, |screen, cx| screen.apply(meta, cx));
     }
 }

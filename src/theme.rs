@@ -7,6 +7,11 @@ pub fn bg() -> Rgba {
     rgb(0x0d0c14)
 }
 
+/// Window background, fully transparent (start of edge fades).
+pub fn bg_clear() -> Rgba {
+    rgba(0x0d0c1400)
+}
+
 /// Sidebar, cards, panels.
 pub fn surface() -> Rgba {
     rgb(0x15141f)

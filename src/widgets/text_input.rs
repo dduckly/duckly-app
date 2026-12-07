@@ -1,0 +1,152 @@
+//! A one-line text field. Enough for URLs: typing, paste, arrows, Home/End, Backspace,
+//! Delete, Enter. No selection and no IME composition yet.
+
+use gpui::{
+    Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, div,
+    prelude::*, px,
+};
+
+use crate::theme;
+use crate::widgets::text_buffer::TextBuffer;
+
+/// What the field tells its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputEvent {
+    /// The text changed; carries the new text.
+    Changed(String),
+    /// Enter was pressed.
+    Submit,
+}
+
+/// The text field entity.
+pub struct TextInput {
+    focus: FocusHandle,
+    buffer: TextBuffer,
+    placeholder: SharedString,
+}
+
+impl EventEmitter<InputEvent> for TextInput {}
+
+impl TextInput {
+    /// An empty field that shows `placeholder` until something is typed.
+    pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            buffer: TextBuffer::default(),
+            placeholder: placeholder.into(),
+        }
+    }
+
+    /// The current text.
+    pub fn text(&self) -> &str {
+        self.buffer.text()
+    }
+
+    /// Empties the field without reporting a change.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.buffer = TextBuffer::default();
+        cx.notify();
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let command = keystroke.modifiers.platform || keystroke.modifiers.control;
+        let changed = match keystroke.key.as_str() {
+            "enter" => {
+                cx.emit(InputEvent::Submit);
+                cx.stop_propagation();
+                return;
+            }
+            "escape" => {
+                window.blur(cx);
+                return;
+            }
+            "backspace" => self.buffer.backspace(),
+            "delete" => self.buffer.delete(),
+            "left" => {
+                self.buffer.left();
+                false
+            }
+            "right" => {
+                self.buffer.right();
+                false
+            }
+            "home" | "up" => {
+                self.buffer.home();
+                false
+            }
+            "end" | "down" => {
+                self.buffer.end();
+                false
+            }
+            "v" if command => {
+                let pasted = cx.read_from_clipboard().and_then(|item| item.text());
+                pasted.is_some_and(|text| self.buffer.insert(&text))
+            }
+            // Other shortcuts (Cmd+Q, Cmd+W, …) are not ours.
+            _ if command => return,
+            _ => match &keystroke.key_char {
+                Some(text) => self.buffer.insert(text),
+                None => return,
+            },
+        };
+        if changed {
+            cx.emit(InputEvent::Changed(self.buffer.text().to_owned()));
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+impl Render for TextInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus.is_focused(window);
+        let (before, after) = self.buffer.split();
+        let content = if self.buffer.is_empty() && !focused {
+            div()
+                .text_color(theme::muted())
+                .child(self.placeholder.clone())
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .child(before.to_owned())
+                .when(focused, |line| {
+                    line.child(
+                        div()
+                            .w(px(2.))
+                            .h(px(18.))
+                            .rounded_full()
+                            .bg(theme::accent()),
+                    )
+                })
+                .child(after.to_owned())
+        };
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, window, cx| this.focus.focus(window, cx)),
+            )
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .h(px(40.))
+            .px_4()
+            .rounded(px(12.))
+            .bg(theme::bg())
+            .border_1()
+            .border_color(if focused {
+                theme::accent()
+            } else {
+                theme::border()
+            })
+            .cursor_text()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(14.))
+            .child(content)
+    }
+}

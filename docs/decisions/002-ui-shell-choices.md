@@ -3,8 +3,8 @@
 - **Status:** accepted
 - **Context:** The roadmap builds the bridge (A1.3) and the engine-backed screens (A2, A3) before any picture can show real data. The visual design is worth settling first.
 - **Decisions:**
-  1. **`--demo` flag.** `cargo run -- --demo` feeds the screens synthetic `duckly::protocol` views from `src/demo.rs` (invented titles, no real catalogs, no network). Without the flag the app starts empty on the Addons screen, as the spec requires. `demo.rs` is deleted when the screens are fed by the bridge (A3.1).
+  1. **`--demo` flag.** `cargo run -- --demo` feeds the screens synthetic `duckly::protocol` views from `src/demo.rs` (invented titles, no real catalogs, no network). Without the flag the app starts empty on the Addons screen, as the spec requires. Since decision 003 the real engine feeds the screens without the flag; `demo.rs` stays only as a design playground until the install flow (A2.3) makes real data easy to get.
   2. **Placeholder posters.** Posters are gradient tiles with initials, derived from the title. Real posters need the engine's image fetch (A0.1, A3.2); GPUI's `img()` with a URL is never used (spec section 6).
-  3. **Text glyphs instead of icons.** Icons would need an `AssetSource`; not worth it yet. Sidebar uses Unicode glyphs.
+  3. **Own SVG icons, compiled in.** `assets/icons/*.svg` (drawn for this app, stroke-only, 24×24) are embedded with `include_bytes!` and served by `src/assets.rs`. Unicode glyphs came from different fallback fonts and did not line up.
   4. **No text input yet.** Search is a placeholder screen; a real input needs a custom GPUI text element (step A4.1).
 - **Consequences:** Pure models (`screens/*/model.rs`) already consume the real engine view types, so swapping demo data for the bridge changes the feeder, not the screens.

@@ -1,10 +1,13 @@
 //! Duckly desktop app: a GPUI shell over the duckly engine.
 //!
-//! Run `cargo run -- --demo` to see the screens with synthetic data.
+//! `cargo run` starts the real engine (data in the platform app-support folder).
+//! `cargo run -- --demo` shows the screens with synthetic data instead.
 
 #![forbid(unsafe_code)]
 
 mod action;
+mod assets;
+mod bridge;
 mod demo;
 mod navigator;
 mod root;
@@ -12,38 +15,61 @@ mod screens;
 mod theme;
 mod widgets;
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
+};
 
-use crate::root::Root;
+use crate::assets::Assets;
+use crate::bridge::Bridge;
+use crate::root::{Boot, Root};
 
 fn main() {
     tracing_subscriber::fmt().with_target(false).init();
     let demo = std::env::args().skip(1).any(|arg| arg == "--demo");
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(960.), px(600.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Duckly".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(18.), px(20.))),
-            }),
-            ..Default::default()
-        };
-        let opened = cx.open_window(options, |_window, cx| cx.new(|cx| Root::new(demo, cx)));
-        if let Err(error) = opened {
-            tracing::error!(%error, "could not open the window");
-            cx.quit();
-            return;
+    // The engine starts before the window, on its own tokio runtime (decision 003).
+    let boot = if demo {
+        Boot::Demo
+    } else {
+        let data_dir = bridge::data_dir();
+        if data_dir.is_none() {
+            tracing::warn!("no data folder on this platform; keeping everything in memory");
         }
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
+        match Bridge::start(data_dir) {
+            Ok(bridge) => Boot::Engine(bridge),
+            Err(error) => {
+                tracing::error!(%error, "engine start failed");
+                Boot::Failed(error.to_string())
             }
-        })
-        .detach();
-        cx.activate(true);
-    });
+        }
+    };
+
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(960.), px(600.))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Duckly".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(18.), px(20.))),
+                }),
+                ..Default::default()
+            };
+            let opened = cx.open_window(options, |_window, cx| cx.new(|cx| Root::new(boot, cx)));
+            if let Err(error) = opened {
+                tracing::error!(%error, "could not open the window");
+                cx.quit();
+                return;
+            }
+            cx.on_window_closed(|cx, _closed| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
 }

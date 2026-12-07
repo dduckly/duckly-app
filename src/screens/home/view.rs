@@ -1,7 +1,10 @@
 //! GPUI view of the home screen: one horizontal row of posters per shelf.
 
 use duckly::protocol::HomeView;
-use gpui::{Context, EventEmitter, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{
+    Context, EventEmitter, FontWeight, IntoElement, Render, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
+};
 
 use super::model::{Card, HomeModel, Msg, Row, RowState};
 use crate::action::Action;
@@ -33,6 +36,8 @@ impl Render for HomeScreen {
             .id("home")
             .flex_1()
             .overflow_y_scroll()
+            // One axis per trackpad gesture: a sideways swipe over a row never moves the page.
+            .restrict_scroll_to_axis()
             .flex()
             .flex_col()
             .gap_8()
@@ -68,9 +73,9 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
                 .child("Duckly starts empty. Add a source in Addons to fill your home feed."),
         )
         .child(
-            button("open-addons", "Open Addons", Kind::Primary).on_click(cx.listener(
-                |_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Addons)),
-            )),
+            button("open-addons", "Open Addons", Kind::Primary).on_click(
+                cx.listener(|_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Addons))),
+            ),
         )
 }
 
@@ -99,9 +104,28 @@ fn render_row(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl Int
         )
         .into_any_element(),
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
-        RowState::Items(cards) => strip(index, cards, cx).into_any_element(),
+        RowState::Items(cards) => div()
+            .relative()
+            .child(strip(index, cards, cx))
+            .child(edge_fade())
+            .into_any_element(),
     };
     div().flex().flex_col().gap_3().child(header).child(body)
+}
+
+/// Fades the right edge, so a cut poster reads as "scroll for more".
+fn edge_fade() -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(56.))
+        .bg(linear_gradient(
+            90.,
+            linear_color_stop(theme::bg_clear(), 0.0),
+            linear_color_stop(theme::bg(), 1.0),
+        ))
 }
 
 fn strip(row: usize, cards: &[Card], cx: &mut Context<HomeScreen>) -> impl IntoElement {
@@ -112,7 +136,9 @@ fn strip(row: usize, cards: &[Card], cx: &mut Context<HomeScreen>) -> impl IntoE
         .gap_4()
         .w_full()
         .pb_3()
-        .overflow_x_scroll();
+        .overflow_x_scroll()
+        // A vertical wheel scrolls the page, not this row (GPUI would turn it sideways).
+        .restrict_scroll_to_axis();
     for (index, card) in cards.iter().enumerate() {
         let poster = poster::card(("card", index), &card.title, card.year.as_deref()).on_click(
             cx.listener(move |this, _event, _window, cx| {

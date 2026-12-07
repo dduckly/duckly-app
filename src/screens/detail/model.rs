@@ -214,7 +214,11 @@ mod tests {
 
     #[test]
     fn selecting_a_season_shows_only_its_episodes() {
-        let mut model = model(vec![episode(Some(1), 1), episode(Some(2), 1), episode(Some(2), 2)]);
+        let mut model = model(vec![
+            episode(Some(1), 1),
+            episode(Some(2), 1),
+            episode(Some(2), 2),
+        ]);
         assert_eq!(model.update(Msg::SelectSeason(2)), Action::None);
         assert_eq!(model.visible_episodes().len(), 2);
     }

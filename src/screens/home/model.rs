@@ -166,13 +166,22 @@ mod tests {
             ErrorCode::ProviderFailed,
             "timeout",
         )));
-        assert_eq!(failed.rows()[0].state, RowState::Failed("timeout".to_owned()));
+        assert_eq!(
+            failed.rows()[0].state,
+            RowState::Failed("timeout".to_owned())
+        );
         assert_eq!(
             model_with(Loadable::Ready(Vec::new())).rows()[0].state,
             RowState::Empty
         );
-        assert_eq!(model_with(Loadable::Loading).rows()[0].state, RowState::Loading);
-        assert_eq!(model_with(Loadable::Idle).rows()[0].state, RowState::Loading);
+        assert_eq!(
+            model_with(Loadable::Loading).rows()[0].state,
+            RowState::Loading
+        );
+        assert_eq!(
+            model_with(Loadable::Idle).rows()[0].state,
+            RowState::Loading
+        );
     }
 
     #[test]
@@ -180,7 +189,10 @@ mod tests {
         let mut model = HomeModel::default();
         model.apply(&HomeView {
             shelves: vec![
-                shelf(Loadable::Failed(ApiError::new(ErrorCode::ProviderFailed, "x"))),
+                shelf(Loadable::Failed(ApiError::new(
+                    ErrorCode::ProviderFailed,
+                    "x",
+                ))),
                 shelf(Loadable::Ready(vec![preview("a", "A")])),
             ],
         });
@@ -201,8 +213,14 @@ mod tests {
     #[test]
     fn clicking_outside_the_rows_does_nothing() {
         let mut model = model_with(Loadable::Ready(vec![preview("a", "A")]));
-        assert_eq!(model.update(Msg::OpenCard { row: 0, index: 9 }), Action::None);
-        assert_eq!(model.update(Msg::OpenCard { row: 5, index: 0 }), Action::None);
+        assert_eq!(
+            model.update(Msg::OpenCard { row: 0, index: 9 }),
+            Action::None
+        );
+        assert_eq!(
+            model.update(Msg::OpenCard { row: 5, index: 0 }),
+            Action::None
+        );
     }
 
     #[test]

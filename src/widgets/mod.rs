@@ -1,5 +1,8 @@
 //! Small reusable pieces. They draw; they never talk to the engine.
 
 pub mod button;
-pub mod poster;
+pub mod icon;
 pub mod notice;
+pub mod poster;
+pub mod text_buffer;
+pub mod text_input;

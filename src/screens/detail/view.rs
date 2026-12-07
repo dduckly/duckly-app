@@ -9,7 +9,8 @@ use gpui::{
 use super::model::{DetailModel, Details, Episode, Msg, State};
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, chip};
+use crate::widgets::button::{Kind, button, chip, icon_button};
+use crate::widgets::icon::Icon;
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
 
@@ -35,6 +36,8 @@ impl Render for DetailScreen {
             .id("detail")
             .flex_1()
             .overflow_y_scroll()
+            // One axis per trackpad gesture: a sideways swipe over a row never moves the page.
+            .restrict_scroll_to_axis()
             .flex()
             .flex_col();
         match self.model.state() {
@@ -43,9 +46,10 @@ impl Render for DetailScreen {
                 format!("Could not load the details: {text}"),
                 theme::danger(),
             ))),
-            State::Ready(details) => page
-                .child(hero(details))
-                .child(body(&self.model, details, cx)),
+            State::Ready(details) => {
+                page.child(hero(details))
+                    .child(body(&self.model, details, cx))
+            }
         }
     }
 }
@@ -99,7 +103,12 @@ fn hero(details: &Details) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap_4()
-                .child(button("streams", "Streams", Kind::Disabled))
+                .child(icon_button(
+                    "streams",
+                    Icon::Play,
+                    "Streams",
+                    Kind::Disabled,
+                ))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -118,7 +127,11 @@ fn hero(details: &Details) -> impl IntoElement {
         .child(info)
 }
 
-fn body(model: &DetailModel, details: &Details, cx: &mut Context<DetailScreen>) -> impl IntoElement {
+fn body(
+    model: &DetailModel,
+    details: &Details,
+    cx: &mut Context<DetailScreen>,
+) -> impl IntoElement {
     let mut body = div().flex().flex_col().gap_6().px_8().pb_10();
     let seasons = model.seasons();
     if !seasons.is_empty() {

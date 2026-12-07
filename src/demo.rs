@@ -3,9 +3,7 @@
 
 use std::time::Duration;
 
-use duckly::model::{
-    ContentType, MediaDetails, MediaPreview, MediaRef, ProviderId, VideoEntry,
-};
+use duckly::model::{ContentType, MediaDetails, MediaPreview, MediaRef, ProviderId, VideoEntry};
 use duckly::protocol::{
     AddonView, AddonsView, ApiError, ErrorCode, HealthState, HealthView, HomeView, Loadable,
     MetaView, ShelfView,
@@ -84,15 +82,30 @@ pub fn home() -> HomeView {
     let mut failed = shelf(
         "Trending",
         movie.clone(),
-        Loadable::Failed(ApiError::new(ErrorCode::ProviderFailed, "request timed out")),
+        Loadable::Failed(ApiError::new(
+            ErrorCode::ProviderFailed,
+            "request timed out",
+        )),
     );
     failed.provider = ProviderId::new("demo:offline");
     HomeView {
         shelves: vec![
-            shelf("Popular", movie.clone(), Loadable::Ready(previews(&movie, &MOVIES, false))),
-            shelf("Popular", series.clone(), Loadable::Ready(previews(&series, &SERIES, false))),
+            shelf(
+                "Popular",
+                movie.clone(),
+                Loadable::Ready(previews(&movie, &MOVIES, false)),
+            ),
+            shelf(
+                "Popular",
+                series.clone(),
+                Loadable::Ready(previews(&series, &SERIES, false)),
+            ),
             failed,
-            shelf("New", movie.clone(), Loadable::Ready(previews(&movie, &MOVIES[..8], true))),
+            shelf(
+                "New",
+                movie.clone(),
+                Loadable::Ready(previews(&movie, &MOVIES[..8], true)),
+            ),
             shelf("Staff picks", series, Loadable::Ready(Vec::new())),
             shelf("Coming soon", movie, Loadable::Loading),
         ],
@@ -101,26 +114,34 @@ pub fn home() -> HomeView {
 
 /// Two invented addons, one healthy and one struggling.
 pub fn addons() -> AddonsView {
-    let addon = |name: &str, position: u32, local: bool, state, success_percent, millis| AddonView {
-        id: ProviderId::new(format!("demo:{name}")),
-        name: name.to_owned(),
-        version: "1.0.0".to_owned(),
-        enabled: true,
-        position,
-        local,
-        scopes: None,
-        send_video_hash: false,
-        health: HealthView {
-            state,
-            success_percent,
-            latency: Duration::from_millis(millis),
-            last_failure: None,
-        },
-    };
+    let addon =
+        |name: &str, position: u32, local: bool, state, success_percent, millis| AddonView {
+            id: ProviderId::new(format!("demo:{name}")),
+            name: name.to_owned(),
+            version: "1.0.0".to_owned(),
+            enabled: true,
+            position,
+            local,
+            scopes: None,
+            send_video_hash: false,
+            health: HealthView {
+                state,
+                success_percent,
+                latency: Duration::from_millis(millis),
+                last_failure: None,
+            },
+        };
     AddonsView {
         providers: vec![
             addon("Sample Catalog", 0, false, HealthState::Healthy, 99, 140),
-            addon("Sample Local Source", 1, true, HealthState::Degraded, 72, 610),
+            addon(
+                "Sample Local Source",
+                1,
+                true,
+                HealthState::Degraded,
+                72,
+                610,
+            ),
         ],
         overlap: Vec::new(),
     }
@@ -149,7 +170,11 @@ pub fn meta(media: &MediaRef) -> MetaView {
          so you can see how the hero lays out text next to the poster."
             .to_owned(),
     );
-    details.genres = vec!["Drama".to_owned(), "Mystery".to_owned(), "Slow burn".to_owned()];
+    details.genres = vec![
+        "Drama".to_owned(),
+        "Mystery".to_owned(),
+        "Slow burn".to_owned(),
+    ];
     details.rating_text = Some("7.9".to_owned());
     details.cast = vec!["A. Placeholder".to_owned(), "B. Example".to_owned()];
     details.directors = vec!["C. Sample".to_owned()];
@@ -186,7 +211,11 @@ mod tests {
         let states: Vec<_> = view.shelves.iter().map(|s| &s.state).collect();
         assert!(states.iter().any(|s| matches!(s, Loadable::Failed(_))));
         assert!(states.iter().any(|s| matches!(s, Loadable::Loading)));
-        assert!(states.iter().any(|s| matches!(s, Loadable::Ready(items) if items.is_empty())));
+        assert!(
+            states
+                .iter()
+                .any(|s| matches!(s, Loadable::Ready(items) if items.is_empty()))
+        );
     }
 
     #[test]
@@ -194,7 +223,11 @@ mod tests {
         for shelf in home().shelves {
             if let Loadable::Ready(items) = shelf.state {
                 for item in items {
-                    assert!(matches!(meta(&item.media).state, Loadable::Ready(_)), "{}", item.title);
+                    assert!(
+                        matches!(meta(&item.media).state, Loadable::Ready(_)),
+                        "{}",
+                        item.title
+                    );
                 }
             }
         }

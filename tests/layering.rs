@@ -21,7 +21,13 @@ const FORBIDDEN_ENGINE_CRATES: &[&str] = &[
 ];
 
 /// Things only `bridge/` may touch.
-const IO: &[&str] = &["tokio", "std::process", "std::fs", "reqwest", "crate::bridge"];
+const IO: &[&str] = &[
+    "tokio",
+    "std::process",
+    "std::fs",
+    "reqwest",
+    "crate::bridge",
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
@@ -42,7 +48,9 @@ fn sources() -> Result<Vec<PathBuf>> {
 }
 
 fn file_name(path: &Path) -> &str {
-    path.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
 }
 
 fn in_dir(path: &Path, dir: &str) -> bool {
@@ -94,14 +102,22 @@ fn models_and_pure_modules_know_neither_gpui_nor_io() -> Result<()> {
     let pure: Vec<PathBuf> = sources()?
         .into_iter()
         .filter(|p| {
-            file_name(p) == "model.rs" || matches!(file_name(p), "navigator.rs" | "action.rs")
+            file_name(p) == "model.rs"
+                || matches!(
+                    file_name(p),
+                    "navigator.rs" | "action.rs" | "text_buffer.rs"
+                )
         })
         .collect();
-    assert!(pure.len() >= 5, "expected the pure modules, found {pure:?}");
+    assert!(pure.len() >= 6, "expected the pure modules, found {pure:?}");
     let mut banned = vec!["gpui"];
     banned.extend_from_slice(IO);
     let found = violations(&pure, &banned)?;
-    assert!(found.is_empty(), "layering violations:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "layering violations:\n{}",
+        found.join("\n")
+    );
     Ok(())
 }
 
@@ -111,9 +127,16 @@ fn views_and_widgets_know_no_io() -> Result<()> {
         .into_iter()
         .filter(|p| file_name(p) == "view.rs" || in_dir(p, "widgets"))
         .collect();
-    assert!(drawing.len() >= 5, "expected the views and widgets, found {drawing:?}");
+    assert!(
+        drawing.len() >= 5,
+        "expected the views and widgets, found {drawing:?}"
+    );
     let found = violations(&drawing, IO)?;
-    assert!(found.is_empty(), "layering violations:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "layering violations:\n{}",
+        found.join("\n")
+    );
     Ok(())
 }
 
@@ -126,7 +149,13 @@ fn no_unwrap_expect_or_panic_outside_tests() -> Result<()> {
             if line.contains("#[cfg(test)]") {
                 break;
             }
-            for word in [".unwrap()", ".expect(", "panic!(", "todo!(", "unimplemented!("] {
+            for word in [
+                ".unwrap()",
+                ".expect(",
+                "panic!(",
+                "todo!(",
+                "unimplemented!(",
+            ] {
                 if line.contains(word) {
                     found.push(format!("{}:{}: `{word}`", path.display(), number + 1));
                 }
@@ -141,6 +170,10 @@ fn no_unwrap_expect_or_panic_outside_tests() -> Result<()> {
 fn no_posters_through_gpui_img() -> Result<()> {
     // Poster bytes come from the engine; `img()` with a URL would bypass its network rules.
     let found = violations(&sources()?, &["img(", "gpui::img"])?;
-    assert!(found.is_empty(), "img() is not allowed:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "img() is not allowed:\n{}",
+        found.join("\n")
+    );
     Ok(())
 }

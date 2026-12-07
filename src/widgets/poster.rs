@@ -15,9 +15,9 @@ pub const CARD_HEIGHT: f32 = 252.0;
 
 /// A stable hue in `0.0..1.0` for a title (FNV-1a), so a title always gets the same color.
 pub fn hue_for(title: &str) -> f32 {
-    let hash = title
-        .bytes()
-        .fold(2_166_136_261_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16_777_619));
+    let hash = title.bytes().fold(2_166_136_261_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    });
     f32::from(u16::try_from(hash % 360).unwrap_or(0)) / 360.0
 }
 

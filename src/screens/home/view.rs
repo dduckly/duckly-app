@@ -123,11 +123,7 @@ impl Render for HomeScreen {
         let keys: Vec<(String, String)> = self.model.rows().iter().map(Row::key).collect();
         self.row_scrolls.retain(|key, _| keys.contains(key));
         for (index, row) in self.model.visible_rows().iter().enumerate() {
-            let handle = self
-                .row_scrolls
-                .entry(row.key())
-                .or_insert_with(ScrollHandle::new)
-                .clone();
+            let handle = self.row_scrolls.entry(row.key()).or_default().clone();
             page = page.child(render_row(index, row, handle, cx));
         }
         if self.model.hidden_rows() > 0 {

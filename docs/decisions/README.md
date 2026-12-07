@@ -8,3 +8,5 @@ Engine decisions live in `engine/docs/decisions/`.
 - [003: How the bridge starts and feeds views](003-bridge-startup.md)
 - [004: Which player gets a stream](004-player-choice.md)
 - [005: Windows build with MinGW-w64](005-windows-build.md)
+
+Review of the app against the spec: [`../review.md`](../review.md).

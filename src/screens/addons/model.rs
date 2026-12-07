@@ -88,9 +88,9 @@ pub fn scope_label(kind: &ResourceKind) -> &'static str {
 }
 
 /// `current` with `kind` switched. Allowing everything again gives `None`.
-fn toggled(current: Option<&Vec<ResourceKind>>, kind: ResourceKind) -> Option<Vec<ResourceKind>> {
+fn toggled(current: Option<&[ResourceKind]>, kind: ResourceKind) -> Option<Vec<ResourceKind>> {
     let all = scope_kinds();
-    let mut list: Vec<ResourceKind> = current.cloned().unwrap_or_else(|| all.to_vec());
+    let mut list: Vec<ResourceKind> = current.map_or_else(|| all.to_vec(), <[_]>::to_vec);
     match list.iter().position(|item| *item == kind) {
         Some(index) => {
             list.remove(index);
@@ -346,7 +346,7 @@ impl AddonsModel {
             Msg::ToggleScope(index, kind) => self.rows.get(index).map_or(Action::None, |row| {
                 Action::Dispatch(Command::SetAddonScopes {
                     provider: row.id.clone(),
-                    scopes: toggled(row.scopes.as_ref(), kind),
+                    scopes: toggled(row.scopes.as_deref(), kind),
                 })
             }),
             Msg::ToggleHash(index) => self.rows.get(index).map_or(Action::None, |row| {

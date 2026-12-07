@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::action::Action;
+use crate::bridge::player;
 use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
 use crate::navigator::{Navigator, Route};
@@ -429,13 +430,27 @@ impl Root {
         });
     }
 
-    /// Play: arrives with the player launcher (A5.2).
-    fn play(&mut self, _stream: StreamId, _video: VideoRef, cx: &mut Context<Self>) {
-        if let Some(slot) = &self.streams {
-            let text = "Playback arrives with the player launcher (step A5.2).".to_owned();
-            slot.screen
-                .update(cx, |screen, cx| screen.played(Err(text), cx));
-        }
+    /// Play: the engine prepares the stream, then the bridge hands it to IINA, mpv or the
+    /// system default (or the browser for external links). The result shows on the screen.
+    fn play(&mut self, stream: StreamId, video: VideoRef, cx: &mut Context<Self>) {
+        let Some(screen) = self.streams.as_ref().map(|slot| slot.screen.downgrade()) else {
+            return;
+        };
+        let Some(bridge) = &self.bridge else {
+            let text = if self.demo {
+                "Playing is off in demo mode."
+            } else {
+                "The engine is not running."
+            };
+            let _ = screen.update(cx, |screen, cx| screen.played(Err(text.to_owned()), cx));
+            return;
+        };
+        let pending = bridge.prepare(stream, video);
+        cx.spawn(async move |_this, cx| {
+            let result = pending.await.and_then(|playback| player::start(&playback));
+            let _ = screen.update(cx, |screen, cx| screen.played(result, cx));
+        })
+        .detach();
     }
 
     /// "Why?" on the streams screen: the engine's explanation of the live query.

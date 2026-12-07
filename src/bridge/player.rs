@@ -1,0 +1,287 @@
+//! External player launcher (spec section 7, decision 004).
+//!
+//! `choose` and `plan` are pure and tested: they build the program and its argument vector.
+//! Only `start` touches the system: it looks for installed players and starts a process,
+//! with the URL as one argument. Never a shell, never `sh -c`, only http and https.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use duckly::Playback;
+use duckly::model::Url;
+use duckly::protocol::PlayTarget;
+
+/// A player the app can hand a stream to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Player {
+    /// IINA on macOS, started through `open -a IINA`.
+    Iina,
+    /// mpv at this path.
+    Mpv(PathBuf),
+    /// Whatever the system opens links with.
+    SystemDefault,
+}
+
+/// What is installed on this machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// IINA is in an Applications folder.
+    pub iina: bool,
+    /// Where mpv is, if anywhere.
+    pub mpv: Option<PathBuf>,
+}
+
+/// A process to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchPlan {
+    /// Program to run.
+    pub program: String,
+    /// Its arguments, one element each; the URL is exactly one of them.
+    pub args: Vec<String>,
+    /// How to name it to the user.
+    pub name: &'static str,
+    /// Set when the stream asks for something this player cannot do.
+    pub warning: Option<String>,
+}
+
+/// Only http and https leave the app.
+pub fn check_scheme(url: &Url) -> Result<(), String> {
+    match url.scheme() {
+        "http" | "https" => Ok(()),
+        other => Err(format!(
+            "refusing to open a {other}: link; only http and https links are opened"
+        )),
+    }
+}
+
+/// IINA, then mpv, then the system default (spec decision D5). When the stream needs
+/// request headers, mpv goes first: it is the only one that can send them (decision 004).
+pub fn choose(installed: &Installed, needs_headers: bool) -> Player {
+    match (&installed.mpv, installed.iina) {
+        (Some(mpv), _) if needs_headers => Player::Mpv(mpv.clone()),
+        (_, true) => Player::Iina,
+        (Some(mpv), false) => Player::Mpv(mpv.clone()),
+        (None, false) => Player::SystemDefault,
+    }
+}
+
+/// The process that plays `url` in `player`, sending `headers` where the player can.
+pub fn plan(player: &Player, url: &Url, headers: &[(String, String)]) -> Result<LaunchPlan, String> {
+    check_scheme(url)?;
+    let link = url.as_str().to_owned();
+    let dropped = |name: &str| {
+        (!headers.is_empty()).then(|| {
+            format!(
+                "{name} cannot send the {} request header(s) this stream asks for, so it may \
+                 not play. Install mpv to send them.",
+                headers.len()
+            )
+        })
+    };
+    Ok(match player {
+        Player::Iina => LaunchPlan {
+            program: "open".to_owned(),
+            args: vec!["-a".to_owned(), "IINA".to_owned(), link],
+            name: "IINA",
+            warning: dropped("IINA"),
+        },
+        Player::Mpv(path) => {
+            let mut args: Vec<String> = headers
+                .iter()
+                .map(|(name, value)| format!("--http-header-fields-append={name}: {value}"))
+                .collect();
+            // Everything after `--` is a file or URL, never an option.
+            args.push("--".to_owned());
+            args.push(link);
+            LaunchPlan {
+                program: path.to_string_lossy().into_owned(),
+                args,
+                name: "mpv",
+                warning: None,
+            }
+        }
+        Player::SystemDefault => {
+            let (program, args) = system_open(link);
+            LaunchPlan {
+                program,
+                args,
+                name: "your default player",
+                warning: dropped("The default player"),
+            }
+        }
+    })
+}
+
+/// The process that opens `url` in the browser (`Playback::External`).
+pub fn browser_plan(url: &Url) -> Result<LaunchPlan, String> {
+    check_scheme(url)?;
+    let (program, args) = system_open(url.as_str().to_owned());
+    Ok(LaunchPlan {
+        program,
+        args,
+        name: "your browser",
+        warning: None,
+    })
+}
+
+/// The system's "open this link" program, without a shell.
+fn system_open(link: String) -> (String, Vec<String>) {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    (program.to_owned(), vec![link])
+}
+
+/// Hands what the engine prepared to a player or the browser. Returns the text for the
+/// user: where it went, plus a warning when something could not be honoured.
+pub fn start(playback: &Playback) -> Result<String, String> {
+    let launch = match playback {
+        Playback::Play(handle) => match &handle.target {
+            PlayTarget::Direct { url, headers } => {
+                let player = choose(&detect(), !headers.is_empty());
+                plan(&player, url, headers)?
+            }
+            PlayTarget::Gateway { .. } => {
+                return Err("this stream needs a streaming gateway, not in this build".to_owned());
+            }
+            _ => return Err("this kind of stream is not supported in this build".to_owned()),
+        },
+        Playback::External(url) => browser_plan(url)?,
+    };
+    run(&launch)?;
+    let opened = format!("Opened in {}.", launch.name);
+    Ok(match launch.warning {
+        Some(warning) => format!("{opened} {warning}"),
+        None => opened,
+    })
+}
+
+/// Starts the process and reaps it in the background, so no zombie is left behind.
+/// The URL is never logged (spec 10).
+fn run(launch: &LaunchPlan) -> Result<(), String> {
+    let mut child = Command::new(&launch.program)
+        .args(&launch.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("could not start {}: {error}", launch.name))?;
+    tracing::info!(player = launch.name, "handed a stream to an external player");
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Looks for IINA (macOS) and mpv. GUI apps on macOS get a short PATH, so the usual
+/// Homebrew folders are searched too.
+fn detect() -> Installed {
+    let iina = cfg!(target_os = "macos")
+        && [
+            Some(PathBuf::from("/Applications/IINA.app")),
+            std::env::var_os("HOME").map(|home| Path::new(&home).join("Applications/IINA.app")),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|path| path.is_dir());
+    let exe = if cfg!(target_os = "windows") { "mpv.exe" } else { "mpv" };
+    let from_path: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    let extra = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Applications/mpv.app/Contents/MacOS",
+    ]
+    .map(PathBuf::from);
+    let mpv = from_path
+        .into_iter()
+        .chain(extra)
+        .map(|dir| dir.join(exe))
+        .find(|candidate| candidate.is_file());
+    Installed { iina, mpv }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    fn header() -> Vec<(String, String)> {
+        vec![("Referer".to_owned(), "https://site.test/".to_owned())]
+    }
+
+    #[test]
+    fn only_http_and_https_are_opened() {
+        assert!(check_scheme(&url("https://a.test/v.mp4")).is_ok());
+        assert!(check_scheme(&url("http://a.test/v.mp4")).is_ok());
+        assert!(check_scheme(&url("file:///etc/passwd")).is_err());
+        assert!(check_scheme(&url("javascript:alert(1)")).is_err());
+        assert!(plan(&Player::Iina, &url("ftp://a.test/v"), &[]).is_err());
+        assert!(browser_plan(&url("smb://a.test/v")).is_err());
+    }
+
+    #[test]
+    fn the_order_is_iina_then_mpv_then_the_default() {
+        let mpv = Some(PathBuf::from("/bin/mpv"));
+        let both = Installed { iina: true, mpv: mpv.clone() };
+        let only_mpv = Installed { iina: false, mpv };
+        assert_eq!(choose(&both, false), Player::Iina);
+        assert_eq!(choose(&only_mpv, false), Player::Mpv(PathBuf::from("/bin/mpv")));
+        assert_eq!(choose(&Installed::default(), false), Player::SystemDefault);
+    }
+
+    #[test]
+    fn headers_prefer_mpv() {
+        let both = Installed {
+            iina: true,
+            mpv: Some(PathBuf::from("/bin/mpv")),
+        };
+        assert_eq!(choose(&both, true), Player::Mpv(PathBuf::from("/bin/mpv")));
+        let only_iina = Installed { iina: true, mpv: None };
+        assert_eq!(choose(&only_iina, true), Player::Iina);
+    }
+
+    #[test]
+    fn the_url_is_exactly_one_argument() {
+        let link = "https://a.test/v.mp4?x=1&y=$(rm -rf ~)";
+        let plan = plan(&Player::Iina, &url(link), &[]).unwrap();
+        assert_eq!(plan.program, "open");
+        assert_eq!(plan.args.len(), 3);
+        assert_eq!(plan.args[2], url(link).as_str());
+    }
+
+    #[test]
+    fn mpv_sends_headers_and_ends_options_before_the_url() {
+        let plan = plan(
+            &Player::Mpv(PathBuf::from("/bin/mpv")),
+            &url("https://a.test/v.mp4"),
+            &header(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.args,
+            vec![
+                "--http-header-fields-append=Referer: https://site.test/".to_owned(),
+                "--".to_owned(),
+                "https://a.test/v.mp4".to_owned(),
+            ]
+        );
+        assert_eq!(plan.warning, None);
+    }
+
+    #[test]
+    fn a_player_without_headers_warns_instead_of_dropping_them_silently() {
+        let plan = plan(&Player::Iina, &url("https://a.test/v.mp4"), &header()).unwrap();
+        assert!(plan.warning.is_some());
+        let plain = super::plan(&Player::Iina, &url("https://a.test/v.mp4"), &[]).unwrap();
+        assert_eq!(plain.warning, None);
+    }
+}

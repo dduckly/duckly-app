@@ -3,15 +3,17 @@
 //! GPUI and tokio are two executors. The engine lives on a tokio runtime owned here; the
 //! UI only ever sees [`ViewFeed`]s, which can be awaited from a GPUI task.
 
+pub mod player;
+
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, QueryId, VideoRef};
+use duckly::model::{MediaRef, QueryId, StreamId, VideoRef};
 use duckly::protocol::{Command, Event, InstallPreview, View};
-use duckly::{Engine, EngineHandle, Options, StartError, Subscription};
+use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -155,6 +157,21 @@ impl Bridge {
                 .confirm_install(&preview)
                 .await
                 .map(|_id| ())
+                .map_err(|error| error.message)
+        })
+    }
+
+    /// Prepares a stream of a live streams query for the player.
+    pub fn prepare(
+        &self,
+        stream: StreamId,
+        video: VideoRef,
+    ) -> impl Future<Output = Result<Playback, String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            handle
+                .prepare_playback(stream, video)
+                .await
                 .map_err(|error| error.message)
         })
     }

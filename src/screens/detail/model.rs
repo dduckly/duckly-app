@@ -68,13 +68,20 @@ pub enum Msg {
     MovieStreams,
     /// An episode of the selected season was clicked.
     OpenEpisode(usize),
+    /// Scrolled near the bottom, or "Show more" clicked: draw more episodes.
+    MoreEpisodes,
 }
+
+/// Episodes drawn at first, and added per step. Some anime seasons have hundreds.
+pub const EPISODES_STEP: usize = 40;
 
 /// State of the detail screen.
 #[derive(Debug, Default)]
 pub struct DetailModel {
     state: State,
     season: Option<u32>,
+    /// Episodes drawn beyond the first `EPISODES_STEP` of the season.
+    extra_episodes: usize,
     statuses: Vec<Status>,
     names: BTreeMap<ProviderId, String>,
 }
@@ -175,6 +182,18 @@ impl DetailModel {
 
     /// Episodes of the selected season.
     pub fn visible_episodes(&self) -> Vec<&Episode> {
+        let shown = EPISODES_STEP.saturating_add(self.extra_episodes);
+        self.season_episodes().into_iter().take(shown).collect()
+    }
+
+    /// Episodes of the selected season not drawn yet.
+    pub fn hidden_episodes(&self) -> usize {
+        self.season_episodes()
+            .len()
+            .saturating_sub(self.visible_episodes().len())
+    }
+
+    fn season_episodes(&self) -> Vec<&Episode> {
         match (&self.state, self.season) {
             (State::Ready(details), Some(season)) => details
                 .episodes
@@ -191,6 +210,13 @@ impl DetailModel {
             Msg::SelectSeason(season) => {
                 if self.seasons().contains(&season) {
                     self.season = Some(season);
+                    self.extra_episodes = 0;
+                }
+                Action::None
+            }
+            Msg::MoreEpisodes => {
+                if self.hidden_episodes() > 0 {
+                    self.extra_episodes = self.extra_episodes.saturating_add(EPISODES_STEP);
                 }
                 Action::None
             }
@@ -443,6 +469,30 @@ mod tests {
             outcomes: Vec::new(),
         });
         assert!(matches!(model.state(), State::Ready(d) if d.facts == ["2000", "112 min"]));
+    }
+
+    #[test]
+    fn a_long_season_is_drawn_a_step_at_a_time() {
+        let videos = (1..=100).map(|n| episode(Some(1), n)).collect();
+        let mut model = model(videos);
+        assert_eq!(model.visible_episodes().len(), EPISODES_STEP);
+        assert_eq!(model.hidden_episodes(), 100 - EPISODES_STEP);
+        model.update(Msg::MoreEpisodes);
+        assert_eq!(model.visible_episodes().len(), 2 * EPISODES_STEP);
+        model.update(Msg::MoreEpisodes);
+        model.update(Msg::MoreEpisodes);
+        assert_eq!(model.visible_episodes().len(), 100);
+        assert_eq!(model.hidden_episodes(), 0);
+    }
+
+    #[test]
+    fn another_season_starts_short_again() {
+        let mut videos: Vec<VideoEntry> = (1..=60).map(|n| episode(Some(1), n)).collect();
+        videos.extend((1..=60).map(|n| episode(Some(2), n)));
+        let mut model = model(videos);
+        model.update(Msg::MoreEpisodes);
+        model.update(Msg::SelectSeason(2));
+        assert_eq!(model.visible_episodes().len(), EPISODES_STEP);
     }
 
     #[test]

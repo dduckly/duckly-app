@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::MetaView;
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div, hsla,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful, Window, div, hsla, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, Episode, Msg, State};
@@ -20,12 +19,35 @@ use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 
 /// The detail screen entity for one title.
-#[derive(Default)]
 pub struct DetailScreen {
     model: DetailModel,
+    /// Scroll position, to draw more episodes near the bottom.
+    page_scroll: ScrollHandle,
+}
+
+impl Default for DetailScreen {
+    fn default() -> Self {
+        Self {
+            model: DetailModel::default(),
+            page_scroll: ScrollHandle::new(),
+        }
+    }
 }
 
 impl DetailScreen {
+    /// Scrolled: near the bottom, draw the next episodes.
+    fn page_scrolled(&mut self, cx: &mut Context<Self>) {
+        if self.model.hidden_episodes() == 0 {
+            return;
+        }
+        let offset = self.page_scroll.offset();
+        let max = self.page_scroll.max_offset();
+        if max.y + offset.y <= px(600.) {
+            self.model.update(Msg::MoreEpisodes);
+            cx.notify();
+        }
+    }
+
     /// Which addon is called what, for status lines.
     pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>, cx: &mut Context<Self>) {
         self.model.set_names(names);
@@ -47,6 +69,8 @@ impl Render for DetailScreen {
             .id("detail")
             .flex_1()
             .overflow_y_scroll()
+            .track_scroll(&self.page_scroll)
+            .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             // One axis per trackpad gesture: a sideways swipe over a row never moves the page.
             .restrict_scroll_to_axis()
             .flex()
@@ -177,6 +201,16 @@ fn body(
                     cx.emit(action);
                 },
             )));
+        }
+        let hidden = model.hidden_episodes();
+        if hidden > 0 {
+            list = list.child(div().pt_2().child(
+                button("more-episodes", format!("Show {hidden} more episodes"), Kind::Ghost)
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.model.update(Msg::MoreEpisodes);
+                        cx.notify();
+                    })),
+            ));
         }
         body = body.child(chips).child(list);
     }

@@ -7,5 +7,6 @@
   2. IINA is found in `/Applications` or `~/Applications`; mpv on `PATH` plus `/opt/homebrew/bin`, `/usr/local/bin` and `mpv.app`, because GUI apps on macOS get a short `PATH`.
   3. System default: `open` (macOS), `explorer` (Windows), `xdg-open` (Linux). `Playback::External` uses the same, after the same scheme check.
   4. The child process is reaped on a background thread; its output is discarded. The URL is never logged.
-  5. No progress reporting: an external player tells the app nothing (spec 7). Continue watching needs an embedded player or a player IPC integration, both out of scope.
+  5. mpv also gets the title (`--force-media-title`), the subtitles the engine already knows (`--sub-files-append`, http/https only) and the resume position (`--start=+<seconds>`). IINA (through `open -a`) and the system default get the address only.
+  6. No progress reporting: an external player tells the app nothing (spec 7). Continue watching needs an embedded player or a player IPC integration, both out of scope.
 - **Consequences:** `bridge/player.rs` holds a pure part (`choose`, `plan`, `check_scheme`, tested) and a small impure part (`detect`, `start`, `run`).

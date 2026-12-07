@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use duckly::Playback;
 use duckly::model::Url;
@@ -31,6 +32,17 @@ pub struct Installed {
     pub mpv: Option<PathBuf>,
 }
 
+/// What a player can use besides the address. Only mpv takes these on its command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// Title to show instead of the file name.
+    pub title: Option<String>,
+    /// Subtitle files to load (http and https only; others are skipped).
+    pub subtitles: Vec<Url>,
+    /// Where to start, when the video was watched before.
+    pub start_at: Option<Duration>,
+}
+
 /// A process to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchPlan {
@@ -42,6 +54,8 @@ pub struct LaunchPlan {
     pub name: &'static str,
     /// Set when the stream asks for something this player cannot do.
     pub warning: Option<String>,
+    /// Subtitle tracks handed over with the video.
+    pub subtitles: usize,
 }
 
 /// Only http and https leave the app.
@@ -70,6 +84,7 @@ pub fn plan(
     player: &Player,
     url: &Url,
     headers: &[(String, String)],
+    extras: &Extras,
 ) -> Result<LaunchPlan, String> {
     check_scheme(url)?;
     let link = url.as_str().to_owned();
@@ -88,12 +103,27 @@ pub fn plan(
             args: vec!["-a".to_owned(), "IINA".to_owned(), link],
             name: "IINA",
             warning: dropped("IINA"),
+            subtitles: 0,
         },
         Player::Mpv(path) => {
             let mut args: Vec<String> = headers
                 .iter()
                 .map(|(name, value)| format!("--http-header-fields-append={name}: {value}"))
                 .collect();
+            if let Some(title) = &extras.title {
+                args.push(format!("--force-media-title={title}"));
+            }
+            let subtitles: Vec<&Url> = extras
+                .subtitles
+                .iter()
+                .filter(|sub| check_scheme(sub).is_ok())
+                .collect();
+            for sub in &subtitles {
+                args.push(format!("--sub-files-append={sub}"));
+            }
+            if let Some(start) = extras.start_at {
+                args.push(format!("--start=+{}", start.as_secs()));
+            }
             // Everything after `--` is a file or URL, never an option.
             args.push("--".to_owned());
             args.push(link);
@@ -102,6 +132,7 @@ pub fn plan(
                 args,
                 name: "mpv",
                 warning: None,
+                subtitles: subtitles.len(),
             }
         }
         Player::SystemDefault => {
@@ -111,6 +142,7 @@ pub fn plan(
                 args,
                 name: "your default player",
                 warning: dropped("The default player"),
+                subtitles: 0,
             }
         }
     })
@@ -125,6 +157,7 @@ pub fn browser_plan(url: &Url) -> Result<LaunchPlan, String> {
         args,
         name: "your browser",
         warning: None,
+        subtitles: 0,
     })
 }
 
@@ -147,7 +180,12 @@ pub fn start(playback: &Playback) -> Result<String, String> {
         Playback::Play(handle) => match &handle.target {
             PlayTarget::Direct { url, headers } => {
                 let player = choose(&detect(), !headers.is_empty());
-                plan(&player, url, headers)?
+                let extras = Extras {
+                    title: (!handle.title.is_empty()).then(|| handle.title.clone()),
+                    subtitles: handle.subtitles.iter().map(|sub| sub.url.clone()).collect(),
+                    start_at: handle.start_at,
+                };
+                plan(&player, url, headers, &extras)?
             }
             PlayTarget::Gateway { .. } => {
                 return Err("this stream needs a streaming gateway, not in this build".to_owned());
@@ -157,7 +195,11 @@ pub fn start(playback: &Playback) -> Result<String, String> {
         Playback::External(url) => browser_plan(url)?,
     };
     run(&launch)?;
-    let opened = format!("Opened in {}.", launch.name);
+    let opened = match launch.subtitles {
+        0 => format!("Opened in {}.", launch.name),
+        1 => format!("Opened in {} with 1 subtitle track.", launch.name),
+        n => format!("Opened in {} with {n} subtitle tracks.", launch.name),
+    };
     Ok(match launch.warning {
         Some(warning) => format!("{opened} {warning}"),
         None => opened,
@@ -235,7 +277,7 @@ mod tests {
         assert!(check_scheme(&url("http://a.test/v.mp4")).is_ok());
         assert!(check_scheme(&url("file:///etc/passwd")).is_err());
         assert!(check_scheme(&url("javascript:alert(1)")).is_err());
-        assert!(plan(&Player::Iina, &url("ftp://a.test/v"), &[]).is_err());
+        assert!(plan(&Player::Iina, &url("ftp://a.test/v"), &[], &Extras::default()).is_err());
         assert!(browser_plan(&url("smb://a.test/v")).is_err());
     }
 
@@ -272,7 +314,7 @@ mod tests {
     #[test]
     fn the_url_is_exactly_one_argument() {
         let link = "https://a.test/v.mp4?x=1&y=$(rm -rf ~)";
-        let plan = plan(&Player::Iina, &url(link), &[]).unwrap();
+        let plan = plan(&Player::Iina, &url(link), &[], &Extras::default()).unwrap();
         assert_eq!(plan.program, "open");
         assert_eq!(plan.args.len(), 3);
         assert_eq!(plan.args[2], url(link).as_str());
@@ -284,6 +326,7 @@ mod tests {
             &Player::Mpv(PathBuf::from("/bin/mpv")),
             &url("https://a.test/v.mp4"),
             &header(),
+            &Extras::default(),
         )
         .unwrap();
         assert_eq!(
@@ -298,10 +341,61 @@ mod tests {
     }
 
     #[test]
+    fn mpv_gets_title_subtitles_and_start() {
+        let extras = Extras {
+            title: Some("Film".to_owned()),
+            subtitles: vec![url("https://subs.test/en.srt"), url("file:///etc/passwd")],
+            start_at: Some(Duration::from_secs(95)),
+        };
+        let plan = plan(
+            &Player::Mpv(PathBuf::from("/bin/mpv")),
+            &url("https://a.test/v.mp4"),
+            &[],
+            &extras,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.args,
+            vec![
+                "--force-media-title=Film".to_owned(),
+                "--sub-files-append=https://subs.test/en.srt".to_owned(),
+                "--start=+95".to_owned(),
+                "--".to_owned(),
+                "https://a.test/v.mp4".to_owned(),
+            ]
+        );
+        assert_eq!(plan.subtitles, 1);
+    }
+
+    #[test]
+    fn other_players_get_only_the_address() {
+        let extras = Extras {
+            title: Some("Film".to_owned()),
+            subtitles: vec![url("https://subs.test/en.srt")],
+            start_at: Some(Duration::from_secs(95)),
+        };
+        let plan = plan(&Player::Iina, &url("https://a.test/v.mp4"), &[], &extras).unwrap();
+        assert_eq!(plan.args.len(), 3);
+        assert_eq!(plan.subtitles, 0);
+    }
+
+    #[test]
     fn a_player_without_headers_warns_instead_of_dropping_them_silently() {
-        let plan = plan(&Player::Iina, &url("https://a.test/v.mp4"), &header()).unwrap();
+        let plan = plan(
+            &Player::Iina,
+            &url("https://a.test/v.mp4"),
+            &header(),
+            &Extras::default(),
+        )
+        .unwrap();
         assert!(plan.warning.is_some());
-        let plain = super::plan(&Player::Iina, &url("https://a.test/v.mp4"), &[]).unwrap();
+        let plain = super::plan(
+            &Player::Iina,
+            &url("https://a.test/v.mp4"),
+            &[],
+            &Extras::default(),
+        )
+        .unwrap();
         assert_eq!(plain.warning, None);
     }
 }

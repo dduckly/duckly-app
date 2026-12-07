@@ -10,6 +10,7 @@ mod assets;
 mod bridge;
 mod demo;
 mod navigator;
+mod outcomes;
 mod root;
 mod screens;
 mod theme;

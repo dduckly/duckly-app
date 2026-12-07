@@ -1,8 +1,10 @@
 //! The root view: sidebar, top bar and the screen of the current route.
 //! It executes the `Action`s the screens return and feeds them engine views.
 
-use duckly::model::MediaRef;
-use duckly::protocol::{Command, InstallPreview, View};
+use std::collections::BTreeMap;
+
+use duckly::model::{MediaRef, ProviderId};
+use duckly::protocol::{AddonsView, Command, InstallPreview, View};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, IntoElement, Render, Subscription, Task, Window,
     WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
@@ -46,6 +48,8 @@ pub struct Root {
     engine_error: Option<String>,
     /// The first addons view decides the start screen (Addons when empty, Home otherwise).
     started: bool,
+    /// Addon names by id, from the latest addons view.
+    names: BTreeMap<ProviderId, String>,
     home: Entity<HomeScreen>,
     addons: Entity<AddonsScreen>,
     detail: Option<DetailSlot>,
@@ -87,6 +91,11 @@ impl Root {
             bridge,
             engine_error,
             started: demo,
+            names: if demo {
+                names_of(&demo::addons())
+            } else {
+                BTreeMap::new()
+            },
             home,
             addons,
             detail: None,
@@ -191,6 +200,8 @@ impl Root {
             return;
         }
         let screen = cx.new(|_| DetailScreen::default());
+        let names = self.names.clone();
+        screen.update(cx, |screen, cx| screen.set_names(names, cx));
         let subscription = cx
             .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
@@ -416,6 +427,16 @@ fn apply_addons(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     let View::Addons(addons) = view else {
         return;
     };
+    // Health changes often; names rarely. Touch the detail screen only when they change.
+    let names = names_of(addons);
+    if names != root.names {
+        root.names = names;
+        if let Some(slot) = &root.detail {
+            let names = root.names.clone();
+            slot.screen
+                .update(cx, |screen, cx| screen.set_names(names, cx));
+        }
+    }
     root.addons
         .update(cx, |screen, cx| screen.apply(addons, cx));
     if !root.started {
@@ -425,6 +446,15 @@ fn apply_addons(root: &mut Root, view: &View, cx: &mut Context<Root>) {
             root.go(Route::Home, cx);
         }
     }
+}
+
+/// Addon names by id, for status lines.
+fn names_of(addons: &AddonsView) -> BTreeMap<ProviderId, String> {
+    addons
+        .providers
+        .iter()
+        .map(|addon| (addon.id.clone(), addon.name.clone()))
+        .collect()
 }
 
 fn apply_home(root: &mut Root, view: &View, cx: &mut Context<Root>) {

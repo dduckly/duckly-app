@@ -43,8 +43,9 @@ impl AddonsScreen {
 
     /// Shows a new snapshot from the engine.
     pub fn apply(&mut self, view: &AddonsView, cx: &mut Context<Self>) {
-        self.model.apply(view);
-        cx.notify();
+        if self.model.apply(view) {
+            cx.notify();
+        }
     }
 
     /// The engine answered the manifest fetch.

@@ -36,3 +36,8 @@ unimplemented = "deny"
 indexing_slicing = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
+
+# GPUI is slow unoptimized. Dev builds optimize every dependency (GPUI, the engine) and keep
+# only this crate at opt-level 0, so it still compiles quickly and debugs well.
+[profile.dev.package."*"]
+opt-level = 2

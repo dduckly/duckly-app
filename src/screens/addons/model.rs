@@ -86,7 +86,9 @@ pub struct AddonsModel {
 
 impl AddonsModel {
     /// Takes a new snapshot from the engine. The install flow is left alone.
-    pub fn apply(&mut self, view: &AddonsView) {
+    /// Returns false when nothing visible changed, so the view can skip a redraw.
+    pub fn apply(&mut self, view: &AddonsView) -> bool {
+        let before = (self.rows.clone(), self.removing.clone());
         self.rows = view
             .providers
             .iter()
@@ -105,6 +107,7 @@ impl AddonsModel {
         if !self.removing.as_ref().is_some_and(still_there) {
             self.removing = None;
         }
+        before.0 != self.rows || before.1 != self.removing
     }
 
     /// Installed addons in priority order.

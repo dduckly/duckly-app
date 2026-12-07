@@ -105,11 +105,11 @@ fn models_and_pure_modules_know_neither_gpui_nor_io() -> Result<()> {
             file_name(p) == "model.rs"
                 || matches!(
                     file_name(p),
-                    "navigator.rs" | "action.rs" | "text_buffer.rs"
+                    "navigator.rs" | "action.rs" | "text_buffer.rs" | "outcomes.rs"
                 )
         })
         .collect();
-    assert!(pure.len() >= 6, "expected the pure modules, found {pure:?}");
+    assert!(pure.len() >= 7, "expected the pure modules, found {pure:?}");
     let mut banned = vec!["gpui"];
     banned.extend_from_slice(IO);
     let found = violations(&pure, &banned)?;

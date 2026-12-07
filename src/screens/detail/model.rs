@@ -1,8 +1,12 @@
 //! Presentation model of the detail screen. Pure.
 
+use std::collections::BTreeMap;
+
+use duckly::model::ProviderId;
 use duckly::protocol::{Loadable, MetaView};
 
 use crate::action::Action;
+use crate::outcomes::{self, Status};
 
 /// One episode of a series.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +38,8 @@ pub struct Details {
     pub directors: Vec<String>,
     /// Episodes, ordered by season and number. Empty for a movie.
     pub episodes: Vec<Episode>,
+    /// Name of the addon the details came from.
+    pub source: String,
 }
 
 /// Loading state of the screen.
@@ -60,6 +66,8 @@ pub enum Msg {
 pub struct DetailModel {
     state: State,
     season: Option<u32>,
+    statuses: Vec<Status>,
+    names: BTreeMap<ProviderId, String>,
 }
 
 impl DetailModel {
@@ -68,8 +76,28 @@ impl DetailModel {
         &self.state
     }
 
+    /// Which addon is called what, for status lines.
+    pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) {
+        self.names = names;
+    }
+
+    /// One line per addon that was asked or skipped.
+    pub fn statuses(&self) -> &[Status] {
+        &self.statuses
+    }
+
+    /// Advice when no installed addon could even be asked for details.
+    pub fn hint(&self) -> Option<&'static str> {
+        let nobody_asked = self.statuses.iter().all(|status| status.skipped);
+        (matches!(self.state, State::Failed(_)) && nobody_asked).then_some(
+            "None of your addons offers details for this title. \
+             Install one that provides details (meta) for this kind of content.",
+        )
+    }
+
     /// Takes a new snapshot from the engine.
     pub fn apply(&mut self, view: &MetaView) {
+        self.statuses = outcomes::statuses(&view.outcomes, &self.names);
         self.state = match &view.state {
             Loadable::Idle | Loadable::Loading => State::Loading,
             Loadable::Failed(error) => State::Failed(error.message.clone()),
@@ -97,6 +125,11 @@ impl DetailModel {
                     cast: details.cast.clone(),
                     directors: details.directors.clone(),
                     episodes,
+                    source: self
+                        .names
+                        .get(&details.provider)
+                        .cloned()
+                        .unwrap_or_else(|| details.provider.to_string()),
                 }))
             }
         };
@@ -250,6 +283,51 @@ mod tests {
     fn facts_come_from_runtime_and_rating() {
         let model = model(Vec::new());
         assert!(matches!(model.state(), State::Ready(d) if d.facts == ["45 min"]));
+    }
+
+    #[test]
+    fn a_hint_when_every_addon_was_skipped() {
+        use duckly::protocol::{AddonOutcome, SkipReason, TargetOutcome};
+        let mut model = DetailModel::default();
+        model.apply(&MetaView {
+            state: Loadable::Failed(ApiError::new(ErrorCode::NotFound, "none")),
+            outcomes: vec![TargetOutcome {
+                provider: ProviderId::new("p"),
+                target: "meta".to_owned(),
+                outcome: AddonOutcome::Skipped(SkipReason::Disabled),
+            }],
+        });
+        assert!(model.hint().is_some());
+        assert_eq!(model.statuses().len(), 1);
+    }
+
+    #[test]
+    fn no_hint_when_an_addon_failed() {
+        use duckly::model::FailureKind;
+        use duckly::protocol::{AddonOutcome, TargetOutcome};
+        let mut model = DetailModel::default();
+        model.apply(&MetaView {
+            state: Loadable::Failed(ApiError::new(ErrorCode::ProviderFailed, "down")),
+            outcomes: vec![TargetOutcome {
+                provider: ProviderId::new("p"),
+                target: "meta".to_owned(),
+                outcome: AddonOutcome::Failed {
+                    kind: FailureKind::Cancelled,
+                    elapsed: None,
+                },
+            }],
+        });
+        assert_eq!(model.hint(), None);
+    }
+
+    #[test]
+    fn the_source_is_named() {
+        let mut model = DetailModel::default();
+        let mut names = BTreeMap::new();
+        names.insert(ProviderId::new("p"), "Sample".to_owned());
+        model.set_names(names);
+        model.apply(&series_view(Vec::new()));
+        assert!(matches!(model.state(), State::Ready(d) if d.source == "Sample"));
     }
 
     #[test]

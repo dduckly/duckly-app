@@ -30,6 +30,10 @@ pub enum RowState {
     Items(Vec<Card>),
 }
 
+/// Posters drawn per row. Catalog pages often hold 100 items; drawing them all on every
+/// engine update made the window sluggish. "More" and lazy loading come later (spec 6).
+pub const ROW_LIMIT: usize = 24;
+
 /// One horizontal row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -39,6 +43,8 @@ pub struct Row {
     pub source: String,
     /// What to draw.
     pub state: RowState,
+    /// Loaded items not drawn because of `ROW_LIMIT`.
+    pub hidden: usize,
 }
 
 /// User input on the home screen.
@@ -60,9 +66,15 @@ pub struct HomeModel {
 }
 
 impl HomeModel {
-    /// Takes a new snapshot from the engine.
-    pub fn apply(&mut self, view: &HomeView) {
-        self.rows = view.shelves.iter().map(row_from).collect();
+    /// Takes a new snapshot from the engine. Returns false when nothing visible changed,
+    /// so the view can skip a redraw.
+    pub fn apply(&mut self, view: &HomeView) -> bool {
+        let rows: Vec<Row> = view.shelves.iter().map(row_from).collect();
+        if rows == self.rows {
+            return false;
+        }
+        self.rows = rows;
+        true
     }
 
     /// Rows in provider priority order.
@@ -100,6 +112,7 @@ fn row_from(shelf: &ShelfView) -> Row {
         Loadable::Ready(items) => RowState::Items(
             items
                 .iter()
+                .take(ROW_LIMIT)
                 .map(|item| Card {
                     media: item.media.clone(),
                     title: item.title.clone(),
@@ -108,10 +121,15 @@ fn row_from(shelf: &ShelfView) -> Row {
                 .collect(),
         ),
     };
+    let hidden = match &shelf.state {
+        Loadable::Ready(items) => items.len().saturating_sub(ROW_LIMIT),
+        _ => 0,
+    };
     Row {
         title: format!("{} · {}", shelf.title, shelf.content_type),
         source: shelf.provider.to_string(),
         state,
+        hidden,
     }
 }
 
@@ -221,6 +239,25 @@ mod tests {
             model.update(Msg::OpenCard { row: 5, index: 0 }),
             Action::None
         );
+    }
+
+    #[test]
+    fn a_long_shelf_draws_only_the_first_posters() {
+        let items = (0..100).map(|i| preview(&i.to_string(), "T")).collect();
+        let model = model_with(Loadable::Ready(items));
+        let row = &model.rows()[0];
+        assert!(matches!(&row.state, RowState::Items(cards) if cards.len() == ROW_LIMIT));
+        assert_eq!(row.hidden, 100 - ROW_LIMIT);
+    }
+
+    #[test]
+    fn the_same_view_twice_asks_for_no_redraw() {
+        let view = HomeView {
+            shelves: vec![shelf(Loadable::Ready(vec![preview("a", "A")]))],
+        };
+        let mut model = HomeModel::default();
+        assert!(model.apply(&view));
+        assert!(!model.apply(&view));
     }
 
     #[test]

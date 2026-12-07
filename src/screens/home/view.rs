@@ -23,8 +23,9 @@ pub struct HomeScreen {
 impl HomeScreen {
     /// Shows a new snapshot from the engine.
     pub fn apply(&mut self, view: &HomeView, cx: &mut Context<Self>) {
-        self.model.apply(view);
-        cx.notify();
+        if self.model.apply(view) {
+            cx.notify();
+        }
     }
 }
 
@@ -106,7 +107,7 @@ fn render_row(index: usize, row: &Row, cx: &mut Context<HomeScreen>) -> impl Int
         RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
         RowState::Items(cards) => div()
             .relative()
-            .child(strip(index, cards, cx))
+            .child(strip(index, cards, row.hidden, cx))
             .child(edge_fade())
             .into_any_element(),
     };
@@ -128,7 +129,12 @@ fn edge_fade() -> impl IntoElement {
         ))
 }
 
-fn strip(row: usize, cards: &[Card], cx: &mut Context<HomeScreen>) -> impl IntoElement {
+fn strip(
+    row: usize,
+    cards: &[Card],
+    hidden: usize,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
     let mut strip = div()
         .id(("row", row))
         .flex()
@@ -148,5 +154,37 @@ fn strip(row: usize, cards: &[Card], cx: &mut Context<HomeScreen>) -> impl IntoE
         );
         strip = strip.child(poster);
     }
+    if hidden > 0 {
+        strip = strip.child(more_tile(hidden));
+    }
     strip
+}
+
+/// Stands in for the posters not drawn. Loading them arrives with "More" (step A3.3).
+fn more_tile(hidden: usize) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .w(px(poster::CARD_WIDTH))
+        .h(px(poster::CARD_HEIGHT))
+        .rounded(px(14.))
+        .bg(theme::surface())
+        .border_1()
+        .border_color(theme::border())
+        .child(
+            div()
+                .text_size(px(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("+{hidden}")),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .child("more in this list"),
+        )
 }

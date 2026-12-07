@@ -58,6 +58,14 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Replaces the text without reporting a change; the cursor goes to the end.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let mut buffer = TextBuffer::default();
+        buffer.insert(text);
+        self.buffer = buffer;
+        cx.notify();
+    }
+
     /// Empties the field without reporting a change.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buffer = TextBuffer::default();

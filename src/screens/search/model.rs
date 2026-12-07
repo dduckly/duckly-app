@@ -20,6 +20,9 @@ pub const DEBOUNCE: Duration = Duration::from_millis(300);
 /// Results drawn at first, and added per "Show more".
 pub const PAGE: usize = 48;
 
+/// Recent searches kept (in memory only: the app writes nothing to disk, spec 10).
+pub const RECENT_MAX: usize = 8;
+
 /// One result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
@@ -62,6 +65,8 @@ pub enum Msg {
     Open(usize),
     /// "Show more" was clicked.
     ShowMore,
+    /// A recent search was clicked.
+    UseRecent(usize),
 }
 
 /// State of the search screen.
@@ -76,6 +81,8 @@ pub struct SearchModel {
     complete: bool,
     limit: usize,
     names: BTreeMap<ProviderId, String>,
+    /// Searches the user meant (Enter, or a result opened), newest first.
+    recent: Vec<String>,
 }
 
 impl Default for SearchModel {
@@ -90,6 +97,7 @@ impl Default for SearchModel {
             complete: false,
             limit: PAGE,
             names: BTreeMap::new(),
+            recent: Vec::new(),
         }
     }
 }
@@ -158,6 +166,16 @@ impl SearchModel {
         self.typing() || (self.searched.is_some() && !self.complete)
     }
 
+    /// The text as typed (or set from a recent search).
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Recent searches, newest first.
+    pub fn recent(&self) -> &[String] {
+        &self.recent
+    }
+
     /// Results to draw.
     pub fn visible(&self) -> &[Hit] {
         self.hits
@@ -197,11 +215,30 @@ impl SearchModel {
                 // A pending tick must not search a second time.
                 self.generation = self.generation.wrapping_add(1);
                 self.timer = None;
+                let action = self.run();
+                let text = self.text.clone();
+                self.remember(&text);
+                action
+            }
+            Msg::Open(index) => {
+                let Some(media) = self.visible().get(index).map(|hit| hit.media.clone()) else {
+                    return Action::None;
+                };
+                if let Some(query) = self.searched.clone() {
+                    self.remember(&query);
+                }
+                Action::Navigate(Route::Detail(media))
+            }
+            Msg::UseRecent(index) => {
+                let Some(query) = self.recent.get(index).cloned() else {
+                    return Action::None;
+                };
+                self.text = query.clone();
+                self.generation = self.generation.wrapping_add(1);
+                self.timer = None;
+                self.remember(&query);
                 self.run()
             }
-            Msg::Open(index) => self.visible().get(index).map_or(Action::None, |hit| {
-                Action::Navigate(Route::Detail(hit.media.clone()))
-            }),
             Msg::ShowMore => {
                 self.limit = self.limit.saturating_add(PAGE);
                 Action::None
@@ -225,6 +262,18 @@ impl SearchModel {
         self.searched = Some(query.clone());
         self.reset_results();
         Action::Search(query)
+    }
+
+    /// Puts a query first in the recent list, once, ignoring case.
+    fn remember(&mut self, query: &str) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        let lower = query.to_lowercase();
+        self.recent.retain(|item| item.to_lowercase() != lower);
+        self.recent.insert(0, query.to_owned());
+        self.recent.truncate(RECENT_MAX);
     }
 
     fn reset_results(&mut self) {
@@ -405,6 +454,56 @@ mod tests {
             Action::Navigate(Route::Detail(MediaRef::new(ContentType::movie(), "a")))
         );
         assert_eq!(model.update(Msg::Open(5)), Action::None);
+    }
+
+    #[test]
+    fn enter_and_opened_results_are_remembered_newest_first() {
+        let (mut model, _) = typed("harbor");
+        model.update(Msg::Submit);
+        let mut model2 = searching("orchard");
+        model2.apply(&view("orchard", vec![hit("a")], true));
+        model2.update(Msg::Open(0));
+        assert_eq!(model.recent(), ["harbor"]);
+        assert_eq!(model2.recent(), ["orchard"]);
+        model.update(Msg::TextChanged("Lantern".to_owned()));
+        model.update(Msg::Submit);
+        model.update(Msg::TextChanged("HARBOR".to_owned()));
+        model.update(Msg::Submit);
+        assert_eq!(model.recent(), ["HARBOR", "Lantern"]);
+    }
+
+    #[test]
+    fn typing_alone_is_not_remembered() {
+        let mut model = searching("har");
+        model.apply(&view("har", vec![hit("a")], true));
+        assert!(model.recent().is_empty());
+    }
+
+    #[test]
+    fn the_recent_list_is_short() {
+        let mut model = SearchModel::default();
+        for n in 0..20 {
+            model.update(Msg::TextChanged(format!("q{n}")));
+            model.update(Msg::Submit);
+        }
+        assert_eq!(model.recent().len(), RECENT_MAX);
+        assert_eq!(model.recent()[0], "q19");
+    }
+
+    #[test]
+    fn a_recent_search_runs_again() {
+        let mut model = SearchModel::default();
+        model.update(Msg::TextChanged("harbor".to_owned()));
+        model.update(Msg::Submit);
+        model.update(Msg::TextChanged(String::new()));
+        let generation = model.take_timer().expect("a timer");
+        model.update(Msg::Debounced(generation));
+        assert_eq!(
+            model.update(Msg::UseRecent(0)),
+            Action::Search("harbor".to_owned())
+        );
+        assert_eq!(model.text(), "harbor");
+        assert_eq!(model.update(Msg::UseRecent(5)), Action::None);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::SearchView;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
@@ -86,6 +86,11 @@ impl SearchScreen {
 
     fn send(&mut self, msg: Msg, cx: &mut Context<Self>) {
         let action = self.model.update(msg);
+        // A recent search sets the text from the model side.
+        let text = self.model.text().to_owned();
+        if self.input.read(cx).text() != text {
+            self.input.update(cx, |input, cx| input.set_text(&text, cx));
+        }
         if let Some(generation) = self.model.take_timer() {
             let timer = cx.background_executor().timer(DEBOUNCE);
             self.debounce = Some(cx.spawn(async move |this, cx| {
@@ -151,6 +156,30 @@ impl Render for SearchScreen {
         let phase = self.model.phase();
         // Before any result the addon list explains the wait; once results are in, it
         // moves below them.
+        if phase == Phase::Idle && !self.model.recent().is_empty() {
+            let mut chips = div().flex().flex_wrap().gap_2();
+            for (index, query) in self.model.recent().iter().enumerate() {
+                chips = chips.child(
+                    button(("recent", index), query.clone(), Kind::Ghost).on_click(cx.listener(
+                        move |this, _event, _window, cx| this.send(Msg::UseRecent(index), cx),
+                    )),
+                );
+            }
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::muted())
+                            .child("RECENT"),
+                    )
+                    .child(chips),
+            );
+        }
         let statuses_first = matches!(phase, Phase::Searching | Phase::NothingFound(_));
         if statuses_first {
             page = page.child(status_list(self.model.statuses()));

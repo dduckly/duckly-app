@@ -20,6 +20,10 @@ pub enum Action {
     },
     /// Install what the preview showed, after the user confirmed.
     ConfirmInstall(InstallPreview),
+    /// Search every addon for this text (already trimmed, never empty).
+    Search(String),
+    /// Drop the current search.
+    ClearSearch,
     /// Load the next page of row `n` of the home feed.
     LoadMoreRow(u32),
     /// Send a command to the engine.

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use duckly::model::{ContentType, MediaDetails, MediaPreview, MediaRef, ProviderId, VideoEntry};
 use duckly::protocol::{
+    AddonOutcome, SearchHit, SearchView, TargetOutcome,
     AddonView, AddonsView, ApiError, ErrorCode, HealthState, HealthView, HomeView, Loadable,
     MetaView, ShelfView,
 };
@@ -109,6 +110,49 @@ pub fn home() -> HomeView {
             shelf("Staff picks", series, Loadable::Ready(Vec::new())),
             shelf("Coming soon", movie, Loadable::Loading),
         ],
+    }
+}
+
+/// Demo titles whose name contains `text`, case ignored.
+pub fn search(text: &str) -> SearchView {
+    let needle = text.to_lowercase();
+    let mut hits = Vec::new();
+    for (content_type, titles) in [
+        (ContentType::movie(), &MOVIES[..]),
+        (ContentType::series(), &SERIES[..]),
+    ] {
+        for (index, title) in titles.iter().enumerate() {
+            if title.to_lowercase().contains(&needle) {
+                hits.push(SearchHit {
+                    media: media(&content_type, index),
+                    title: (*title).to_owned(),
+                    poster: None,
+                    year_text: Some((2008 + index * 2 % 17).to_string()),
+                    provider: provider(),
+                    also_from: Vec::new(),
+                });
+            }
+        }
+    }
+    let outcome = if hits.is_empty() {
+        AddonOutcome::Empty {
+            elapsed: Duration::from_millis(12),
+        }
+    } else {
+        AddonOutcome::Ok {
+            count: hits.len(),
+            elapsed: Duration::from_millis(12),
+        }
+    };
+    SearchView {
+        query: text.to_owned(),
+        hits,
+        outcomes: vec![TargetOutcome {
+            provider: provider(),
+            target: "*".to_owned(),
+            outcome,
+        }],
+        complete: true,
     }
 }
 
@@ -240,6 +284,16 @@ mod tests {
             panic!("expected details");
         };
         assert_eq!(details.videos.len(), 12);
+    }
+
+    #[test]
+    fn search_finds_movies_and_series_and_opens_them() {
+        let view = search("HARBOR");
+        assert_eq!(view.hits.len(), 2);
+        for hit in &view.hits {
+            assert!(matches!(meta(&hit.media).state, Loadable::Ready(_)));
+        }
+        assert!(search("zzz").hits.is_empty());
     }
 
     #[test]

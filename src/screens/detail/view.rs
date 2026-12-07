@@ -11,12 +11,12 @@ use gpui::{
 
 use super::model::{DetailModel, Details, Episode, Msg, State};
 use crate::action::Action;
-use crate::outcomes::Tone;
 use crate::theme;
 use crate::widgets::button::{Kind, button, chip, icon_button};
 use crate::widgets::icon::Icon;
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
+use crate::widgets::status_list::status_list;
 
 /// The detail screen entity for one title.
 #[derive(Default)]
@@ -53,7 +53,7 @@ impl Render for DetailScreen {
         match self.model.state() {
             State::Loading => page
                 .child(padded(notice("Loading…", theme::muted())))
-                .child(padded(status_list(&self.model))),
+                .child(padded(status_list(self.model.statuses()))),
             State::Failed(text) => page
                 .child(padded(notice(
                     format!("Could not load the details: {text}"),
@@ -64,7 +64,7 @@ impl Render for DetailScreen {
                         .hint()
                         .map(|hint| padded(notice(hint, theme::text()))),
                 )
-                .child(padded(status_list(&self.model))),
+                .child(padded(status_list(self.model.statuses()))),
             State::Ready(details) => {
                 page.child(hero(details))
                     .child(body(&self.model, details, cx))
@@ -77,46 +77,6 @@ fn padded(inner: Div) -> Div {
     div().px_8().pt_4().child(inner)
 }
 
-/// One line per addon: what it did with this request (spec 3.4).
-fn status_list(model: &DetailModel) -> Div {
-    let mut list = div().flex().flex_col().gap_2().max_w(px(760.)).child(
-        div()
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::muted())
-            .child("ADDONS"),
-    );
-    if model.statuses().is_empty() {
-        return list.child(
-            div()
-                .text_size(px(13.))
-                .text_color(theme::muted())
-                .child("No addon is installed."),
-        );
-    }
-    for status in model.statuses() {
-        let color = match status.tone {
-            Tone::Good => theme::ok(),
-            Tone::Neutral => theme::muted(),
-            Tone::Bad => theme::danger(),
-        };
-        list = list.child(
-            div()
-                .flex()
-                .gap_4()
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .w(px(220.))
-                        .flex_none()
-                        .truncate()
-                        .child(status.addon.clone()),
-                )
-                .child(div().text_color(color).child(status.text.clone())),
-        );
-    }
-    list
-}
 
 fn hero(details: &Details) -> impl IntoElement {
     let hue = poster::hue_for(&details.title);

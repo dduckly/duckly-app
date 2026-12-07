@@ -1,0 +1,387 @@
+//! Presentation model of the search screen. Pure.
+//!
+//! Debounce (spec 5.3): typing only bumps a generation and asks the view for a timer;
+//! the timer comes back as `Msg::Debounced(generation)`, and only the newest one searches.
+//! No sleeping, no clock: tests drive it with messages.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use duckly::model::{MediaRef, ProviderId};
+use duckly::protocol::SearchView;
+
+use crate::action::Action;
+use crate::navigator::Route;
+use crate::outcomes::{self, Status};
+
+/// Quiet time after the last keystroke before a search starts.
+pub const DEBOUNCE: Duration = Duration::from_millis(300);
+
+/// Results drawn at first, and added per "Show more".
+pub const PAGE: usize = 48;
+
+/// One result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    /// What it opens.
+    pub media: MediaRef,
+    /// Display title.
+    pub title: String,
+    /// Year text exactly as the addon sent it.
+    pub year: Option<String>,
+}
+
+/// What the line under the field says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// Nothing searched yet.
+    Idle,
+    /// Asked, nothing back yet.
+    Searching,
+    /// Some results; more addons may still answer.
+    Results {
+        /// Number of results.
+        count: usize,
+        /// Every addon has answered.
+        complete: bool,
+    },
+    /// Every addon answered, none found anything.
+    NothingFound(String),
+}
+
+/// User input and timer ticks on the search screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    /// The field changed.
+    TextChanged(String),
+    /// The debounce timer of this generation fired.
+    Debounced(u64),
+    /// Enter: search now.
+    Submit,
+    /// A result was clicked.
+    Open(usize),
+    /// "Show more" was clicked.
+    ShowMore,
+}
+
+/// State of the search screen.
+#[derive(Debug)]
+pub struct SearchModel {
+    text: String,
+    generation: u64,
+    timer: Option<u64>,
+    searched: Option<String>,
+    hits: Vec<Hit>,
+    statuses: Vec<Status>,
+    complete: bool,
+    limit: usize,
+    names: BTreeMap<ProviderId, String>,
+}
+
+impl Default for SearchModel {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            generation: 0,
+            timer: None,
+            searched: None,
+            hits: Vec::new(),
+            statuses: Vec::new(),
+            complete: false,
+            limit: PAGE,
+            names: BTreeMap::new(),
+        }
+    }
+}
+
+impl SearchModel {
+    /// Which addon is called what, for status lines.
+    pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) {
+        self.names = names;
+    }
+
+    /// A timer the view must start: fire `Msg::Debounced(generation)` after `DEBOUNCE`.
+    /// Taking it clears it, so each request is started once.
+    pub fn take_timer(&mut self) -> Option<u64> {
+        self.timer.take()
+    }
+
+    /// Takes a new snapshot from the engine. Snapshots of an older search are ignored.
+    /// Returns false when nothing changed.
+    pub fn apply(&mut self, view: &SearchView) -> bool {
+        if self.searched.as_deref() != Some(view.query.as_str()) {
+            return false;
+        }
+        let hits: Vec<Hit> = view
+            .hits
+            .iter()
+            .map(|hit| Hit {
+                media: hit.media.clone(),
+                title: hit.title.clone(),
+                year: hit.year_text.clone(),
+            })
+            .collect();
+        let statuses = outcomes::statuses(&view.outcomes, &self.names);
+        if hits == self.hits && statuses == self.statuses && view.complete == self.complete {
+            return false;
+        }
+        self.hits = hits;
+        self.statuses = statuses;
+        self.complete = view.complete;
+        true
+    }
+
+    /// What the line under the field says.
+    pub fn phase(&self) -> Phase {
+        match &self.searched {
+            None => Phase::Idle,
+            Some(query) if self.hits.is_empty() && self.complete => {
+                Phase::NothingFound(query.clone())
+            }
+            Some(_) if self.hits.is_empty() => Phase::Searching,
+            Some(_) => Phase::Results {
+                count: self.hits.len(),
+                complete: self.complete,
+            },
+        }
+    }
+
+    /// Results to draw.
+    pub fn visible(&self) -> &[Hit] {
+        self.hits
+            .get(..self.limit.min(self.hits.len()))
+            .unwrap_or_default()
+    }
+
+    /// Results not drawn yet.
+    pub fn hidden(&self) -> usize {
+        self.hits.len().saturating_sub(self.limit)
+    }
+
+    /// One line per addon of the current search.
+    pub fn statuses(&self) -> &[Status] {
+        &self.statuses
+    }
+
+    /// Answers a user input or a timer tick.
+    pub fn update(&mut self, msg: Msg) -> Action {
+        match msg {
+            Msg::TextChanged(text) => {
+                if text != self.text {
+                    self.text = text;
+                    self.generation = self.generation.wrapping_add(1);
+                    self.timer = Some(self.generation);
+                }
+                Action::None
+            }
+            Msg::Debounced(generation) => {
+                if generation == self.generation {
+                    self.run()
+                } else {
+                    Action::None
+                }
+            }
+            Msg::Submit => {
+                // A pending tick must not search a second time.
+                self.generation = self.generation.wrapping_add(1);
+                self.timer = None;
+                self.run()
+            }
+            Msg::Open(index) => self.visible().get(index).map_or(Action::None, |hit| {
+                Action::Navigate(Route::Detail(hit.media.clone()))
+            }),
+            Msg::ShowMore => {
+                self.limit = self.limit.saturating_add(PAGE);
+                Action::None
+            }
+        }
+    }
+
+    fn run(&mut self) -> Action {
+        let query = self.text.trim();
+        if query.is_empty() {
+            if self.searched.take().is_some() {
+                self.reset_results();
+                return Action::ClearSearch;
+            }
+            return Action::None;
+        }
+        if self.searched.as_deref() == Some(query) {
+            return Action::None;
+        }
+        let query = query.to_owned();
+        self.searched = Some(query.clone());
+        self.reset_results();
+        Action::Search(query)
+    }
+
+    fn reset_results(&mut self) {
+        self.hits.clear();
+        self.statuses.clear();
+        self.complete = false;
+        self.limit = PAGE;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use duckly::model::ContentType;
+    use duckly::protocol::{AddonOutcome, SearchHit, TargetOutcome};
+
+    use super::*;
+
+    fn typed(text: &str) -> (SearchModel, u64) {
+        let mut model = SearchModel::default();
+        model.update(Msg::TextChanged(text.to_owned()));
+        let generation = model.take_timer().expect("a timer");
+        (model, generation)
+    }
+
+    fn hit(id: &str) -> SearchHit {
+        SearchHit {
+            media: MediaRef::new(ContentType::movie(), id),
+            title: format!("Title {id}"),
+            poster: None,
+            year_text: None,
+            provider: ProviderId::new("p"),
+            also_from: Vec::new(),
+        }
+    }
+
+    fn view(query: &str, hits: Vec<SearchHit>, complete: bool) -> SearchView {
+        SearchView {
+            query: query.to_owned(),
+            outcomes: vec![TargetOutcome {
+                provider: ProviderId::new("p"),
+                target: "*".to_owned(),
+                outcome: AddonOutcome::Ok {
+                    count: hits.len(),
+                    elapsed: Duration::from_millis(5),
+                },
+            }],
+            hits,
+            complete,
+        }
+    }
+
+    fn searching(text: &str) -> SearchModel {
+        let (mut model, generation) = typed(text);
+        model.update(Msg::Debounced(generation));
+        model
+    }
+
+    #[test]
+    fn typing_does_not_search_before_the_timer() {
+        let mut model = SearchModel::default();
+        assert_eq!(model.update(Msg::TextChanged("ha".to_owned())), Action::None);
+        assert!(model.take_timer().is_some());
+        assert!(model.take_timer().is_none());
+        assert_eq!(model.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn the_timer_searches_the_trimmed_text() {
+        let (mut model, generation) = typed("  harbor ");
+        assert_eq!(
+            model.update(Msg::Debounced(generation)),
+            Action::Search("harbor".to_owned())
+        );
+        assert_eq!(model.phase(), Phase::Searching);
+    }
+
+    #[test]
+    fn only_the_newest_timer_counts() {
+        let (mut model, old) = typed("har");
+        model.update(Msg::TextChanged("harbor".to_owned()));
+        let new = model.take_timer().expect("a timer");
+        assert_eq!(model.update(Msg::Debounced(old)), Action::None);
+        assert_eq!(
+            model.update(Msg::Debounced(new)),
+            Action::Search("harbor".to_owned())
+        );
+    }
+
+    #[test]
+    fn enter_searches_at_once_and_the_late_timer_does_nothing() {
+        let (mut model, generation) = typed("harbor");
+        assert_eq!(model.update(Msg::Submit), Action::Search("harbor".to_owned()));
+        assert_eq!(model.update(Msg::Debounced(generation)), Action::None);
+    }
+
+    #[test]
+    fn the_same_text_is_not_searched_twice() {
+        let mut model = searching("harbor");
+        model.update(Msg::TextChanged("harbor ".to_owned()));
+        let generation = model.take_timer().expect("a timer");
+        assert_eq!(model.update(Msg::Debounced(generation)), Action::None);
+    }
+
+    #[test]
+    fn clearing_the_field_drops_the_search() {
+        let mut model = searching("harbor");
+        model.update(Msg::TextChanged(String::new()));
+        let generation = model.take_timer().expect("a timer");
+        assert_eq!(model.update(Msg::Debounced(generation)), Action::ClearSearch);
+        assert_eq!(model.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn results_arrive_progressively() {
+        let mut model = searching("t");
+        assert!(model.apply(&view("t", vec![hit("a")], false)));
+        assert_eq!(
+            model.phase(),
+            Phase::Results {
+                count: 1,
+                complete: false
+            }
+        );
+        assert!(model.apply(&view("t", vec![hit("a"), hit("b")], true)));
+        assert_eq!(
+            model.phase(),
+            Phase::Results {
+                count: 2,
+                complete: true
+            }
+        );
+        assert_eq!(model.statuses().len(), 1);
+    }
+
+    #[test]
+    fn a_snapshot_of_an_older_search_is_ignored() {
+        let mut model = searching("new");
+        assert!(!model.apply(&view("old", vec![hit("a")], true)));
+        assert_eq!(model.phase(), Phase::Searching);
+    }
+
+    #[test]
+    fn nothing_found_names_the_query() {
+        let mut model = searching("zzz");
+        model.apply(&view("zzz", Vec::new(), true));
+        assert_eq!(model.phase(), Phase::NothingFound("zzz".to_owned()));
+    }
+
+    #[test]
+    fn a_result_opens_its_detail() {
+        let mut model = searching("t");
+        model.apply(&view("t", vec![hit("a")], true));
+        assert_eq!(
+            model.update(Msg::Open(0)),
+            Action::Navigate(Route::Detail(MediaRef::new(ContentType::movie(), "a")))
+        );
+        assert_eq!(model.update(Msg::Open(5)), Action::None);
+    }
+
+    #[test]
+    fn many_results_are_drawn_a_page_at_a_time() {
+        let mut model = searching("t");
+        let hits = (0..100).map(|i| hit(&i.to_string())).collect();
+        model.apply(&view("t", hits, true));
+        assert_eq!(model.visible().len(), PAGE);
+        assert_eq!(model.hidden(), 100 - PAGE);
+        model.update(Msg::ShowMore);
+        assert_eq!(model.visible().len(), 2 * PAGE);
+    }
+}

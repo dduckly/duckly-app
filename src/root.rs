@@ -17,6 +17,7 @@ use crate::navigator::{Navigator, Route};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
+use crate::screens::search::SearchScreen;
 use crate::theme;
 use crate::widgets::button::{Kind, icon_button};
 use crate::widgets::icon::{Icon, icon};
@@ -54,6 +55,9 @@ pub struct Root {
     names: BTreeMap<ProviderId, String>,
     home: Entity<HomeScreen>,
     addons: Entity<AddonsScreen>,
+    search: Entity<SearchScreen>,
+    /// The live search. Replacing or dropping it cancels the engine query.
+    search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
     _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -77,6 +81,11 @@ impl Root {
             .subscribe(&addons, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
+        let search = cx.new(SearchScreen::new);
+        let search_subscription = cx
+            .subscribe(&search, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
         if demo {
             home.update(cx, |screen, cx| screen.apply(&demo::home(), cx));
             addons.update(cx, |screen, cx| screen.apply(&demo::addons(), cx));
@@ -90,24 +99,60 @@ impl Root {
             feeds.push(pump(home_feed, cx, apply_home));
         }
         let start = if demo { Route::Home } else { Route::Addons };
-        Self {
+        let mut root = Self {
             nav: Navigator::new(start),
             demo,
             bridge,
             engine_error,
             started: demo,
             home_query,
-            names: if demo {
-                names_of(&demo::addons())
-            } else {
-                BTreeMap::new()
-            },
+            names: BTreeMap::new(),
             home,
             addons,
+            search,
+            search_feed: None,
             detail: None,
             _feeds: feeds,
-            _subscriptions: vec![home_subscription, addons_subscription],
+            _subscriptions: vec![home_subscription, addons_subscription, search_subscription],
+        };
+        if demo {
+            root.set_names(names_of(&demo::addons()), cx);
         }
+        root
+    }
+
+    /// New addon names: passed on to the screens that show status lines.
+    fn set_names(&mut self, names: BTreeMap<ProviderId, String>, cx: &mut Context<Self>) {
+        if names == self.names {
+            return;
+        }
+        self.names = names;
+        let names = self.names.clone();
+        self.search
+            .update(cx, |screen, _cx| screen.set_names(names.clone()));
+        if let Some(slot) = &self.detail {
+            slot.screen
+                .update(cx, |screen, cx| screen.set_names(names, cx));
+        }
+    }
+
+    /// Starts a search, dropping the previous one.
+    fn search(&mut self, text: String, cx: &mut Context<Self>) {
+        self.search_feed = None;
+        if self.demo {
+            let view = demo::search(&text);
+            self.search
+                .update(cx, |screen, cx| screen.apply(&view, cx));
+        } else if let Some(bridge) = &self.bridge {
+            let feed = bridge.search(text);
+            self.search_feed = Some(pump(feed, cx, apply_search));
+        }
+    }
+
+    /// Focuses the search field; called when the user goes to Search.
+    fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.search.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
     }
 
     fn handle(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -117,6 +162,8 @@ impl Root {
             Action::Install { url, local } => self.install(url, local, cx),
             Action::ConfirmInstall(preview) => self.confirm_install(preview, cx),
             Action::Dispatch(command) => self.dispatch(command, cx),
+            Action::Search(text) => self.search(text, cx),
+            Action::ClearSearch => self.search_feed = None,
             Action::LoadMoreRow(row) => {
                 if let Some(id) = self.home_query {
                     self.dispatch(Command::LoadMore { id, shelf: Some(row) }, cx);
@@ -286,8 +333,11 @@ impl Root {
                             .font_weight(FontWeight::MEDIUM)
                             .child(label),
                     )
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                    .on_click(cx.listener(move |this, _event, window, cx| {
                         this.go(route.clone(), cx);
+                        if route == Route::Search {
+                            this.focus_search(window, cx);
+                        }
                     })),
             );
         }
@@ -307,6 +357,8 @@ impl Root {
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // The search screen has its own big field; the pill would only repeat it.
+        let on_search = self.nav.current() == &Route::Search;
         let mut bar = div()
             .flex()
             .items_center()
@@ -328,7 +380,8 @@ impl Root {
                 .child(self.nav.current().title()),
         )
         .child(div().flex_1())
-        .child(
+        .when(!on_search, |bar| {
+            bar.child(
             div()
                 .id("search-pill")
                 .flex()
@@ -347,34 +400,19 @@ impl Root {
                 .hover(|style| style.border_color(theme::accent()))
                 .child(icon(Icon::Search, 16., theme::muted()))
                 .child("Search titles")
-                .on_click(cx.listener(|this, _event, _window, cx| {
+                .on_click(cx.listener(|this, _event, window, cx| {
                     this.go(Route::Search, cx);
+                    this.focus_search(window, cx);
                 })),
-        )
+            )
+        })
     }
 
     fn content(&self) -> AnyElement {
         match self.nav.current() {
             Route::Home => self.home.clone().into_any_element(),
             Route::Addons => self.addons.clone().into_any_element(),
-            Route::Search => div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .text_color(theme::muted())
-                .child(icon(Icon::Search, 40., theme::muted()))
-                .child(
-                    div()
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child("Search"),
-                )
-                .child("Search with live results arrives in step A4.1.")
-                .into_any_element(),
+            Route::Search => self.search.clone().into_any_element(),
             Route::Detail(_) => match &self.detail {
                 Some(slot) => slot.screen.clone().into_any_element(),
                 None => div().into_any_element(),
@@ -438,18 +476,9 @@ fn apply_addons(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     let View::Addons(addons) = view else {
         return;
     };
-    // Health changes often; names rarely. Touch the detail screen only when they change.
-    let names = names_of(addons);
-    if names != root.names {
-        root.names = names;
-        if let Some(slot) = &root.detail {
-            let names = root.names.clone();
-            slot.screen
-                .update(cx, |screen, cx| screen.set_names(names, cx));
-        }
-    }
     root.addons
         .update(cx, |screen, cx| screen.apply(addons, cx));
+    root.set_names(names_of(addons), cx);
     if !root.started {
         root.started = true;
         let untouched = root.nav.current() == &Route::Addons && !root.nav.can_back();
@@ -466,6 +495,13 @@ fn names_of(addons: &AddonsView) -> BTreeMap<ProviderId, String> {
         .iter()
         .map(|addon| (addon.id.clone(), addon.name.clone()))
         .collect()
+}
+
+fn apply_search(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let View::Search(search) = view {
+        root.search
+            .update(cx, |screen, cx| screen.apply(search, cx));
+    }
 }
 
 fn apply_home(root: &mut Root, view: &View, cx: &mut Context<Root>) {

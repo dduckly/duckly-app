@@ -42,6 +42,11 @@ impl TextInput {
         self.buffer.text()
     }
 
+    /// The handle to focus this field from outside, e.g. when its screen opens.
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// Empties the field without reporting a change.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buffer = TextBuffer::default();

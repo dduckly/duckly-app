@@ -85,6 +85,11 @@ impl Bridge {
         self.watch(|handle| handle.home())
     }
 
+    /// Search every addon that can search.
+    pub fn search(&self, text: String) -> ViewFeed {
+        self.watch(move |handle| handle.search(&text))
+    }
+
     /// Details of one title.
     pub fn meta(&self, media: MediaRef) -> ViewFeed {
         self.watch(move |handle| handle.meta(media))

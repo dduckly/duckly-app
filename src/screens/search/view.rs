@@ -1,0 +1,150 @@
+//! GPUI view of the search screen: the field, a summary line, a status line per addon
+//! and a grid of results that grows as addons answer.
+
+use std::collections::BTreeMap;
+
+use duckly::model::ProviderId;
+use duckly::protocol::SearchView;
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, IntoElement, Render,
+    Subscription, Task, Window, div, prelude::*, px,
+};
+
+use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
+use crate::action::Action;
+use crate::theme;
+use crate::widgets::button::{Kind, button};
+use crate::widgets::icon::{Icon, icon};
+use crate::widgets::poster;
+use crate::widgets::status_list::status_list;
+use crate::widgets::text_input::{InputEvent, TextInput};
+
+/// The search screen entity.
+pub struct SearchScreen {
+    model: SearchModel,
+    input: Entity<TextInput>,
+    /// The running debounce timer. Replacing it drops (cancels) the previous one.
+    debounce: Option<Task<()>>,
+    _input_events: Subscription,
+}
+
+impl EventEmitter<Action> for SearchScreen {}
+
+impl SearchScreen {
+    /// An empty search.
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| TextInput::new("Search movies and series", cx));
+        let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
+            let msg = match event {
+                InputEvent::Changed(text) => Msg::TextChanged(text.clone()),
+                InputEvent::Submit => Msg::Submit,
+            };
+            this.send(msg, cx);
+        });
+        Self {
+            model: SearchModel::default(),
+            input,
+            debounce: None,
+            _input_events: input_events,
+        }
+    }
+
+    /// The field, to focus it when the screen opens.
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.read(cx).focus_handle()
+    }
+
+    /// Which addon is called what, for status lines.
+    pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) {
+        self.model.set_names(names);
+    }
+
+    /// Shows a new snapshot from the engine.
+    pub fn apply(&mut self, view: &SearchView, cx: &mut Context<Self>) {
+        if self.model.apply(view) {
+            cx.notify();
+        }
+    }
+
+    fn send(&mut self, msg: Msg, cx: &mut Context<Self>) {
+        let action = self.model.update(msg);
+        if let Some(generation) = self.model.take_timer() {
+            let timer = cx.background_executor().timer(DEBOUNCE);
+            self.debounce = Some(cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |screen, cx| screen.send(Msg::Debounced(generation), cx));
+            }));
+        }
+        if action != Action::None {
+            cx.emit(action);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for SearchScreen {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .max_w(px(760.))
+            .child(icon(Icon::Search, 20., theme::muted()))
+            .child(self.input.clone());
+        let summary = match self.model.phase() {
+            Phase::Idle => "Type to search every addon that can search.".to_owned(),
+            Phase::Searching => "Searching…".to_owned(),
+            Phase::Results { count, complete } => {
+                let noun = if count == 1 { "result" } else { "results" };
+                if complete {
+                    format!("{count} {noun}")
+                } else {
+                    format!("{count} {noun} · more addons still answering")
+                }
+            }
+            Phase::NothingFound(query) => format!("Nothing found for “{query}”."),
+        };
+        let mut page = div()
+            .id("search")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .px_8()
+            .pt_2()
+            .pb_10()
+            .child(field)
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme::muted())
+                    .child(summary),
+            );
+        if self.model.phase() != Phase::Idle {
+            page = page.child(status_list(self.model.statuses()));
+        }
+        let mut grid = div().flex().flex_wrap().gap_4();
+        for (index, hit) in self.model.visible().iter().enumerate() {
+            grid = grid.child(
+                poster::card(("hit", index), &hit.title, hit.year.as_deref()).on_click(
+                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
+                ),
+            );
+        }
+        page = page.child(grid);
+        let hidden = self.model.hidden();
+        if hidden > 0 {
+            page = page.child(
+                div().child(
+                    button("show-more", format!("Show {hidden} more"), Kind::Ghost).on_click(
+                        cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
+                    ),
+                ),
+            );
+        }
+        page
+    }
+}

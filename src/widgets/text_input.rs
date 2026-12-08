@@ -191,10 +191,12 @@ impl TextInput {
             font: font(family),
             ..TextRun::default()
         };
-        let line =
-            window
-                .text_system()
-                .shape_line(SharedString::from(text.to_owned()), px(size), &[run], None);
+        let line = window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            px(size),
+            &[run],
+            None,
+        );
         line.closest_index_for_x(position.x - bounds.left())
     }
 
@@ -207,7 +209,12 @@ impl TextInput {
         }
     }
 
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.focus.focus(window, cx);
         let index = self.index_at(event.position, window);
         match event.click_count {
@@ -220,7 +227,12 @@ impl TextInput {
         cx.notify();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
             self.selecting = false;
             return;
@@ -230,7 +242,12 @@ impl TextInput {
         cx.notify();
     }
 
-    fn on_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn on_mouse_up(
+        &mut self,
+        _event: &MouseUpEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
         self.selecting = false;
     }
 }

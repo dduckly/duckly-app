@@ -1,7 +1,51 @@
-//! Continue watching, ready to draw. Pure: it reads the engine's `ContinueView`.
+//! The Library, ready to draw: continue watching (engine decision 043) and the saved
+//! titles (engine decision 047). Pure: it reads the engine's views.
 
 use duckly::model::{MediaRef, Url};
-use duckly::protocol::ContinueView;
+use duckly::protocol::{ContinueView, LibraryView};
+
+/// A saved title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedCard {
+    /// What it opens.
+    pub media: MediaRef,
+    /// Display title.
+    pub title: String,
+    /// Poster address; the image itself comes from the engine.
+    pub poster: Option<Url>,
+}
+
+/// The tabs of saved titles. The engine keeps one list; the app splits it by kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shelf {
+    /// Movies.
+    Movies,
+    /// Series, and every other kind (anime, channels, TV).
+    Series,
+}
+
+impl Shelf {
+    /// True when `media` belongs on this tab.
+    pub fn holds(self, media: &MediaRef) -> bool {
+        let movie = media.content_type.as_str() == "movie";
+        match self {
+            Self::Movies => movie,
+            Self::Series => !movie,
+        }
+    }
+}
+
+/// The saved titles, most recently added first, as the engine orders them.
+pub fn saved(view: &LibraryView) -> Vec<SavedCard> {
+    view.items
+        .iter()
+        .map(|item| SavedCard {
+            media: item.media.clone(),
+            title: item.title.clone(),
+            poster: item.poster.clone(),
+        })
+        .collect()
+}
 
 /// One started, unfinished title.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,7 +122,7 @@ fn time_left(position_ms: u64, duration_ms: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use duckly::model::{ContentType, VideoRef};
+    use duckly::model::{ContentType, LibraryItem, VideoRef};
     use duckly::protocol::ContinueItem;
 
     use super::*;
@@ -117,6 +161,36 @@ mod tests {
         let cards = cards(&view);
         assert!(cards.iter().all(|card| card.progress.is_none()));
         assert!(cards.iter().all(|card| card.caption.is_none()));
+    }
+
+    #[test]
+    fn saved_titles_split_into_movies_and_the_rest() {
+        let item = |kind: ContentType, id: &str| LibraryItem {
+            media: MediaRef::new(kind, id),
+            title: id.to_owned(),
+            poster: None,
+            added_at: None,
+        };
+        let view = LibraryView {
+            items: vec![
+                item(ContentType::movie(), "m"),
+                item(ContentType::series(), "s"),
+                item(ContentType::new("anime"), "a"),
+            ],
+        };
+        let cards = saved(&view);
+        let movies: Vec<&str> = cards
+            .iter()
+            .filter(|card| Shelf::Movies.holds(&card.media))
+            .map(|card| card.title.as_str())
+            .collect();
+        let rest: Vec<&str> = cards
+            .iter()
+            .filter(|card| Shelf::Series.holds(&card.media))
+            .map(|card| card.title.as_str())
+            .collect();
+        assert_eq!(movies, ["m"]);
+        assert_eq!(rest, ["s", "a"]);
     }
 
     #[test]

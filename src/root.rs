@@ -102,6 +102,8 @@ pub struct Root {
     posters: Entity<Posters>,
     /// The app's own settings (player, start screen, …), kept in the app data folder.
     app_settings: AppSettings,
+    /// Titles saved in the library, from the engine's library view (decision 047).
+    library_titles: Vec<MediaRef>,
     _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -177,6 +179,7 @@ impl Root {
             feeds.push(pump(bridge.addons(), cx, apply_addons));
             feeds.push(pump(bridge.continue_watching(), cx, apply_continue));
             feeds.push(pump(bridge.preferences(), cx, apply_preferences));
+            feeds.push(pump(bridge.library(), cx, apply_library));
             let feed = bridge.home();
             home_query = Some(feed.query());
             home_feed = Some(pump(feed, cx, apply_home));
@@ -208,6 +211,7 @@ impl Root {
             engine_error,
             started: demo || !automatic,
             app_settings,
+            library_titles: Vec::new(),
             home_query,
             home_feed,
             names: BTreeMap::new(),
@@ -620,7 +624,17 @@ impl Root {
         // Another title: the old panel's streams belong to the old title.
         self.streams = None;
         let posters = self.posters.clone();
-        let screen = cx.new(|cx| DetailScreen::new(posters, cx));
+        let saved = self
+            .bridge
+            .is_some()
+            .then(|| self.library_titles.contains(&media));
+        let screen = cx.new(|cx| {
+            let mut screen = DetailScreen::new(media.clone(), posters, cx);
+            if let Some(saved) = saved {
+                screen.set_in_library(saved, cx);
+            }
+            screen
+        });
         let names = self.names.clone();
         screen.update(cx, |screen, cx| screen.set_names(names, cx));
         let subscription = cx
@@ -1103,6 +1117,21 @@ fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let (View::Streams(streams), Some(slot)) = (view, &root.streams) {
         slot.screen
             .update(cx, |screen, cx| screen.apply(streams, cx));
+    }
+}
+
+fn apply_library(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    let View::Library(items) = view else {
+        return;
+    };
+    root.library_titles = items.items.iter().map(|item| item.media.clone()).collect();
+    let cards = library::saved(items);
+    root.library
+        .update(cx, |screen, cx| screen.set_saved(cards, cx));
+    if let Some(slot) = &root.detail {
+        let saved = root.library_titles.contains(&slot.media);
+        slot.screen
+            .update(cx, |screen, cx| screen.set_in_library(saved, cx));
     }
 }
 

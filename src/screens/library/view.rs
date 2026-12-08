@@ -1,6 +1,6 @@
-//! The Library screen of the design. "Continue watching" is real (engine decision 043);
-//! Movies and Series stay empty and say so, because the engine keeps no library of saved
-//! titles yet. The sort control is shown switched off.
+//! The Library screen of the design: "Continue watching" (engine decision 043) and the
+//! saved titles split into Movies and Series (engine decision 047). The sort control is
+//! shown switched off: the engine keeps one order, most recent first.
 
 use duckly::model::Url;
 use gpui::{
@@ -8,10 +8,11 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::model::ContinueCard;
+use super::model::{ContinueCard, SavedCard, Shelf};
 use crate::action::Action;
 use crate::navigator::Route;
 use crate::posters::Posters;
+use crate::screens::home::columns_for;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::layout::{heading, tab};
@@ -28,6 +29,8 @@ pub struct LibraryScreen {
     tab: usize,
     /// Started, unfinished titles, most recent first.
     cards: Vec<ContinueCard>,
+    /// Saved titles, most recently added first.
+    saved: Vec<SavedCard>,
     /// Poster images, shared by the screens.
     posters: Entity<Posters>,
     _posters_changed: Subscription,
@@ -40,6 +43,7 @@ impl LibraryScreen {
         Self {
             tab: 0,
             cards: Vec::new(),
+            saved: Vec::new(),
             posters,
             _posters_changed: posters_changed,
         }
@@ -53,8 +57,65 @@ impl LibraryScreen {
         }
     }
 
+    /// New saved titles from the engine.
+    pub fn set_saved(&mut self, saved: Vec<SavedCard>, cx: &mut Context<Self>) {
+        if saved != self.saved {
+            self.saved = saved;
+            cx.notify();
+        }
+    }
+
+    /// The shelf of a tab; the first tab is Continue watching.
+    fn shelf(tab: usize) -> Option<Shelf> {
+        match tab {
+            1 => Some(Shelf::Movies),
+            2 => Some(Shelf::Series),
+            _ => None,
+        }
+    }
+
     fn count(&self, tab: usize) -> usize {
-        if tab == 0 { self.cards.len() } else { 0 }
+        match Self::shelf(tab) {
+            None => self.cards.len(),
+            Some(shelf) => self
+                .saved
+                .iter()
+                .filter(|card| shelf.holds(&card.media))
+                .count(),
+        }
+    }
+
+    fn saved_grid(&self, shelf: Shelf, columns: usize, cx: &mut Context<Self>) -> Div {
+        let shown: Vec<&SavedCard> = self
+            .saved
+            .iter()
+            .filter(|card| shelf.holds(&card.media))
+            .collect();
+        let wanted: Vec<Url> = shown.iter().filter_map(|card| card.poster.clone()).collect();
+        if !wanted.is_empty() {
+            self.posters
+                .update(cx, |posters, cx| posters.want(wanted, cx));
+        }
+        let mut grid = div()
+            .grid()
+            .grid_cols(u16::try_from(columns).unwrap_or(8))
+            .gap_x_4()
+            .gap_y_7();
+        for (index, card) in shown.into_iter().enumerate() {
+            let image = card
+                .poster
+                .as_ref()
+                .and_then(|url| self.posters.read(cx).get(url));
+            let media = card.media.clone();
+            grid = grid.child(
+                poster::card(("library-saved", index), &card.title, None, image).on_click(
+                    cx.listener(move |_this, _event, _window, cx| {
+                        cx.emit(Action::Navigate(Route::Detail(media.clone())))
+                    }),
+                ),
+            );
+        }
+        grid
     }
 
     fn continue_grid(&self, cx: &mut Context<Self>) -> Div {
@@ -100,8 +161,7 @@ impl LibraryScreen {
         } else {
             (
                 "Nothing saved yet",
-                "Duckly does not keep a library of saved titles yet. They will show up here \
-                 once it does.",
+                "Use \"+ Add to library\" on a title to keep it here.",
             )
         };
         div()
@@ -132,7 +192,7 @@ impl LibraryScreen {
 impl EventEmitter<Action> for LibraryScreen {}
 
 impl Render for LibraryScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tabs = div()
             .flex()
             .gap_7()
@@ -176,10 +236,11 @@ impl Render for LibraryScreen {
                     .child(tabs),
             )
             .child(sort);
-        let body = if self.tab == 0 && !self.cards.is_empty() {
-            self.continue_grid(cx)
-        } else {
-            self.empty(cx)
+        let columns = columns_for(f32::from(window.viewport_size().width));
+        let body = match Self::shelf(self.tab) {
+            _ if self.count(self.tab) == 0 => self.empty(cx),
+            None => self.continue_grid(cx),
+            Some(shelf) => self.saved_grid(shelf, columns, cx),
         };
         div()
             .id("library")

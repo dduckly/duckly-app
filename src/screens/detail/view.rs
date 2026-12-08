@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use duckly::model::ProviderId;
-use duckly::protocol::MetaView;
+use duckly::model::{MediaRef, ProviderId};
+use duckly::protocol::{Command, MetaView};
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, ScrollHandle,
     Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
@@ -34,19 +34,48 @@ pub struct DetailScreen {
     page_scroll: ScrollHandle,
     /// Poster and backdrop images, shared by the screens.
     posters: Entity<Posters>,
+    /// The title shown, for the library button.
+    media: MediaRef,
+    /// Saved in the library; `None` without an engine (the button is off).
+    in_library: Option<bool>,
     _posters_changed: Subscription,
 }
 
 impl DetailScreen {
-    /// A screen waiting for the engine, drawing its images from `posters`.
-    pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
+    /// A screen for `media` waiting for the engine, drawing its images from `posters`.
+    pub fn new(media: MediaRef, posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
         Self {
             model: DetailModel::default(),
             page_scroll: ScrollHandle::new(),
             posters,
+            media,
+            in_library: None,
             _posters_changed: posters_changed,
         }
+    }
+
+    /// Whether the title is in the library, from the engine's library view.
+    pub fn set_in_library(&mut self, saved: bool, cx: &mut Context<Self>) {
+        if self.in_library != Some(saved) {
+            self.in_library = Some(saved);
+            cx.notify();
+        }
+    }
+
+    /// "+ Add to library" / "In library": asks the engine, shows the change at once.
+    fn toggle_library(&mut self, cx: &mut Context<Self>) {
+        let Some(saved) = self.in_library else {
+            return;
+        };
+        let command = if saved {
+            Command::LibraryRemove(self.media.clone())
+        } else {
+            Command::LibraryAdd(self.media.clone())
+        };
+        self.in_library = Some(!saved);
+        cx.emit(Action::Dispatch(command));
+        cx.notify();
     }
 
     /// Scrolled: near the bottom, draw the next episodes.
@@ -144,7 +173,7 @@ impl Render for DetailScreen {
                         .update(cx, |posters, cx| posters.want(vec![url], cx));
                 }
                 let image = url.as_ref().and_then(|url| self.posters.read(cx).get(url));
-                page.child(hero(details, image, cx))
+                page.child(hero(details, image, self.in_library, cx))
                     .child(episodes(&self.model, cx))
             }
         }
@@ -200,8 +229,18 @@ fn fades() -> [Div; 2] {
 fn hero(
     details: &Details,
     image: Option<Arc<Image>>,
+    in_library: Option<bool>,
     cx: &mut Context<DetailScreen>,
 ) -> impl IntoElement {
+    let library = match in_library {
+        None => button("library", "+ Add to library", Kind::Disabled),
+        Some(saved) => button(
+            "library",
+            if saved { "✓ In library" } else { "+ Add to library" },
+            Kind::Ghost,
+        )
+        .on_click(cx.listener(|this, _event, _window, cx| this.toggle_library(cx))),
+    };
     let mut facts = div()
         .flex()
         .flex_wrap()
@@ -273,8 +312,7 @@ fn hero(
                 .flex()
                 .gap_2p5()
                 .pt_1p5()
-                // The engine keeps no library yet (the Library screen says so).
-                .child(button("add-library", "+ Add to library", Kind::Disabled).h(px(44.))),
+                .child(library.h(px(44.))),
         )
         .child(
             div()

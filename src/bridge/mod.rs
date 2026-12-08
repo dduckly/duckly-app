@@ -108,6 +108,12 @@ impl Bridge {
         self.watch(move |handle| handle.streams(video))
     }
 
+    /// Titles saved in the library, most recently added first (engine decision 047).
+    /// Changed with `Command::LibraryAdd` and `LibraryRemove`.
+    pub fn library(&self) -> ViewFeed {
+        self.watch(|handle| handle.library())
+    }
+
     /// The user's preferences the engine acts on (engine decision 045). Changed with
     /// `Command::SetPreferences`.
     pub fn preferences(&self) -> ViewFeed {

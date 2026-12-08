@@ -394,7 +394,10 @@ mod tests {
         buffer.select_to(8);
         assert_eq!(buffer.selected_text(), Some("midnight"));
         let parts = buffer.parts();
-        assert_eq!((parts.before, parts.selected, parts.after), ("", "midnight", " harbor"));
+        assert_eq!(
+            (parts.before, parts.selected, parts.after),
+            ("", "midnight", " harbor")
+        );
         assert!(parts.cursor_at_end);
         assert!(buffer.insert("quiet"));
         assert_eq!(buffer.text(), "quiet harbor");

@@ -1,5 +1,5 @@
 //! GPUI view of the home screen: one row per shelf, each a line of the poster grid with
-//! "from <addon>" and "See all". An opened row grows downwards; nothing scrolls sideways.
+//! `from <addon>` and "See all". An opened row grows downwards; nothing scrolls sideways.
 
 use std::collections::BTreeMap;
 
@@ -235,7 +235,7 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
         )
 }
 
-/// The "from <addon>" pill beside a row title.
+/// The `from <addon>` pill beside a row title.
 fn source_pill(addon: &str) -> Div {
     div()
         .flex()

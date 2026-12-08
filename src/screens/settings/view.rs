@@ -1,18 +1,21 @@
-//! The Settings screen of the design. Shortcuts and About are real. The preferences are a
-//! layout only: the app writes nothing to disk (spec 10) and the engine has no settings
-//! for them yet, so they are drawn switched off with a line that says so.
+//! The Settings screen of the design. The app's own settings (start screen, player,
+//! subtitle size, unsupported streams, external links) work and are kept in the app data
+//! folder. The ranking preferences belong to the engine (engine decision 045) and are
+//! shown switched off until the engine offers them; so are the options the app does not
+//! have yet. Shortcuts and About are real.
 
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Window, div, prelude::*, px,
+    Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window,
+    div, prelude::*, px,
 };
 
 use crate::action::Action;
 use crate::keys;
 use crate::navigator::Route;
+use crate::settings::{AppSettings, PlayerChoice, StartScreen, SubtitleSize};
 use crate::theme;
 use crate::widgets::button::{Kind, button, tag};
 use crate::widgets::layout::{heading, section_label};
-use crate::widgets::notice::notice;
 
 /// The sections in the left column.
 const SECTIONS: [&str; 6] = [
@@ -24,15 +27,36 @@ const SECTIONS: [&str; 6] = [
     "About",
 ];
 
+/// Why a ranking preference is switched off.
+const NEEDS_ENGINE: &str = "Comes with the engine's preferences (decision 045)";
+
 /// The settings screen entity.
 pub struct SettingsScreen {
     section: usize,
+    settings: AppSettings,
 }
 
 impl Default for SettingsScreen {
     fn default() -> Self {
         // The design opens on Player.
-        Self { section: 1 }
+        Self {
+            section: 1,
+            settings: AppSettings::default(),
+        }
+    }
+}
+
+impl SettingsScreen {
+    /// The settings as loaded at start.
+    pub fn set_settings(&mut self, settings: AppSettings) {
+        self.settings = settings;
+    }
+
+    /// Changes one setting and asks the root to keep it.
+    fn change(&mut self, edit: impl FnOnce(&mut AppSettings), cx: &mut Context<Self>) {
+        edit(&mut self.settings);
+        cx.emit(Action::SaveSettings(self.settings.clone()));
+        cx.notify();
     }
 }
 
@@ -83,38 +107,174 @@ impl Render for SettingsScreen {
                 .font_family(theme::MONO)
                 .text_size(px(11.))
                 .text_color(theme::faint())
-                .child(format!(
-                    "Duckly {} · nothing stored by the app",
-                    env!("CARGO_PKG_VERSION")
-                )),
+                .child(format!("Duckly {}", env!("CARGO_PKG_VERSION"))),
         );
         let body = match self.section {
-            0 => general(),
-            1 => player(),
-            2 => streaming(),
+            0 => self.general(cx),
+            1 => self.player(cx),
+            2 => self.streaming(cx),
             3 => addons(cx),
             4 => shortcuts(),
             _ => about(),
         };
-        div().flex().flex_1().min_h_0().child(nav).child(
-            div()
-                .id("settings-body")
-                .flex_1()
-                .min_w_0()
-                .overflow_y_scroll()
-                .px_16()
-                .py_12()
-                .child(body.max_w(px(820.))),
-        )
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(nav)
+            .child(
+                div()
+                    .id("settings-body")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .px_16()
+                    .py_12()
+                    .child(body.max_w(px(820.))),
+            )
     }
 }
 
-/// The line on every preference page: nothing here is saved yet.
-fn preview_note() -> Div {
-    notice(
-        "Preview: Duckly does not save preferences yet, so these are switched off.",
-        theme::muted(),
-    )
+impl SettingsScreen {
+    fn general(&self, cx: &mut Context<Self>) -> Div {
+        let start = [
+            StartScreen::Automatic,
+            StartScreen::Home,
+            StartScreen::Library,
+            StartScreen::Addons,
+        ];
+        let mut control = segments();
+        for (index, (choice, label)) in start
+            .into_iter()
+            .zip(["Automatic", "Home", "Library", "Addons"])
+            .enumerate()
+        {
+            control = control.child(
+                segment(("start", index), label, self.settings.start_screen == choice).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.change(|settings| settings.start_screen = choice, cx)
+                    }),
+                ),
+            );
+        }
+        page().child(
+            group("APPEARANCE")
+                .child(row(
+                    "Theme",
+                    Some("The design has one theme"),
+                    off(fixed(&["Dark"])),
+                ))
+                .child(row(
+                    "Interface language",
+                    Some("Only English for now"),
+                    off(select("English")),
+                ))
+                .child(row(
+                    "Start screen",
+                    Some("Automatic: Home once an addon is installed, Addons before that"),
+                    control,
+                )),
+        )
+    }
+
+    fn player(&self, cx: &mut Context<Self>) -> Div {
+        let players = [
+            PlayerChoice::Automatic,
+            PlayerChoice::Iina,
+            PlayerChoice::Mpv,
+            PlayerChoice::System,
+        ];
+        let mut player = segments();
+        for (index, (choice, label)) in players
+            .into_iter()
+            .zip(["Automatic", "IINA", "mpv", "System"])
+            .enumerate()
+        {
+            player = player.child(
+                segment(("player", index), label, self.settings.player == choice).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.change(|settings| settings.player = choice, cx)
+                    }),
+                ),
+            );
+        }
+        let sizes = [SubtitleSize::Small, SubtitleSize::Medium, SubtitleSize::Large];
+        let mut size = segments();
+        for (index, (choice, label)) in sizes
+            .into_iter()
+            .zip(["Small", "Medium", "Large"])
+            .enumerate()
+        {
+            size = size.child(
+                segment(("sub-size", index), label, self.settings.subtitle_size == choice)
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.change(|settings| settings.subtitle_size = choice, cx)
+                    })),
+            );
+        }
+        page()
+            .child(
+                group("PLAYBACK")
+                    .child(row(
+                        "Player",
+                        Some(
+                            "Automatic: IINA, then mpv, then the system player. Only mpv \
+                             reports progress for Continue watching",
+                        ),
+                        player,
+                    ))
+                    .child(row(
+                        "Preferred quality",
+                        Some(NEEDS_ENGINE),
+                        off(fixed(&["4K", "1080p", "720p", "Auto"])),
+                    ))
+                    .child(row(
+                        "Autoplay next episode",
+                        Some("Not in the app yet"),
+                        off(switch(false)),
+                    )),
+            )
+            .child(
+                group("SUBTITLES")
+                    .child(row("Text size", Some("In mpv"), size))
+                    .child(row(
+                        "Preferred language",
+                        Some(NEEDS_ENGINE),
+                        off(select("English")),
+                    ))
+                    .child(row(
+                        "Fallback language",
+                        Some(NEEDS_ENGINE),
+                        off(select("None")),
+                    )),
+            )
+    }
+
+    fn streaming(&self, cx: &mut Context<Self>) -> Div {
+        let unsupported = self.settings.show_unsupported;
+        let ask = self.settings.ask_external;
+        page().child(
+            group("STREAMS")
+                .child(row(
+                    "Show streams this build cannot play",
+                    Some("They are listed, dimmed, under the playable ones"),
+                    switch(unsupported).id("unsupported").cursor_pointer().on_click(
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.change(|settings| settings.show_unsupported = !unsupported, cx)
+                        }),
+                    ),
+                ))
+                .child(row(
+                    "Ask before opening external links",
+                    Some("Some addons offer a web page instead of a video"),
+                    switch(ask).id("ask-external").cursor_pointer().on_click(cx.listener(
+                        move |this, _event, _window, cx| {
+                            this.change(|settings| settings.ask_external = !ask, cx)
+                        },
+                    )),
+                )),
+        )
+    }
 }
 
 fn page() -> Div {
@@ -125,8 +285,13 @@ fn group(label: &'static str) -> Div {
     div().flex().flex_col().child(section_label(label))
 }
 
+/// A control that does nothing yet: drawn faded.
+fn off(control: Div) -> Div {
+    control.opacity(0.45)
+}
+
 /// One preference: name and help on the left, a control on the right.
-fn row(name: &'static str, help: Option<&'static str>, control: Div) -> Div {
+fn row(name: &'static str, help: Option<&'static str>, control: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
@@ -154,7 +319,7 @@ fn row(name: &'static str, help: Option<&'static str>, control: Div) -> Div {
                         .child(help)
                 })),
         )
-        .child(control.flex_none().opacity(0.5))
+        .child(div().flex_none().child(control))
 }
 
 /// A closed dropdown showing its value.
@@ -176,19 +341,42 @@ fn select(value: &'static str) -> Div {
         .child(div().text_color(theme::muted()).child("▾"))
 }
 
-/// A segmented control with `selected` highlighted.
-fn segmented(options: &[&'static str], selected: usize) -> Div {
-    let mut control = div()
+/// The frame of a segmented control.
+fn segments() -> Div {
+    div()
         .flex()
         .p(px(3.))
         .rounded(px(8.))
         .bg(theme::surface())
         .border_1()
         .border_color(theme::border_field())
-        .text_size(px(13.));
+        .text_size(px(13.))
+}
+
+/// One clickable segment. The caller adds `.on_click(..)`.
+fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
+    let segment = div()
+        .id(id)
+        .px_4()
+        .py(px(7.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .child(label);
+    if selected {
+        segment.bg(theme::raised()).font_weight(FontWeight::MEDIUM)
+    } else {
+        segment
+            .text_color(theme::secondary())
+            .hover(|style| style.text_color(theme::text()))
+    }
+}
+
+/// A segmented control that cannot be changed, first segment shown as chosen.
+fn fixed(options: &[&'static str]) -> Div {
+    let mut control = segments();
     for (index, option) in options.iter().enumerate() {
         let segment = div().px_4().py(px(7.)).rounded(px(6.)).child(*option);
-        control = control.child(if index == selected {
+        control = control.child(if index + 1 == options.len() || options.len() == 1 {
             segment.bg(theme::raised()).font_weight(FontWeight::MEDIUM)
         } else {
             segment.text_color(theme::secondary())
@@ -212,76 +400,6 @@ fn switch(on: bool) -> Div {
         .rounded_full()
         .bg(if on { theme::accent() } else { theme::raised() })
         .child(knob)
-}
-
-fn general() -> Div {
-    page().child(preview_note()).child(
-        group("APPEARANCE")
-            .child(row(
-                "Theme",
-                None,
-                segmented(&["Dark", "Light", "System"], 0),
-            ))
-            .child(row("Interface language", None, select("English")))
-            .child(row(
-                "Start screen",
-                Some("Home once an addon with catalogs is installed, Addons before that"),
-                select("Automatic"),
-            )),
-    )
-}
-
-fn player() -> Div {
-    page()
-        .child(preview_note())
-        .child(
-            group("SUBTITLES")
-                .child(row(
-                    "Preferred language",
-                    Some("Picked automatically when available from your subtitle addons"),
-                    select("English"),
-                ))
-                .child(row(
-                    "Fallback language",
-                    Some("Used when the preferred one isn't found"),
-                    select("None"),
-                ))
-                .child(row(
-                    "Text size",
-                    None,
-                    segmented(&["Small", "Medium", "Large"], 1),
-                )),
-        )
-        .child(
-            group("PLAYBACK")
-                .child(row(
-                    "Player",
-                    Some("Streams open in IINA or mpv when installed, otherwise the system player"),
-                    select("Automatic"),
-                ))
-                .child(row(
-                    "Preferred quality",
-                    Some("Streams matching this are listed first"),
-                    segmented(&["4K", "1080p", "720p", "Auto"], 3),
-                ))
-                .child(row("Autoplay next episode", None, switch(false))),
-        )
-}
-
-fn streaming() -> Div {
-    page().child(preview_note()).child(
-        group("STREAMS")
-            .child(row(
-                "Show streams this build cannot play",
-                Some("Torrents and other kinds that need a gateway are listed, but not played"),
-                switch(false),
-            ))
-            .child(row(
-                "Ask before opening external links",
-                Some("Some addons offer a web page instead of a video"),
-                switch(true),
-            )),
-    )
 }
 
 fn addons(cx: &mut Context<SettingsScreen>) -> Div {
@@ -345,7 +463,10 @@ fn about() -> Div {
     page().child(
         group("DUCKLY")
             .child(line("Version", env!("CARGO_PKG_VERSION").to_owned()))
-            .child(line("Data", "kept by the engine in data.db".to_owned()))
+            .child(line(
+                "Data",
+                "data.db (engine) and app-settings.conf (this app)".to_owned(),
+            ))
             .child(line("Built-in addons", "none".to_owned()))
             .child(line(
                 "Fonts",

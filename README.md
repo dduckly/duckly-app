@@ -40,12 +40,13 @@ src/
 ├─ outcomes.rs        per-addon status text: empty ≠ failed ≠ skipped (pure)
 ├─ toasts.rs          engine notices → toasts, toast queue (pure)
 ├─ keys.rs            shortcuts
+├─ settings.rs        the app's own settings and their file format (pure)
 ├─ bridge/            the ONLY module that touches the engine, tokio and processes
 │  ├─ mod.rs          runtime, ViewFeed (watch channel, RAII cancel), commands, events
 │  └─ player.rs       IINA / mpv / system default; pure argument builder + launcher
 ├─ screens/<name>/    model.rs (pure: apply(view), update(msg) -> Action) + view.rs (GPUI)
 │  home, search, detail, streams (the panel on a detail), addons;
-│  library (continue watching), downloads, settings (layout only)
+│  library (continue watching), downloads, settings
 ├─ widgets/           buttons and pills, posters, layout, status list, notice, icon, text input
 ├─ assets.rs          bundled SVG icons and fonts (Instrument Sans, JetBrains Mono; SIL OFL)
 └─ demo.rs            synthetic views for --demo

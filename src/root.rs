@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use duckly::Playback;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, Url, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
@@ -28,6 +29,7 @@ use crate::screens::library::{self, LibraryScreen};
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::streams::{StreamsScreen, placeholder_panel};
+use crate::settings::{AppSettings, StartScreen};
 use crate::theme;
 use crate::toasts::{self, Severity, Toast, ToastQueue};
 use crate::widgets::button::tag;
@@ -98,6 +100,8 @@ pub struct Root {
     streams: Option<StreamsSlot>,
     /// Poster images shared by home, search and detail.
     posters: Entity<Posters>,
+    /// The app's own settings (player, start screen, …), kept in the app data folder.
+    app_settings: AppSettings,
     _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -147,7 +151,15 @@ impl Root {
             }
             None => downloads.update(cx, |screen, _cx| screen.set_offline()),
         }
-        let settings = cx.new(|_| SettingsScreen::default());
+        let app_settings = bridge
+            .as_ref()
+            .map(Bridge::load_settings)
+            .unwrap_or_default();
+        let settings = cx.new(|_| {
+            let mut screen = SettingsScreen::default();
+            screen.set_settings(app_settings.clone());
+            screen
+        });
         let settings_subscription = cx.subscribe(
             &settings,
             |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
@@ -177,14 +189,22 @@ impl Root {
                 }
             }));
         }
-        let start = if demo { Route::Home } else { Route::Addons };
+        // "Automatic" starts on Addons and moves to Home once an addon is installed.
+        let start = match (demo, app_settings.start_screen) {
+            (true, _) => Route::Home,
+            (false, StartScreen::Automatic | StartScreen::Addons) => Route::Addons,
+            (false, StartScreen::Home) => Route::Home,
+            (false, StartScreen::Library) => Route::Library,
+        };
+        let automatic = app_settings.start_screen == StartScreen::Automatic;
         let mut root = Self {
             focus: cx.focus_handle(),
             nav: Navigator::new(start),
             demo,
             bridge,
             engine_error,
-            started: demo,
+            started: demo || !automatic,
+            app_settings,
             home_query,
             home_feed,
             names: BTreeMap::new(),
@@ -308,6 +328,16 @@ impl Root {
             }
             Action::Explain => self.explain(cx),
             Action::Download(action) => self.download_action(action, cx),
+            Action::SaveSettings(settings) => {
+                self.app_settings = settings;
+                let saved = self
+                    .bridge
+                    .as_ref()
+                    .map_or(Ok(()), |bridge| bridge.save_settings(&self.app_settings));
+                if let Err(error) = saved {
+                    self.toast(Toast::new(Severity::Error, error), cx);
+                }
+            }
             Action::OpenLink(url) => {
                 // The address may hold an addon's token: only the error is shown.
                 if let Err(error) = player::open_link(&url) {
@@ -630,7 +660,9 @@ impl Root {
         {
             return;
         }
-        let screen = cx.new(|_| StreamsScreen::new(video.clone(), title.clone()));
+        let show_unsupported = self.app_settings.show_unsupported;
+        let screen =
+            cx.new(|_| StreamsScreen::new(video.clone(), title.clone(), show_unsupported));
         let names = self.names.clone();
         screen.update(cx, |screen, cx| screen.set_names(names, cx));
         let subscription = cx
@@ -674,8 +706,18 @@ impl Root {
             return;
         };
         let pending = bridge.prepare(stream, video);
+        let settings = self.app_settings.clone();
         cx.spawn(async move |this, cx| {
-            let started = pending.await.and_then(|playback| player::start(&playback));
+            let playback = pending.await;
+            // A web page instead of a video: ask first when Settings say so.
+            if let Ok(Playback::External(url)) = &playback
+                && settings.ask_external
+            {
+                let url = url.clone();
+                let _ = screen.update(cx, |screen, cx| screen.ask_external(url, cx));
+                return;
+            }
+            let started = playback.and_then(|playback| player::start(&playback, &settings));
             let result = started.map(|started| {
                 // mpv tells where it is; the engine saves it for Continue watching.
                 if let Some(socket) = started.progress {

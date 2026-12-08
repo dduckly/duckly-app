@@ -16,6 +16,7 @@ mod outcomes;
 mod posters;
 mod root;
 mod screens;
+mod settings;
 mod theme;
 mod toasts;
 mod widgets;

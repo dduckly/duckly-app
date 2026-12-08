@@ -19,6 +19,8 @@ use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::settings::AppSettings;
+
 /// How long closing the app waits for the engine to stop.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
@@ -237,6 +239,41 @@ impl Bridge {
             Some(dir) => dir.join("torrents"),
             None => std::env::temp_dir().join("duckly-torrents"),
         }
+    }
+
+    /// The app's own settings file, next to the engine's `data.db` (preferences decision,
+    /// engine decision 045). `None` when data stays in memory.
+    fn settings_file(&self) -> Option<PathBuf> {
+        self.data_dir
+            .as_ref()
+            .map(|dir| dir.join("app-settings.conf"))
+    }
+
+    /// The app's settings; the defaults when there is no file or it cannot be read.
+    pub fn load_settings(&self) -> AppSettings {
+        let Some(file) = self.settings_file() else {
+            return AppSettings::default();
+        };
+        match std::fs::read_to_string(&file) {
+            Ok(text) => AppSettings::from_text(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppSettings::default(),
+            Err(error) => {
+                tracing::warn!(%error, "app settings could not be read; using the defaults");
+                AppSettings::default()
+            }
+        }
+    }
+
+    /// Writes the app's settings: to a temporary file first, then renamed over the old
+    /// one, so a crash never leaves half a file. In memory only without a data folder.
+    pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
+        let Some(file) = self.settings_file() else {
+            return Ok(());
+        };
+        let partial = file.with_extension("conf.partial");
+        std::fs::write(&partial, settings.to_text())
+            .and_then(|()| std::fs::rename(&partial, &file))
+            .map_err(|error| format!("could not save the settings: {error}"))
     }
 
     /// Keeps a download after watching, or gives it back to the cache.

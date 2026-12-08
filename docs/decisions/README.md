@@ -12,5 +12,6 @@ Engine decisions live in `engine/docs/decisions/`.
 - [007: The Duckly design in the app (theme, fonts, top bar, grids, streams panel)](007-design-handoff.md)
 - [008: Following mpv for Continue watching](008-mpv-progress.md)
 - [009: A Downloads screen](009-downloads-screen.md)
+- [010: The app's own settings](010-app-settings.md)
 
 Review of the app against the spec: [`../review.md`](../review.md).

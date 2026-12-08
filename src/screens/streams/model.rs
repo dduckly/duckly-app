@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use duckly::model::{
-    Codec, Hdr, ProviderId, Resolution, SourceKind, StreamId, Unsupported, VideoRef,
+    Codec, Hdr, ProviderId, Resolution, SourceKind, StreamId, Unsupported, Url, VideoRef,
 };
 use duckly::protocol::{RankedStream, StreamsView};
 
@@ -69,6 +69,8 @@ pub enum Play {
     Idle,
     /// The engine prepares this stream.
     Preparing(StreamId),
+    /// The stream is a web page; the user is asked before it opens in the browser.
+    Ask(Url),
     /// Handed to a player or the browser; the text says where and warns if needed.
     Started(String),
     /// It could not be played.
@@ -120,6 +122,12 @@ pub enum Msg {
     Played(Result<String, String>),
     /// "Try again" once every addon has answered.
     Retry,
+    /// The prepared stream is a web page and Settings say to ask first.
+    External(Url),
+    /// "Open in browser" in that question.
+    OpenExternal,
+    /// "Cancel" in that question.
+    CancelExternal,
     /// A quality pill was clicked; `None` is "All".
     Filter(Option<String>),
 }
@@ -142,8 +150,9 @@ pub struct StreamsModel {
 }
 
 impl StreamsModel {
-    /// A screen for `video`, called `title` in the header.
-    pub fn new(video: VideoRef, title: String) -> Self {
+    /// A panel for `video`, called `title` in the header. `show_unsupported` opens the
+    /// streams this build cannot play from the start (a setting).
+    pub fn new(video: VideoRef, title: String, show_unsupported: bool) -> Self {
         Self {
             video,
             title,
@@ -151,7 +160,7 @@ impl StreamsModel {
             unsupported: Vec::new(),
             statuses: Vec::new(),
             complete: false,
-            show_unsupported: false,
+            show_unsupported,
             why: Why::Closed,
             play: Play::Idle,
             filter: None,
@@ -333,6 +342,28 @@ impl StreamsModel {
             }
             Msg::Filter(quality) => {
                 self.filter = quality;
+                Action::None
+            }
+            Msg::External(url) => {
+                if matches!(self.play, Play::Preparing(_)) {
+                    self.play = Play::Ask(url);
+                }
+                Action::None
+            }
+            Msg::OpenExternal => match std::mem::take(&mut self.play) {
+                Play::Ask(url) => {
+                    self.play = Play::Started("Opened in your browser.".to_owned());
+                    Action::OpenLink(url)
+                }
+                other => {
+                    self.play = other;
+                    Action::None
+                }
+            },
+            Msg::CancelExternal => {
+                if matches!(self.play, Play::Ask(_)) {
+                    self.play = Play::Idle;
+                }
                 Action::None
             }
             Msg::Played(result) => {
@@ -567,7 +598,7 @@ mod tests {
     }
 
     fn model_with(view_: &StreamsView) -> StreamsModel {
-        let mut model = StreamsModel::new(video(), "Film".to_owned());
+        let mut model = StreamsModel::new(video(), "Film".to_owned(), false);
         model.apply(view_);
         model
     }
@@ -691,6 +722,28 @@ mod tests {
         let mut model = model_with(&view(Vec::new(), Vec::new(), true));
         assert_eq!(model.update(Msg::Retry), Action::ReloadStreams);
         assert_eq!(model.phase(), Phase::Looking);
+    }
+
+    #[test]
+    fn a_web_page_stream_asks_before_it_opens() {
+        let mut model = model_with(&view(vec![ranked("a", None)], Vec::new(), true));
+        model.update(Msg::Play(0));
+        let page = Url::parse("https://page.invalid/watch").unwrap();
+        model.update(Msg::External(page.clone()));
+        assert_eq!(model.play(), &Play::Ask(page.clone()));
+        assert_eq!(model.update(Msg::OpenExternal), Action::OpenLink(page.clone()));
+        assert!(matches!(model.play(), Play::Started(_)));
+        assert_eq!(model.update(Msg::OpenExternal), Action::None);
+        model.update(Msg::Play(0));
+        model.update(Msg::External(page));
+        model.update(Msg::CancelExternal);
+        assert_eq!(model.play(), &Play::Idle);
+    }
+
+    #[test]
+    fn unsupported_streams_can_start_open() {
+        let model = StreamsModel::new(video(), "Film".to_owned(), true);
+        assert!(model.showing_unsupported());
     }
 
     #[test]

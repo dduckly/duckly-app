@@ -4,6 +4,7 @@ use duckly::model::{StreamId, Url, VideoRef};
 use duckly::protocol::{Command, InstallPreview};
 
 use crate::navigator::Route;
+use crate::settings::AppSettings;
 
 /// The result of a user input, returned by a screen model and executed by the root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +44,8 @@ pub enum Action {
         /// The video it plays.
         video: VideoRef,
     },
+    /// Keep the app's own settings (and use them from now on).
+    SaveSettings(AppSettings),
     /// Something on the Downloads screen.
     Download(DownloadAction),
     /// Open a web page in the browser (an addon's settings page). The address may carry

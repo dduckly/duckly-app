@@ -12,6 +12,8 @@ use duckly::Playback;
 use duckly::model::Url;
 use duckly::protocol::PlayTarget;
 
+use crate::settings::{AppSettings, PlayerChoice};
+
 /// A player the app can hand a stream to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Player {
@@ -33,7 +35,7 @@ pub struct Installed {
 }
 
 /// What a player can use besides the address. Only mpv takes these on its command line.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extras {
     /// Title to show instead of the file name.
     pub title: Option<String>,
@@ -43,6 +45,8 @@ pub struct Extras {
     pub start_at: Option<Duration>,
     /// Control socket mpv opens, so the app can follow its progress (decision 008).
     pub ipc: Option<PathBuf>,
+    /// Subtitle size in mpv (`--sub-scale`); `None` keeps mpv's own.
+    pub sub_scale: Option<f32>,
 }
 
 /// A stream handed to a player.
@@ -104,6 +108,32 @@ pub fn choose(installed: &Installed, needs_headers: bool) -> Player {
     }
 }
 
+/// The player the user picked in Settings, when it is installed; otherwise the automatic
+/// choice, with a note saying so.
+pub fn prefer(
+    installed: &Installed,
+    needs_headers: bool,
+    choice: PlayerChoice,
+) -> (Player, Option<String>) {
+    let automatic = || choose(installed, needs_headers);
+    match choice {
+        PlayerChoice::Automatic => (automatic(), None),
+        PlayerChoice::System => (Player::SystemDefault, None),
+        PlayerChoice::Iina if installed.iina => (Player::Iina, None),
+        PlayerChoice::Iina => (
+            automatic(),
+            Some("IINA is not installed, so the next player was used.".to_owned()),
+        ),
+        PlayerChoice::Mpv => match &installed.mpv {
+            Some(mpv) => (Player::Mpv(mpv.clone()), None),
+            None => (
+                automatic(),
+                Some("mpv is not installed, so the next player was used.".to_owned()),
+            ),
+        },
+    }
+}
+
 /// The process that plays `url` in `player`, sending `headers` where the player can.
 pub fn plan(
     player: &Player,
@@ -148,6 +178,9 @@ pub fn plan(
             }
             if let Some(start) = extras.start_at {
                 args.push(format!("--start=+{}", start.as_secs()));
+            }
+            if let Some(scale) = extras.sub_scale {
+                args.push(format!("--sub-scale={scale}"));
             }
             if let Some(socket) = &extras.ipc {
                 args.push(format!("--input-ipc-server={}", socket.to_string_lossy()));
@@ -239,13 +272,16 @@ pub fn target_link(target: &PlayTarget) -> Result<(&Url, &Headers), String> {
 }
 
 /// Hands what the engine prepared to a player or the browser: where it went, and for mpv
-/// the control socket to follow its progress.
-pub fn start(playback: &Playback) -> Result<Started, String> {
+/// the control socket to follow its progress. `settings` picks the player and the
+/// subtitle size.
+pub fn start(playback: &Playback, settings: &AppSettings) -> Result<Started, String> {
     let mut progress = None;
+    let mut note = None;
     let launch = match playback {
         Playback::Play(handle) => {
             let (url, headers) = target_link(&handle.target)?;
-            let player = choose(&detect(), !headers.is_empty());
+            let (player, fallback) = prefer(&detect(), !headers.is_empty(), settings.player);
+            note = fallback;
             // Only mpv tells where it is; IINA and others play without progress.
             if matches!(player, Player::Mpv(_)) {
                 progress = socket_path();
@@ -255,6 +291,10 @@ pub fn start(playback: &Playback) -> Result<Started, String> {
                 subtitles: handle.subtitles.iter().map(|sub| sub.url.clone()).collect(),
                 start_at: handle.start_at,
                 ipc: progress.clone(),
+                sub_scale: {
+                    let scale = settings.subtitle_size.scale();
+                    ((scale - 1.0).abs() > f32::EPSILON).then_some(scale)
+                },
             };
             plan(&player, url, headers, &extras)?
         }
@@ -266,10 +306,11 @@ pub fn start(playback: &Playback) -> Result<Started, String> {
         1 => format!("Opened in {} with 1 subtitle track.", launch.name),
         n => format!("Opened in {} with {n} subtitle tracks.", launch.name),
     };
-    let text = match launch.warning {
-        Some(warning) => format!("{opened} {warning}"),
-        None => opened,
-    };
+    let text = [Some(opened), note, launch.warning]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
     Ok(Started { text, progress })
 }
 
@@ -419,6 +460,7 @@ mod tests {
             subtitles: vec![url("https://subs.test/en.srt"), url("file:///etc/passwd")],
             start_at: Some(Duration::from_secs(95)),
             ipc: Some(PathBuf::from("/tmp/duckly-mpv-1-0.sock")),
+            sub_scale: Some(1.3),
         };
         let plan = plan(
             &Player::Mpv(PathBuf::from("/bin/mpv")),
@@ -433,6 +475,7 @@ mod tests {
                 "--force-media-title=Film".to_owned(),
                 "--sub-files-append=https://subs.test/en.srt".to_owned(),
                 "--start=+95".to_owned(),
+                "--sub-scale=1.3".to_owned(),
                 "--input-ipc-server=/tmp/duckly-mpv-1-0.sock".to_owned(),
                 "--".to_owned(),
                 "https://a.test/v.mp4".to_owned(),
@@ -458,6 +501,27 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_player_is_used_when_it_is_installed() {
+        let both = Installed {
+            iina: true,
+            mpv: Some(PathBuf::from("/bin/mpv")),
+        };
+        assert_eq!(
+            prefer(&both, false, PlayerChoice::Mpv),
+            (Player::Mpv(PathBuf::from("/bin/mpv")), None)
+        );
+        assert_eq!(prefer(&both, false, PlayerChoice::Automatic).0, Player::Iina);
+        assert_eq!(
+            prefer(&both, true, PlayerChoice::System),
+            (Player::SystemDefault, None)
+        );
+        let none = Installed::default();
+        let (player, note) = prefer(&none, false, PlayerChoice::Iina);
+        assert_eq!(player, Player::SystemDefault);
+        assert!(note.is_some());
+    }
+
+    #[test]
     fn every_mpv_run_gets_its_own_socket() {
         if cfg!(unix) {
             assert_ne!(socket_path(), socket_path());
@@ -473,6 +537,7 @@ mod tests {
             subtitles: vec![url("https://subs.test/en.srt")],
             start_at: Some(Duration::from_secs(95)),
             ipc: None,
+            sub_scale: None,
         };
         let plan = plan(&Player::Iina, &url("https://a.test/v.mp4"), &[], &extras).unwrap();
         assert_eq!(plan.args.len(), 3);

@@ -31,11 +31,17 @@ pub struct StreamsScreen {
 impl EventEmitter<Action> for StreamsScreen {}
 
 impl StreamsScreen {
-    /// A panel for `video`, called `title` under its header.
-    pub fn new(video: VideoRef, title: String) -> Self {
+    /// A panel for `video`, called `title` under its header; `show_unsupported` comes
+    /// from Settings.
+    pub fn new(video: VideoRef, title: String, show_unsupported: bool) -> Self {
         Self {
-            model: StreamsModel::new(video, title),
+            model: StreamsModel::new(video, title, show_unsupported),
         }
+    }
+
+    /// The prepared stream is a web page: ask before opening it (a setting).
+    pub fn ask_external(&mut self, url: duckly::model::Url, cx: &mut Context<Self>) {
+        self.send(Msg::External(url), cx);
     }
 
     /// Which addon is called what.
@@ -179,7 +185,7 @@ impl Render for StreamsScreen {
             .px_7()
             .pt_2()
             .pb_7()
-            .children(play_status(self.model.play()))
+            .children(play_status(self.model.play(), cx))
             .children(why_panel(self.model.why(), cx));
         if self.model.items().is_empty() && !self.model.complete() {
             body = body.child(div().pt_3p5().child(skeleton::rows("streams-sk", 4, 62.)));
@@ -431,9 +437,41 @@ fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -
         )
 }
 
-fn play_status(play: &Play) -> Option<Div> {
+fn play_status(play: &Play, cx: &mut Context<StreamsScreen>) -> Option<Div> {
     match play {
         Play::Idle | Play::Preparing(_) => None,
+        Play::Ask(_) => Some(
+            div()
+                .mt_3p5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded(px(10.))
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::border_card())
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .child("This stream is a web page, not a video. Open it in your browser?"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(button("external-open", "Open in browser", Kind::Primary).on_click(
+                            cx.listener(|this, _event, _window, cx| {
+                                this.send(Msg::OpenExternal, cx)
+                            }),
+                        ))
+                        .child(button("external-cancel", "Cancel", Kind::Ghost).on_click(
+                            cx.listener(|this, _event, _window, cx| {
+                                this.send(Msg::CancelExternal, cx)
+                            }),
+                        )),
+                ),
+        ),
         Play::Started(text) => Some(div().pt_3p5().child(notice(text.clone(), theme::ok()))),
         Play::Failed(text) => Some(
             div()

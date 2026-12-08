@@ -1,0 +1,221 @@
+//! The app's own settings: presentation and this device (preferences decision, engine
+//! decision 045). Pure: the text format is read and written here; the bridge keeps the
+//! file in the app data folder.
+//!
+//! The format is one `key = value` per line. Unknown keys and bad values are ignored, so
+//! an older or newer file always loads; a missing file gives the defaults. No JSON crate
+//! is needed for six flat values (spec section 4).
+
+/// The screen the app opens on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StartScreen {
+    /// Home once an addon is installed, Addons before that.
+    #[default]
+    Automatic,
+    /// Always Home.
+    Home,
+    /// Always the Library.
+    Library,
+    /// Always Addons.
+    Addons,
+}
+
+/// Which program plays a stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayerChoice {
+    /// IINA, then mpv, then the system player (mpv first when a stream needs headers).
+    #[default]
+    Automatic,
+    /// IINA (macOS), when installed.
+    Iina,
+    /// mpv, when installed; the only one whose progress is followed.
+    Mpv,
+    /// Whatever the system opens videos with.
+    System,
+}
+
+/// Size of subtitles in mpv.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SubtitleSize {
+    /// 80 %.
+    Small,
+    /// mpv's own size.
+    #[default]
+    Medium,
+    /// 130 %.
+    Large,
+}
+
+impl SubtitleSize {
+    /// mpv's `--sub-scale`.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.8,
+            Self::Medium => 1.0,
+            Self::Large => 1.3,
+        }
+    }
+}
+
+/// Every app setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppSettings {
+    /// Where the app opens.
+    pub start_screen: StartScreen,
+    /// Which program plays streams.
+    pub player: PlayerChoice,
+    /// Subtitle size in mpv.
+    pub subtitle_size: SubtitleSize,
+    /// The streams panel shows the streams this build cannot play from the start.
+    pub show_unsupported: bool,
+    /// A stream that is a web page opens only after a confirmation.
+    pub ask_external: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            start_screen: StartScreen::Automatic,
+            player: PlayerChoice::Automatic,
+            subtitle_size: SubtitleSize::Medium,
+            show_unsupported: false,
+            ask_external: true,
+        }
+    }
+}
+
+/// Words for each value, as the file writes them.
+const START: [(StartScreen, &str); 4] = [
+    (StartScreen::Automatic, "automatic"),
+    (StartScreen::Home, "home"),
+    (StartScreen::Library, "library"),
+    (StartScreen::Addons, "addons"),
+];
+const PLAYER: [(PlayerChoice, &str); 4] = [
+    (PlayerChoice::Automatic, "automatic"),
+    (PlayerChoice::Iina, "iina"),
+    (PlayerChoice::Mpv, "mpv"),
+    (PlayerChoice::System, "system"),
+];
+const SIZE: [(SubtitleSize, &str); 3] = [
+    (SubtitleSize::Small, "small"),
+    (SubtitleSize::Medium, "medium"),
+    (SubtitleSize::Large, "large"),
+];
+
+fn word<T: Copy + PartialEq>(table: &[(T, &'static str)], value: T) -> &'static str {
+    table
+        .iter()
+        .find(|(item, _)| *item == value)
+        .map_or("", |(_, name)| name)
+}
+
+fn value<T: Copy>(table: &[(T, &'static str)], text: &str) -> Option<T> {
+    table
+        .iter()
+        .find(|(_, name)| *name == text)
+        .map(|(item, _)| *item)
+}
+
+fn flag(text: &str) -> Option<bool> {
+    match text {
+        "true" | "yes" | "on" => Some(true),
+        "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+impl AppSettings {
+    /// Reads the file's text; anything it does not understand keeps its default.
+    pub fn from_text(text: &str) -> Self {
+        let mut settings = Self::default();
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, raw)) = line.split_once('=') else {
+                continue;
+            };
+            let raw = raw.trim().to_lowercase();
+            match key.trim() {
+                "start_screen" => {
+                    if let Some(start) = value(&START, &raw) {
+                        settings.start_screen = start;
+                    }
+                }
+                "player" => {
+                    if let Some(player) = value(&PLAYER, &raw) {
+                        settings.player = player;
+                    }
+                }
+                "subtitle_size" => {
+                    if let Some(size) = value(&SIZE, &raw) {
+                        settings.subtitle_size = size;
+                    }
+                }
+                "show_unsupported" => {
+                    if let Some(on) = flag(&raw) {
+                        settings.show_unsupported = on;
+                    }
+                }
+                "ask_external" => {
+                    if let Some(on) = flag(&raw) {
+                        settings.ask_external = on;
+                    }
+                }
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    /// The file's text.
+    pub fn to_text(&self) -> String {
+        format!(
+            "# Duckly app settings (this device). The engine keeps its own in data.db.\n\
+             start_screen = {}\n\
+             player = {}\n\
+             subtitle_size = {}\n\
+             show_unsupported = {}\n\
+             ask_external = {}\n",
+            word(&START, self.start_screen),
+            word(&PLAYER, self.player),
+            word(&SIZE, self.subtitle_size),
+            self.show_unsupported,
+            self.ask_external,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_written_reads_back() {
+        let settings = AppSettings {
+            start_screen: StartScreen::Library,
+            player: PlayerChoice::Mpv,
+            subtitle_size: SubtitleSize::Large,
+            show_unsupported: true,
+            ask_external: false,
+        };
+        assert_eq!(AppSettings::from_text(&settings.to_text()), settings);
+        let defaults = AppSettings::default();
+        assert_eq!(AppSettings::from_text(&defaults.to_text()), defaults);
+    }
+
+    #[test]
+    fn unknown_keys_and_bad_values_keep_the_defaults() {
+        let text = "player = vlc\nfuture_option = 3\nnot a line\n  ask_external = off  \n";
+        let settings = AppSettings::from_text(text);
+        assert_eq!(settings.player, PlayerChoice::Automatic);
+        assert!(!settings.ask_external);
+        assert_eq!(AppSettings::from_text(""), AppSettings::default());
+    }
+
+    #[test]
+    fn subtitle_sizes_scale_mpv() {
+        assert!((SubtitleSize::Large.scale() - 1.3).abs() < 1e-6);
+    }
+}

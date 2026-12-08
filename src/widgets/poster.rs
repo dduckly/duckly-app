@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     Div, ElementId, FontWeight, Image, ObjectFit, Stateful, StyledImage, div, img,
-    linear_color_stop, linear_gradient, prelude::*, px, transparent_black,
+    linear_color_stop, linear_gradient, prelude::*, px, relative, transparent_black,
 };
 
 use crate::theme;
@@ -105,6 +105,84 @@ pub fn card(
                         .child(caption.to_owned())
                 })),
         )
+}
+
+/// A 16:9 picture with a progress bar and the title under it, for Continue watching.
+/// `fraction` is how much was watched (0.0 to 1.0). The caller adds `.on_click(..)`.
+pub fn frame(
+    id: impl Into<ElementId>,
+    title: &str,
+    caption: Option<&str>,
+    image: Option<Arc<Image>>,
+    fraction: Option<f32>,
+) -> Stateful<Div> {
+    let picture = placeholder()
+        .relative()
+        .w_full()
+        .aspect_ratio(16.0 / 9.0)
+        .rounded(px(8.))
+        .border_1()
+        .border_color(transparent_black())
+        .overflow_hidden();
+    let picture = match image {
+        // Bytes from the engine, never a URL.
+        Some(image) => picture.child(
+            img(image)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        ),
+        None => picture.flex().items_end().p(px(10.)).child(
+            div()
+                .font_family(theme::MONO)
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .child(initials(title)),
+        ),
+    };
+    let picture = match fraction {
+        Some(share) => picture.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(4.))
+                .bg(theme::bg_alpha(0.6))
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(share.clamp(0.0, 1.0)))
+                        .bg(theme::accent()),
+                ),
+        ),
+        None => picture,
+    };
+    div()
+        .id(id)
+        .group("frame-card")
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .min_w_0()
+        .cursor_pointer()
+        .child(picture.group_hover("frame-card", |style| style.border_color(theme::accent())))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.to_owned()),
+        )
+        .children(caption.map(|caption| {
+            div()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(theme::muted())
+                .child(caption.to_owned())
+        }))
 }
 
 /// A background image filling its (relative) parent, cropped to cover it.

@@ -98,6 +98,11 @@ impl Bridge {
         self.watch(move |handle| handle.streams(video))
     }
 
+    /// Started, unfinished videos, most recent first (engine decision 043).
+    pub fn continue_watching(&self) -> ViewFeed {
+        self.watch(|handle| handle.continue_watching())
+    }
+
     /// Details of one title.
     pub fn meta(&self, media: MediaRef) -> ViewFeed {
         self.watch(move |handle| handle.meta(media))

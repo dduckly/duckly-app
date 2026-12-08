@@ -14,6 +14,7 @@ use super::model::{HomeModel, More, Msg, Row, RowState, columns_for};
 use crate::action::Action;
 use crate::navigator::Route;
 use crate::posters::Posters;
+use crate::screens::library::ContinueCard;
 use crate::theme;
 use crate::widgets::button::{Kind, button, loading_button};
 use crate::widgets::notice::notice;
@@ -23,6 +24,9 @@ use crate::widgets::skeleton;
 /// How close to the bottom (in pixels) scrolling must come before more rows are drawn.
 const LOOKAHEAD_Y: f32 = 480.0;
 
+/// Continue-watching frames on Home, one line of the design's four.
+const CONTINUE_COLUMNS: usize = 4;
+
 /// The home screen entity. It owns the model and reports user input as an `Action`.
 pub struct HomeScreen {
     model: HomeModel,
@@ -30,10 +34,20 @@ pub struct HomeScreen {
     page_scroll: ScrollHandle,
     /// Poster images, shared by the screens.
     posters: Entity<Posters>,
+    /// Started, unfinished titles, most recent first (engine decision 043).
+    continue_cards: Vec<ContinueCard>,
     _posters_changed: Subscription,
 }
 
 impl HomeScreen {
+    /// New continue-watching cards from the engine.
+    pub fn set_continue(&mut self, cards: Vec<ContinueCard>, cx: &mut Context<Self>) {
+        if cards != self.continue_cards {
+            self.continue_cards = cards;
+            cx.notify();
+        }
+    }
+
     /// An empty home that draws its posters from `posters`.
     pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
@@ -41,6 +55,7 @@ impl HomeScreen {
             model: HomeModel::default(),
             page_scroll: ScrollHandle::new(),
             posters,
+            continue_cards: Vec::new(),
             _posters_changed: posters_changed,
         }
     }
@@ -82,6 +97,68 @@ impl HomeScreen {
     }
 }
 
+impl HomeScreen {
+    /// "Continue watching": the four most recent started titles, when there are any.
+    fn continue_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.continue_cards.is_empty() {
+            return None;
+        }
+        let shown = self.continue_cards.iter().take(CONTINUE_COLUMNS);
+        let wanted: Vec<Url> = shown.clone().filter_map(|card| card.poster.clone()).collect();
+        if !wanted.is_empty() {
+            self.posters
+                .update(cx, |posters, cx| posters.want(wanted, cx));
+        }
+        let mut grid = div()
+            .grid()
+            .grid_cols(u16::try_from(CONTINUE_COLUMNS).unwrap_or(4))
+            .gap_5();
+        for (index, card) in shown.enumerate() {
+            let image = card
+                .poster
+                .as_ref()
+                .and_then(|url| self.posters.read(cx).get(url));
+            let media = card.media.clone();
+            grid = grid.child(
+                poster::frame(
+                    ("continue", index),
+                    &card.title,
+                    card.caption.as_deref(),
+                    image,
+                    card.fraction(),
+                )
+                .on_click(cx.listener(move |_this, _event, _window, cx| {
+                    cx.emit(Action::Navigate(Route::Detail(media.clone())))
+                })),
+            );
+        }
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_3p5()
+            .child(
+                div()
+                    .text_size(px(24.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Continue watching"),
+            )
+            .child(
+                div()
+                    .id("continue-all")
+                    .ml_auto()
+                    .text_size(px(14.))
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(theme::text()))
+                    .child("See all →")
+                    .on_click(cx.listener(|_this, _event, _window, cx| {
+                        cx.emit(Action::Navigate(Route::Library))
+                    })),
+            );
+        Some(div().flex().flex_col().gap_5().child(header).child(grid))
+    }
+}
+
 impl EventEmitter<Action> for HomeScreen {}
 
 impl Render for HomeScreen {
@@ -101,7 +178,8 @@ impl Render for HomeScreen {
             .gap_12()
             .px_12()
             .pt_10()
-            .pb_12();
+            .pb_12()
+            .children(self.continue_row(cx));
         if !self.model.is_loaded() {
             return page.children((0..3_usize).map(|n| skeleton::shelf(("home-sk", n), columns)));
         }

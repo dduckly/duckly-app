@@ -23,7 +23,7 @@ use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
-use crate::screens::library::LibraryScreen;
+use crate::screens::library::{self, LibraryScreen};
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::streams::{StreamsScreen, placeholder_panel};
@@ -126,7 +126,7 @@ impl Root {
             .subscribe(&search, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
-        let library = cx.new(|_| LibraryScreen::default());
+        let library = cx.new(|cx| LibraryScreen::new(posters.clone(), cx));
         let library_subscription = cx
             .subscribe(&library, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
@@ -145,6 +145,7 @@ impl Root {
         let mut home_feed = None;
         if let Some(bridge) = &bridge {
             feeds.push(pump(bridge.addons(), cx, apply_addons));
+            feeds.push(pump(bridge.continue_watching(), cx, apply_continue));
             let feed = bridge.home();
             home_query = Some(feed.query());
             home_feed = Some(pump(feed, cx, apply_home));
@@ -900,6 +901,16 @@ fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let (View::Streams(streams), Some(slot)) = (view, &root.streams) {
         slot.screen
             .update(cx, |screen, cx| screen.apply(streams, cx));
+    }
+}
+
+fn apply_continue(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let View::Continue(items) = view {
+        let cards = library::cards(items);
+        root.home
+            .update(cx, |screen, cx| screen.set_continue(cards.clone(), cx));
+        root.library
+            .update(cx, |screen, cx| screen.set_continue(cards, cx));
     }
 }
 

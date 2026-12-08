@@ -194,8 +194,9 @@ impl SearchScreen {
             (_, Some(query)) => format!("Results for “{query}”"),
         };
         let line = match phase {
-            Phase::Idle => "Type in the search bar above. Every addon that can search is asked."
-                .to_owned(),
+            Phase::Idle => {
+                "Type in the search bar above. Every addon that can search is asked.".to_owned()
+            }
             Phase::Searching => "Searching…".to_owned(),
             Phase::Results { complete, .. } => {
                 let (titles, groups, addons) = self.model.counts();
@@ -240,9 +241,9 @@ impl SearchScreen {
         let pills = (matches!(phase, Phase::Results { .. }) && kinds.len() > 1).then(|| {
             let selected = self.model.filter();
             let mut pills = div().flex().flex_none().gap_2().child(
-                pill("kind-all", "All", selected.is_none(), false).on_click(cx.listener(
-                    |this, _event, _window, cx| this.send(Msg::Filter(None), cx),
-                )),
+                pill("kind-all", "All", selected.is_none(), false).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx)),
+                ),
             );
             for (index, kind) in kinds.iter().enumerate() {
                 let kind = (*kind).to_owned();
@@ -271,9 +272,11 @@ impl SearchScreen {
         }
         let mut chips = div().flex().flex_wrap().gap_2();
         for (index, query) in self.model.recent().iter().enumerate() {
-            chips = chips.child(pill(("recent", index), query.clone(), false, false).on_click(
-                cx.listener(move |this, _event, _window, cx| this.send(Msg::UseRecent(index), cx)),
-            ));
+            chips = chips.child(
+                pill(("recent", index), query.clone(), false, false).on_click(cx.listener(
+                    move |this, _event, _window, cx| this.send(Msg::UseRecent(index), cx),
+                )),
+            );
         }
         Some(
             div()

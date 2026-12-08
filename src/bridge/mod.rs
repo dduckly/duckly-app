@@ -270,7 +270,10 @@ impl Bridge {
     }
 
     /// Deletes a download and its files now.
-    pub fn remove_download(&self, id: String) -> impl Future<Output = Result<(), String>> + 'static {
+    pub fn remove_download(
+        &self,
+        id: String,
+    ) -> impl Future<Output = Result<(), String>> + 'static {
         let handle = self.handle.clone();
         self.run(async move {
             handle

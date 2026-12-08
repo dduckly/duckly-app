@@ -262,11 +262,12 @@ impl DetailModel {
                 let State::Ready(details) = &self.state else {
                     return Action::None;
                 };
-                let Some((video, title)) = self
-                    .visible_episodes()
-                    .get(index)
-                    .map(|episode| (episode.video.clone(), episode_title(&details.title, episode)))
-                else {
+                let Some((video, title)) = self.visible_episodes().get(index).map(|episode| {
+                    (
+                        episode.video.clone(),
+                        episode_title(&details.title, episode),
+                    )
+                }) else {
                     return Action::None;
                 };
                 self.selected = Some(video.clone());

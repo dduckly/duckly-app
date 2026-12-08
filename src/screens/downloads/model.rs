@@ -136,10 +136,9 @@ impl DownloadsModel {
                 self.removing = None;
                 Action::None
             }
-            Msg::ConfirmRemove => self
-                .removing
-                .take()
-                .map_or(Action::None, |id| Action::Download(DownloadAction::Remove(id))),
+            Msg::ConfirmRemove => self.removing.take().map_or(Action::None, |id| {
+                Action::Download(DownloadAction::Remove(id))
+            }),
             Msg::OpenFolder => Action::Download(DownloadAction::OpenFolder),
         }
     }
@@ -163,7 +162,11 @@ fn row(item: &DownloadInfo) -> DownloadRow {
     let size = if item.complete || item.downloaded >= item.size {
         human_bytes(item.size)
     } else {
-        format!("{} of {}", human_bytes(item.downloaded), human_bytes(item.size))
+        format!(
+            "{} of {}",
+            human_bytes(item.downloaded),
+            human_bytes(item.size)
+        )
     };
     let (status, tone) = status(item);
     DownloadRow {
@@ -207,11 +210,19 @@ fn status(item: &DownloadInfo) -> (String, Tone) {
         return ("Checking the files…".to_owned(), Tone::Neutral);
     }
     if item.paused {
-        let text = if item.complete { "Done · paused" } else { "Paused" };
+        let text = if item.complete {
+            "Done · paused"
+        } else {
+            "Paused"
+        };
         return (text.to_owned(), Tone::Neutral);
     }
     if !item.complete {
-        let verb = if item.watching { "Streaming" } else { "Downloading" };
+        let verb = if item.watching {
+            "Streaming"
+        } else {
+            "Downloading"
+        };
         let text = format!(
             "{verb} · {}/s · {}",
             human_bytes(activity.down_rate),

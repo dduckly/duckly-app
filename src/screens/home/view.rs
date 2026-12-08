@@ -104,7 +104,10 @@ impl HomeScreen {
             return None;
         }
         let shown = self.continue_cards.iter().take(CONTINUE_COLUMNS);
-        let wanted: Vec<Url> = shown.clone().filter_map(|card| card.poster.clone()).collect();
+        let wanted: Vec<Url> = shown
+            .clone()
+            .filter_map(|card| card.poster.clone())
+            .collect();
         if !wanted.is_empty() {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));
@@ -263,19 +266,20 @@ fn render_row(
 ) -> impl IntoElement {
     let more = row.more();
     // "See all" opens a row the first time; after that the button under the grid goes on.
-    let see_all = (!row.opened && more != More::None).then(|| {
-        div()
-            .id(("see-all", index))
-            .ml_auto()
-            .text_size(px(14.))
-            .text_color(theme::muted())
-            .cursor_pointer()
-            .hover(|style| style.text_color(theme::text()))
-            .child("See all →")
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.send(Msg::More { row: index }, cx)
-            }))
-    });
+    let see_all =
+        (!row.opened && more != More::None).then(|| {
+            div()
+                .id(("see-all", index))
+                .ml_auto()
+                .text_size(px(14.))
+                .text_color(theme::muted())
+                .cursor_pointer()
+                .hover(|style| style.text_color(theme::text()))
+                .child("See all →")
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::More { row: index }, cx)
+                }))
+        });
     let header = div()
         .flex()
         .items_center()

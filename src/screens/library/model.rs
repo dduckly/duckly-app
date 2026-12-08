@@ -103,7 +103,10 @@ mod tests {
         let card = &cards(&view)[0];
         assert_eq!(card.caption.as_deref(), Some("Pilot · 42 min left"));
         assert_eq!(card.progress, Some(300));
-        assert!(card.fraction().is_some_and(|share| (share - 0.3).abs() < 1e-6));
+        assert!(
+            card.fraction()
+                .is_some_and(|share| (share - 0.3).abs() < 1e-6)
+        );
     }
 
     #[test]
@@ -118,7 +121,10 @@ mod tests {
 
     #[test]
     fn long_and_finished_videos_read_right() {
-        assert_eq!(time_left(0, 125 * 60_000).as_deref(), Some("2 h 5 min left"));
+        assert_eq!(
+            time_left(0, 125 * 60_000).as_deref(),
+            Some("2 h 5 min left")
+        );
         assert_eq!(time_left(10, 10), None);
         assert_eq!(permille(90, 60), Some(1000));
     }

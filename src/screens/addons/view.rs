@@ -126,9 +126,13 @@ impl Render for AddonsScreen {
         if self.model.is_loaded() && !self.model.is_empty() && shown.is_empty() {
             page = page.child(notice("No addon matches this filter.", theme::muted()));
         }
-        let logos: Vec<Url> = shown.iter().filter_map(|(_, row)| row.logo.clone()).collect();
+        let logos: Vec<Url> = shown
+            .iter()
+            .filter_map(|(_, row)| row.logo.clone())
+            .collect();
         if !logos.is_empty() {
-            self.posters.update(cx, |posters, cx| posters.want(logos, cx));
+            self.posters
+                .update(cx, |posters, cx| posters.want(logos, cx));
         }
         let mut grid = div().grid().grid_cols(3).gap_5().items_start();
         let count = self.model.rows().len();
@@ -296,7 +300,10 @@ fn health_text(row: &AddonRow) -> (Rgba, String) {
     };
     (
         color,
-        format!("{state} · {}% ok · {} ms", row.success_percent, row.latency_ms),
+        format!(
+            "{state} · {}% ok · {} ms",
+            row.success_percent, row.latency_ms
+        ),
     )
 }
 
@@ -470,8 +477,11 @@ fn addon_card(
             .gap_4()
             .children(configure)
             .child(
-                link(("settings", index), if expanded { "Close" } else { "Settings" })
-                    .on_click(AddonsScreen::on(Msg::ToggleSettings(index), cx)),
+                link(
+                    ("settings", index),
+                    if expanded { "Close" } else { "Settings" },
+                )
+                .on_click(AddonsScreen::on(Msg::ToggleSettings(index), cx)),
             )
             .child(
                 link(("remove", index), "Remove")

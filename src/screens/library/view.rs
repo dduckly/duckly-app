@@ -4,8 +4,8 @@
 
 use duckly::model::Url;
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, Subscription, Window,
-    div, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, Subscription, Window, div,
+    prelude::*, px,
 };
 
 use super::model::ContinueCard;
@@ -117,11 +117,9 @@ impl LibraryScreen {
                     .child(headline),
             )
             .child(div().max_w(px(560.)).text_color(theme::muted()).child(text))
-            .child(
-                button("library-home", "Browse Home", Kind::Ghost).on_click(cx.listener(
-                    |_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Home)),
-                )),
-            )
+            .child(button("library-home", "Browse Home", Kind::Ghost).on_click(
+                cx.listener(|_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Home))),
+            ))
     }
 }
 
@@ -136,12 +134,14 @@ impl Render for LibraryScreen {
             .font_weight(FontWeight::MEDIUM);
         for (index, label) in TABS.iter().enumerate() {
             let text = format!("{label} · {}", self.count(index));
-            tabs = tabs.child(tab(("library-tab", index), text, index == self.tab).on_click(
-                cx.listener(move |this, _event, _window, cx| {
-                    this.tab = index;
-                    cx.notify();
-                }),
-            ));
+            tabs = tabs.child(
+                tab(("library-tab", index), text, index == self.tab).on_click(cx.listener(
+                    move |this, _event, _window, cx| {
+                        this.tab = index;
+                        cx.notify();
+                    },
+                )),
+            );
         }
         let sort = div()
             .flex()

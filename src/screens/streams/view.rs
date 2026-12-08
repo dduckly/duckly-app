@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use duckly::model::{ProviderId, VideoRef};
 use duckly::protocol::StreamsView;
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div,
-    prelude::*, px,
+    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div, prelude::*,
+    px,
 };
 
 use super::model::{Msg, Phase, Play, StreamGroup, StreamRow, StreamsModel, Why};
@@ -223,9 +223,9 @@ impl StreamsScreen {
     fn controls(&self, cx: &mut Context<Self>) -> Div {
         let selected = self.model.filter();
         let mut pills = div().flex().flex_wrap().gap_1p5().child(
-            pill("quality-all", "All", selected.is_none(), true).on_click(cx.listener(
-                |this, _event, _window, cx| this.send(Msg::Filter(None), cx),
-            )),
+            pill("quality-all", "All", selected.is_none(), true).on_click(
+                cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx)),
+            ),
         );
         for (index, quality) in self.model.qualities().into_iter().enumerate() {
             pills = pills.child(
@@ -252,11 +252,9 @@ impl StreamsScreen {
                     .flex_none()
                     .gap_3()
                     .children(refresh)
-                    .child(
-                        small_link("streams-why", "Why?").on_click(
-                            cx.listener(|this, _event, _window, cx| this.send(Msg::Why, cx)),
-                        ),
-                    ),
+                    .child(small_link("streams-why", "Why?").on_click(
+                        cx.listener(|this, _event, _window, cx| this.send(Msg::Why, cx)),
+                    )),
             )
     }
 }
@@ -307,23 +305,31 @@ fn render_group(
         let this_one = preparing == Some(&row.id);
         let selected = this_one || (preparing.is_none() && index == 0);
         let play = if this_one {
-            play_button(("play", index), true)
-                .child(spinner(("play-spin", index), 14., theme::ink()))
+            play_button(("play", index), true).child(spinner(
+                ("play-spin", index),
+                14.,
+                theme::ink(),
+            ))
         } else if preparing.is_some() {
             play_button(("play", index), selected)
                 .opacity(0.4)
                 .child(icon(Icon::Play, 12., theme::text()))
         } else {
-            let ink = if selected { theme::ink() } else { theme::text() };
+            let ink = if selected {
+                theme::ink()
+            } else {
+                theme::text()
+            };
             play_button(("play", index), selected)
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::accent_hi()))
                 .child(icon(Icon::Play, 12., ink))
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.send(Msg::Play(index), cx)
-                }))
+                .on_click(
+                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Play(index), cx)),
+                )
         };
-        list = list.child(stream_row(("stream", number * 10_000 + index), row, selected).child(play));
+        list =
+            list.child(stream_row(("stream", number * 10_000 + index), row, selected).child(play));
     }
     list
 }
@@ -429,10 +435,11 @@ fn play_status(play: &Play) -> Option<Div> {
     match play {
         Play::Idle | Play::Preparing(_) => None,
         Play::Started(text) => Some(div().pt_3p5().child(notice(text.clone(), theme::ok()))),
-        Play::Failed(text) => Some(div().pt_3p5().child(notice(
-            format!("Could not play: {text}"),
-            theme::danger(),
-        ))),
+        Play::Failed(text) => Some(
+            div()
+                .pt_3p5()
+                .child(notice(format!("Could not play: {text}"), theme::danger())),
+        ),
     }
 }
 

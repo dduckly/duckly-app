@@ -63,8 +63,7 @@ impl Render for SettingsScreen {
                     .text_size(px(15.))
                     .cursor_pointer()
                     .when(selected, |item| {
-                        item.bg(theme::surface_hi())
-                            .font_weight(FontWeight::MEDIUM)
+                        item.bg(theme::surface_hi()).font_weight(FontWeight::MEDIUM)
                     })
                     .when(!selected, |item| {
                         item.text_color(theme::secondary())
@@ -97,21 +96,16 @@ impl Render for SettingsScreen {
             4 => shortcuts(),
             _ => about(),
         };
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(nav)
-            .child(
-                div()
-                    .id("settings-body")
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .px_16()
-                    .py_12()
-                    .child(body.max_w(px(820.))),
-            )
+        div().flex().flex_1().min_h_0().child(nav).child(
+            div()
+                .id("settings-body")
+                .flex_1()
+                .min_w_0()
+                .overflow_y_scroll()
+                .px_16()
+                .py_12()
+                .child(body.max_w(px(820.))),
+        )
     }
 }
 
@@ -205,11 +199,7 @@ fn segmented(options: &[&'static str], selected: usize) -> Div {
 
 /// An on/off switch.
 fn switch(on: bool) -> Div {
-    let knob = div()
-        .absolute()
-        .top(px(3.))
-        .size(px(18.))
-        .rounded_full();
+    let knob = div().absolute().top(px(3.)).size(px(18.)).rounded_full();
     let knob = if on {
         knob.right(px(3.)).bg(theme::bg())
     } else {
@@ -227,7 +217,11 @@ fn switch(on: bool) -> Div {
 fn general() -> Div {
     page().child(preview_note()).child(
         group("APPEARANCE")
-            .child(row("Theme", None, segmented(&["Dark", "Light", "System"], 0)))
+            .child(row(
+                "Theme",
+                None,
+                segmented(&["Dark", "Light", "System"], 0),
+            ))
             .child(row("Interface language", None, select("English")))
             .child(row(
                 "Start screen",
@@ -252,7 +246,11 @@ fn player() -> Div {
                     Some("Used when the preferred one isn't found"),
                     select("None"),
                 ))
-                .child(row("Text size", None, segmented(&["Small", "Medium", "Large"], 1))),
+                .child(row(
+                    "Text size",
+                    None,
+                    segmented(&["Small", "Medium", "Large"], 1),
+                )),
         )
         .child(
             group("PLAYBACK")

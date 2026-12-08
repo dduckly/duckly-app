@@ -87,16 +87,9 @@ pub fn poster_grid(id: impl Into<ElementId>, count: usize, columns: usize) -> im
 pub fn rows(id: impl Into<ElementId>, count: usize, height: f32) -> impl IntoElement {
     pulse(
         id,
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children((0..count).map(move |_| {
-                div()
-                    .h(px(height))
-                    .rounded(px(10.))
-                    .bg(theme::surface())
-            })),
+        div().flex().flex_col().gap_2().children(
+            (0..count).map(move |_| div().h(px(height)).rounded(px(10.)).bg(theme::surface())),
+        ),
     )
 }
 
@@ -104,14 +97,18 @@ pub fn rows(id: impl Into<ElementId>, count: usize, height: f32) -> impl IntoEle
 pub fn cards(id: impl Into<ElementId>, count: usize) -> impl IntoElement {
     pulse(
         id,
-        div().grid().grid_cols(3).gap_5().children((0..count).map(|_| {
-            div()
-                .h(px(196.))
-                .rounded(px(12.))
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::border_card())
-        })),
+        div()
+            .grid()
+            .grid_cols(3)
+            .gap_5()
+            .children((0..count).map(|_| {
+                div()
+                    .h(px(196.))
+                    .rounded(px(12.))
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::border_card())
+            })),
     )
 }
 

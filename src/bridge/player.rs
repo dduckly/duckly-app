@@ -222,12 +222,15 @@ fn system_open(link: String) -> (String, Vec<String>) {
     (program.to_owned(), vec![link])
 }
 
+/// Request headers a player must send: `(name, value)` pairs.
+pub type Headers = [(String, String)];
+
 /// The link a player opens for a playback target, and the headers it must send.
 ///
 /// A torrent (or another byte source) served by the engine's loopback gateway is an
 /// ordinary http link for the player, without headers. Its address holds the session's
 /// secret token, so like every stream address it is never logged (spec 10).
-pub fn target_link(target: &PlayTarget) -> Result<(&Url, &[(String, String)]), String> {
+pub fn target_link(target: &PlayTarget) -> Result<(&Url, &Headers), String> {
     match target {
         PlayTarget::Direct { url, headers } => Ok((url, headers.as_slice())),
         PlayTarget::Gateway { url, .. } => Ok((url, &[])),

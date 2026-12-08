@@ -128,14 +128,17 @@ impl Render for DetailScreen {
                         .map(|hint| padded(notice(hint, theme::text()))),
                 )
                 .child(padded(div().child(
-                    button("retry", "Try again", Kind::Ghost).on_click(cx.listener(
-                        |this, _event, _window, cx| this.send(Msg::Retry, cx),
-                    )),
+                    button("retry", "Try again", Kind::Ghost).on_click(
+                        cx.listener(|this, _event, _window, cx| this.send(Msg::Retry, cx)),
+                    ),
                 )))
                 .child(padded(status_list(self.model.statuses()))),
             State::Ready(details) => {
                 // The background, or the poster when the addon sent no background.
-                let url = details.background.clone().or_else(|| details.poster.clone());
+                let url = details
+                    .background
+                    .clone()
+                    .or_else(|| details.poster.clone());
                 if let Some(url) = url.clone() {
                     self.posters
                         .update(cx, |posters, cx| posters.want(vec![url], cx));
@@ -314,18 +317,23 @@ fn episodes(model: &DetailModel, cx: &mut Context<DetailScreen>) -> Div {
     let mut pills = div().flex().flex_wrap().gap_2();
     for (index, season) in seasons.iter().copied().enumerate() {
         pills = pills.child(
-            pill(("season", index), season_label(season), Some(season) == selected, false)
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.send(Msg::SelectSeason(season), cx)
-                })),
+            pill(
+                ("season", index),
+                season_label(season),
+                Some(season) == selected,
+                false,
+            )
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.send(Msg::SelectSeason(season), cx)
+            })),
         );
     }
     let mut list = div().flex().flex_col().gap_2();
     for (index, episode) in model.visible_episodes().into_iter().enumerate() {
         let chosen = model.is_selected(episode);
-        list = list.child(episode_row(index, episode, chosen).on_click(cx.listener(
-            move |this, _event, _window, cx| this.send(Msg::OpenEpisode(index), cx),
-        )));
+        list = list.child(episode_row(index, episode, chosen).on_click(
+            cx.listener(move |this, _event, _window, cx| this.send(Msg::OpenEpisode(index), cx)),
+        ));
     }
     let hidden = model.hidden_episodes();
     if hidden > 0 {
@@ -336,9 +344,9 @@ fn episodes(model: &DetailModel, cx: &mut Context<DetailScreen>) -> Div {
                     format!("Show {hidden} more episodes"),
                     Kind::Ghost,
                 )
-                .on_click(cx.listener(|this, _event, _window, cx| {
-                    this.send(Msg::MoreEpisodes, cx)
-                })),
+                .on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::MoreEpisodes, cx)),
+                ),
             ),
         );
     }
@@ -389,20 +397,15 @@ fn episode_row(index: usize, episode: &Episode, chosen: bool) -> Stateful<Div> {
         .border_1()
         .cursor_pointer()
         .when(chosen, |row| {
-            row.bg(theme::accent_soft()).border_color(theme::accent_line())
+            row.bg(theme::accent_soft())
+                .border_color(theme::accent_line())
         })
         .when(!chosen, |row| {
             row.bg(theme::field())
                 .border_color(theme::field())
                 .hover(|style| style.bg(theme::surface_hi()))
         })
-        .child(
-            div()
-                .w(px(52.))
-                .flex_none()
-                .pt(px(2.))
-                .child(tag(number)),
-        )
+        .child(div().w(px(52.)).flex_none().pt(px(2.)).child(tag(number)))
         .child(
             div()
                 .flex()

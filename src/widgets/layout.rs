@@ -14,7 +14,11 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
 }
 
 /// A text tab with the accent underline when selected. The caller adds `.on_click(..)`.
-pub fn tab(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
+pub fn tab(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .pb_2()

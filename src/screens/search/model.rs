@@ -263,13 +263,9 @@ impl SearchModel {
     pub fn groups(&self) -> Vec<Group<'_>> {
         let mut groups: Vec<Group<'_>> = Vec::new();
         for (index, hit) in self.visible().into_iter().enumerate() {
-            let found = groups
-                .iter()
-                .position(|group| {
-                    group.addon == hit.addon
-                        && group.catalog == hit.catalog
-                        && group.kind == hit.kind
-                });
+            let found = groups.iter().position(|group| {
+                group.addon == hit.addon && group.catalog == hit.catalog && group.kind == hit.kind
+            });
             match found.and_then(|at| groups.get_mut(at)) {
                 Some(group) => group.hits.push((index, hit)),
                 None => groups.push(Group {
@@ -687,7 +683,11 @@ mod tests {
             .collect();
         assert_eq!(
             heads,
-            [("Alpha", "Movies", 2), ("q", "Series", 1), ("Alpha", "Series", 1)]
+            [
+                ("Alpha", "Movies", 2),
+                ("q", "Series", 1),
+                ("Alpha", "Series", 1)
+            ]
         );
         let first = groups.first().expect("a group");
         let indexes: Vec<usize> = first.hits.iter().map(|(index, _)| *index).collect();

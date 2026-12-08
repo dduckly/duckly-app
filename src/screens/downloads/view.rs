@@ -4,8 +4,8 @@
 
 use duckly::model::DownloadInfo;
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div,
-    prelude::*, px, relative,
+    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div, prelude::*,
+    px, relative,
 };
 
 use super::model::{DownloadRow, DownloadsModel, Msg, Tone};
@@ -76,34 +76,38 @@ impl Render for DownloadsScreen {
         } else {
             "Torrents Duckly downloaded to play them.".to_owned()
         };
-        let header = div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .gap_6()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .min_w_0()
-                    .child(heading("Downloads"))
-                    .child(div().text_size(px(15.)).text_color(theme::muted()).child(line))
-                    .children(self.folder.clone().map(|folder| {
-                        div()
-                            .font_family(theme::MONO)
-                            .text_size(px(12.))
-                            .text_color(theme::faint())
-                            .truncate()
-                            .child(folder)
-                    })),
-            )
-            .child(
-                button("open-folder", folder_label(), Kind::Ghost).on_click(
+        let header =
+            div()
+                .flex()
+                .items_end()
+                .justify_between()
+                .gap_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .min_w_0()
+                        .child(heading("Downloads"))
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .text_color(theme::muted())
+                                .child(line),
+                        )
+                        .children(self.folder.clone().map(|folder| {
+                            div()
+                                .font_family(theme::MONO)
+                                .text_size(px(12.))
+                                .text_color(theme::faint())
+                                .truncate()
+                                .child(folder)
+                        })),
+                )
+                .child(button("open-folder", folder_label(), Kind::Ghost).on_click(
                     cx.listener(|this, _event, _window, cx| this.send(Msg::OpenFolder, cx)),
-                ),
-            );
-        let mut page = div()
+                ));
+        let page = div()
             .id("downloads")
             .flex_1()
             .min_h_0()
@@ -150,12 +154,10 @@ fn empty() -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Nothing downloaded"),
         )
-        .child(
-            div().max_w(px(600.)).text_color(theme::muted()).child(
-                "Torrent streams are downloaded while they play. Unless you keep one, it \
+        .child(div().max_w(px(600.)).text_color(theme::muted()).child(
+            "Torrent streams are downloaded while they play. Unless you keep one, it \
                  is removed again after watching to free the space.",
-            ),
-        )
+        ))
 }
 
 /// A quiet text button.
@@ -205,21 +207,21 @@ fn download_row(
                     .child("Delete the files?"),
             )
             .child(
-                button(("keep-files", index), "Keep them", Kind::Ghost).on_click(cx.listener(
-                    |this, _event, _window, cx| this.send(Msg::CancelRemove, cx),
-                )),
+                button(("keep-files", index), "Keep them", Kind::Ghost).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::CancelRemove, cx)),
+                ),
             )
             .child(
-                button(("delete-yes", index), "Delete", Kind::Primary).on_click(cx.listener(
-                    |this, _event, _window, cx| this.send(Msg::ConfirmRemove, cx),
-                )),
+                button(("delete-yes", index), "Delete", Kind::Primary).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::ConfirmRemove, cx)),
+                ),
             )
     } else {
         let keep_label = if row.kept { "Kept" } else { "Keep" };
         let mut actions = div().flex().items_center().gap_4().child(
-            pill(("keep", index), keep_label, row.kept, true).on_click(cx.listener(
-                move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx),
-            )),
+            pill(("keep", index), keep_label, row.kept, true).on_click(
+                cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
+            ),
         );
         if row.can_seed {
             let label = if row.seeding { "Sharing" } else { "Share" };
@@ -227,11 +229,9 @@ fn download_row(
                 cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleSeed(index), cx)),
             ));
         }
-        actions.child(
-            link(("delete", index), "Delete").on_click(cx.listener(
-                move |this, _event, _window, cx| this.send(Msg::AskRemove(index), cx),
-            )),
-        )
+        actions.child(link(("delete", index), "Delete").on_click(
+            cx.listener(move |this, _event, _window, cx| this.send(Msg::AskRemove(index), cx)),
+        ))
     };
     let note = if row.kept {
         "Kept after watching"
@@ -308,7 +308,12 @@ fn download_row(
                                 .truncate()
                                 .child(row.status.clone()),
                         )
-                        .child(div().text_size(px(12.)).text_color(theme::faint()).child(note)),
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::faint())
+                                .child(note),
+                        ),
                 )
                 .child(actions),
         )

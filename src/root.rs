@@ -136,10 +136,10 @@ impl Root {
                 this.handle(action.clone(), cx)
             });
         let downloads = cx.new(|_| DownloadsScreen::default());
-        let downloads_subscription = cx
-            .subscribe(&downloads, |this: &mut Self, _screen, action: &Action, cx| {
-                this.handle(action.clone(), cx)
-            });
+        let downloads_subscription = cx.subscribe(
+            &downloads,
+            |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
+        );
         match &bridge {
             Some(bridge) => {
                 let folder = bridge.downloads_dir().to_string_lossy().into_owned();
@@ -148,10 +148,10 @@ impl Root {
             None => downloads.update(cx, |screen, _cx| screen.set_offline()),
         }
         let settings = cx.new(|_| SettingsScreen::default());
-        let settings_subscription = cx
-            .subscribe(&settings, |this: &mut Self, _screen, action: &Action, cx| {
-                this.handle(action.clone(), cx)
-            });
+        let settings_subscription = cx.subscribe(
+            &settings,
+            |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
+        );
         if demo {
             home.update(cx, |screen, cx| screen.apply(&demo::home(), cx));
             addons.update(cx, |screen, cx| screen.apply(&demo::addons(), cx));
@@ -964,14 +964,7 @@ impl Render for Root {
             .text_size(px(14.))
             .child(top_bar)
             .children(banner)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(content),
-            )
+            .child(div().flex().flex_col().flex_1().min_h_0().child(content))
             .child(toasts)
     }
 }

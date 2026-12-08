@@ -460,11 +460,13 @@ fn play_status(play: &Play, cx: &mut Context<StreamsScreen>) -> Option<Div> {
                     div()
                         .flex()
                         .gap_2()
-                        .child(button("external-open", "Open in browser", Kind::Primary).on_click(
-                            cx.listener(|this, _event, _window, cx| {
-                                this.send(Msg::OpenExternal, cx)
-                            }),
-                        ))
+                        .child(
+                            button("external-open", "Open in browser", Kind::Primary).on_click(
+                                cx.listener(|this, _event, _window, cx| {
+                                    this.send(Msg::OpenExternal, cx)
+                                }),
+                            ),
+                        )
                         .child(button("external-cancel", "Cancel", Kind::Ghost).on_click(
                             cx.listener(|this, _event, _window, cx| {
                                 this.send(Msg::CancelExternal, cx)

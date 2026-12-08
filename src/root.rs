@@ -662,8 +662,7 @@ impl Root {
             return;
         }
         let show_unsupported = self.app_settings.show_unsupported;
-        let screen =
-            cx.new(|_| StreamsScreen::new(video.clone(), title.clone(), show_unsupported));
+        let screen = cx.new(|_| StreamsScreen::new(video.clone(), title.clone(), show_unsupported));
         let names = self.names.clone();
         screen.update(cx, |screen, cx| screen.set_names(names, cx));
         let subscription = cx

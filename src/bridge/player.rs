@@ -510,7 +510,10 @@ mod tests {
             prefer(&both, false, PlayerChoice::Mpv),
             (Player::Mpv(PathBuf::from("/bin/mpv")), None)
         );
-        assert_eq!(prefer(&both, false, PlayerChoice::Automatic).0, Player::Iina);
+        assert_eq!(
+            prefer(&both, false, PlayerChoice::Automatic).0,
+            Player::Iina
+        );
         assert_eq!(
             prefer(&both, true, PlayerChoice::System),
             (Player::SystemDefault, None)

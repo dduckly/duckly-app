@@ -731,7 +731,10 @@ mod tests {
         let page = Url::parse("https://page.invalid/watch").unwrap();
         model.update(Msg::External(page.clone()));
         assert_eq!(model.play(), &Play::Ask(page.clone()));
-        assert_eq!(model.update(Msg::OpenExternal), Action::OpenLink(page.clone()));
+        assert_eq!(
+            model.update(Msg::OpenExternal),
+            Action::OpenLink(page.clone())
+        );
         assert!(matches!(model.play(), Play::Started(_)));
         assert_eq!(model.update(Msg::OpenExternal), Action::None);
         model.update(Msg::Play(0));

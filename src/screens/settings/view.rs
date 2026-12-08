@@ -7,8 +7,8 @@
 use duckly::model::Preferences;
 use duckly::protocol::Command;
 use gpui::{
-    Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window,
-    div, prelude::*, px,
+    Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div,
+    prelude::*, px,
 };
 
 use super::model::{
@@ -104,9 +104,7 @@ impl SettingsScreen {
             })
             .cursor_pointer()
             .when(open, |select| select.border_color(theme::accent()))
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.toggle_picker(picker, cx)
-            }))
+            .on_click(cx.listener(move |this, _event, _window, cx| this.toggle_picker(picker, cx)))
     }
 
     /// The language list of an open picker, as pills.
@@ -132,10 +130,10 @@ impl SettingsScreen {
             ));
         }
         for (index, (code, name)) in LANGUAGES.iter().enumerate() {
-            let code: &'static str = *code;
+            let code: &'static str = code;
             list = list.child(
-                pill(("lang", index), *name, current == Some(code), true).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
+                pill(("lang", index), *name, current == Some(code), true).on_click(cx.listener(
+                    move |this, _event, _window, cx| {
                         if let Some(prefs) = &this.prefs {
                             let next = match picker {
                                 Picker::Subtitle => with_subtitle(prefs, code),
@@ -144,8 +142,8 @@ impl SettingsScreen {
                             };
                             this.set_prefs(next, cx);
                         }
-                    }),
-                ),
+                    },
+                )),
             );
         }
         Some(list)
@@ -221,21 +219,16 @@ impl Render for SettingsScreen {
             4 => shortcuts(),
             _ => about(),
         };
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(nav)
-            .child(
-                div()
-                    .id("settings-body")
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .px_16()
-                    .py_12()
-                    .child(body.max_w(px(820.))),
-            )
+        div().flex().flex_1().min_h_0().child(nav).child(
+            div()
+                .id("settings-body")
+                .flex_1()
+                .min_w_0()
+                .overflow_y_scroll()
+                .px_16()
+                .py_12()
+                .child(body.max_w(px(820.))),
+        )
     }
 }
 
@@ -254,11 +247,14 @@ impl SettingsScreen {
             .enumerate()
         {
             control = control.child(
-                segment(("start", index), label, self.settings.start_screen == choice).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.change(|settings| settings.start_screen = choice, cx)
-                    }),
-                ),
+                segment(
+                    ("start", index),
+                    label,
+                    self.settings.start_screen == choice,
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.change(|settings| settings.start_screen = choice, cx)
+                })),
             );
         }
         page().child(
@@ -302,7 +298,11 @@ impl SettingsScreen {
                 ),
             );
         }
-        let sizes = [SubtitleSize::Small, SubtitleSize::Medium, SubtitleSize::Large];
+        let sizes = [
+            SubtitleSize::Small,
+            SubtitleSize::Medium,
+            SubtitleSize::Large,
+        ];
         let mut size = segments();
         for (index, (choice, label)) in sizes
             .into_iter()
@@ -310,10 +310,14 @@ impl SettingsScreen {
             .enumerate()
         {
             size = size.child(
-                segment(("sub-size", index), label, self.settings.subtitle_size == choice)
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.change(|settings| settings.subtitle_size = choice, cx)
-                    })),
+                segment(
+                    ("sub-size", index),
+                    label,
+                    self.settings.subtitle_size == choice,
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.change(|settings| settings.subtitle_size = choice, cx)
+                })),
             );
         }
         page()
@@ -371,7 +375,7 @@ impl SettingsScreen {
         for (index, (label, quality)) in QUALITIES.iter().enumerate() {
             let quality = *quality;
             control = control.child(
-                segment(("quality", index), *label, prefs.quality == quality).on_click(
+                segment(("quality", index), label, prefs.quality == quality).on_click(
                     cx.listener(move |this, _event, _window, cx| {
                         if let Some(prefs) = &this.prefs {
                             let next = with_quality(prefs, quality);
@@ -406,20 +410,22 @@ impl SettingsScreen {
                 .child(row(
                     "Show streams this build cannot play",
                     Some("They are listed, dimmed, under the playable ones"),
-                    switch(unsupported).id("unsupported").cursor_pointer().on_click(
-                        cx.listener(move |this, _event, _window, cx| {
+                    switch(unsupported)
+                        .id("unsupported")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
                             this.change(|settings| settings.show_unsupported = !unsupported, cx)
-                        }),
-                    ),
+                        })),
                 ))
                 .child(row(
                     "Ask before opening external links",
                     Some("Some addons offer a web page instead of a video"),
-                    switch(ask).id("ask-external").cursor_pointer().on_click(cx.listener(
-                        move |this, _event, _window, cx| {
+                    switch(ask)
+                        .id("ask-external")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
                             this.change(|settings| settings.ask_external = !ask, cx)
-                        },
-                    )),
+                        })),
                 )),
         )
     }

@@ -108,6 +108,12 @@ impl Bridge {
         self.watch(move |handle| handle.streams(video))
     }
 
+    /// The user's preferences the engine acts on (engine decision 045). Changed with
+    /// `Command::SetPreferences`.
+    pub fn preferences(&self) -> ViewFeed {
+        self.watch(|handle| handle.preferences())
+    }
+
     /// Started, unfinished videos, most recent first (engine decision 043).
     pub fn continue_watching(&self) -> ViewFeed {
         self.watch(|handle| handle.continue_watching())

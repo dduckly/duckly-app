@@ -1,20 +1,26 @@
 //! The Settings screen of the design. The app's own settings (start screen, player,
-//! subtitle size, unsupported streams, external links) work and are kept in the app data
-//! folder. The ranking preferences belong to the engine (engine decision 045) and are
-//! shown switched off until the engine offers them; so are the options the app does not
-//! have yet. Shortcuts and About are real.
+//! subtitle size, unsupported streams, external links) are kept in the app data folder
+//! (decision 010). Quality and languages belong to the engine (engine decision 045): they
+//! come from its Preferences view and go back with `SetPreferences`. Options the app does
+//! not have yet are drawn switched off. Shortcuts and About are real.
 
+use duckly::model::Preferences;
+use duckly::protocol::Command;
 use gpui::{
     Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window,
     div, prelude::*, px,
 };
 
+use super::model::{
+    LANGUAGES, QUALITIES, audio, fallback, language_name, subtitle, with_audio, with_fallback,
+    with_quality, with_subtitle,
+};
 use crate::action::Action;
 use crate::keys;
 use crate::navigator::Route;
 use crate::settings::{AppSettings, PlayerChoice, StartScreen, SubtitleSize};
 use crate::theme;
-use crate::widgets::button::{Kind, button, tag};
+use crate::widgets::button::{Kind, button, pill, tag};
 use crate::widgets::layout::{heading, section_label};
 
 /// The sections in the left column.
@@ -27,13 +33,21 @@ const SECTIONS: [&str; 6] = [
     "About",
 ];
 
-/// Why a ranking preference is switched off.
-const NEEDS_ENGINE: &str = "Comes with the engine's preferences (decision 045)";
+/// A language picker that is open under its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Subtitle,
+    Fallback,
+    Audio,
+}
 
 /// The settings screen entity.
 pub struct SettingsScreen {
     section: usize,
     settings: AppSettings,
+    /// The engine's preferences; `None` until its view arrives (or without an engine).
+    prefs: Option<Preferences>,
+    picker: Option<Picker>,
 }
 
 impl Default for SettingsScreen {
@@ -42,11 +56,101 @@ impl Default for SettingsScreen {
         Self {
             section: 1,
             settings: AppSettings::default(),
+            prefs: None,
+            picker: None,
         }
     }
 }
 
 impl SettingsScreen {
+    /// The engine's current preferences.
+    pub fn preferences_arrived(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
+        if self.prefs.as_ref() != Some(&prefs) {
+            self.prefs = Some(prefs);
+            cx.notify();
+        }
+    }
+
+    /// Sends new preferences to the engine; shown at once, confirmed by its view.
+    fn set_prefs(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
+        self.prefs = Some(prefs.clone());
+        self.picker = None;
+        cx.emit(Action::Dispatch(Command::SetPreferences(prefs)));
+        cx.notify();
+    }
+
+    fn toggle_picker(&mut self, picker: Picker, cx: &mut Context<Self>) {
+        self.picker = if self.picker == Some(picker) {
+            None
+        } else {
+            Some(picker)
+        };
+        cx.notify();
+    }
+
+    /// A dropdown showing `value`; opens its language list under the row.
+    fn language_select(
+        &self,
+        picker: Picker,
+        value: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let open = self.picker == Some(picker);
+        select(value)
+            .id(match picker {
+                Picker::Subtitle => "pick-subtitle",
+                Picker::Fallback => "pick-fallback",
+                Picker::Audio => "pick-audio",
+            })
+            .cursor_pointer()
+            .when(open, |select| select.border_color(theme::accent()))
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.toggle_picker(picker, cx)
+            }))
+    }
+
+    /// The language list of an open picker, as pills.
+    fn language_list(&self, picker: Picker, cx: &mut Context<Self>) -> Option<Div> {
+        let prefs = self.prefs.as_ref()?;
+        if self.picker != Some(picker) {
+            return None;
+        }
+        let current = match picker {
+            Picker::Subtitle => subtitle(prefs),
+            Picker::Fallback => fallback(prefs),
+            Picker::Audio => audio(prefs),
+        };
+        let mut list = div().flex().flex_wrap().gap_1p5().pb(px(18.));
+        if picker == Picker::Fallback {
+            list = list.child(pill("lang-none", "None", current.is_none(), true).on_click(
+                cx.listener(|this, _event, _window, cx| {
+                    if let Some(prefs) = &this.prefs {
+                        let next = with_fallback(prefs, None);
+                        this.set_prefs(next, cx);
+                    }
+                }),
+            ));
+        }
+        for (index, (code, name)) in LANGUAGES.iter().enumerate() {
+            let code: &'static str = *code;
+            list = list.child(
+                pill(("lang", index), *name, current == Some(code), true).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        if let Some(prefs) = &this.prefs {
+                            let next = match picker {
+                                Picker::Subtitle => with_subtitle(prefs, code),
+                                Picker::Fallback => with_fallback(prefs, Some(code)),
+                                Picker::Audio => with_audio(prefs, code),
+                            };
+                            this.set_prefs(next, cx);
+                        }
+                    }),
+                ),
+            );
+        }
+        Some(list)
+    }
+
     /// The settings as loaded at start.
     pub fn set_settings(&mut self, settings: AppSettings) {
         self.settings = settings;
@@ -167,7 +271,7 @@ impl SettingsScreen {
                 .child(row(
                     "Interface language",
                     Some("Only English for now"),
-                    off(select("English")),
+                    off(select("English".to_owned())),
                 ))
                 .child(row(
                     "Start screen",
@@ -225,9 +329,15 @@ impl SettingsScreen {
                     ))
                     .child(row(
                         "Preferred quality",
-                        Some(NEEDS_ENGINE),
-                        off(fixed(&["4K", "1080p", "720p", "Auto"])),
+                        Some("Streams in this quality are listed first"),
+                        self.quality(cx),
                     ))
+                    .child(row(
+                        "Audio language",
+                        Some("Streams with this audio rank higher"),
+                        self.language_row(Picker::Audio, cx),
+                    ))
+                    .children(self.language_list(Picker::Audio, cx))
                     .child(row(
                         "Autoplay next episode",
                         Some("Not in the app yet"),
@@ -239,15 +349,53 @@ impl SettingsScreen {
                     .child(row("Text size", Some("In mpv"), size))
                     .child(row(
                         "Preferred language",
-                        Some(NEEDS_ENGINE),
-                        off(select("English")),
+                        Some("Picked first from your subtitle addons"),
+                        self.language_row(Picker::Subtitle, cx),
                     ))
+                    .children(self.language_list(Picker::Subtitle, cx))
                     .child(row(
                         "Fallback language",
-                        Some(NEEDS_ENGINE),
-                        off(select("None")),
-                    )),
+                        Some("Used when the preferred one isn't found"),
+                        self.language_row(Picker::Fallback, cx),
+                    ))
+                    .children(self.language_list(Picker::Fallback, cx)),
             )
+    }
+
+    /// Quality pills from the engine's preferences, or switched off without them.
+    fn quality(&self, cx: &mut Context<Self>) -> Div {
+        let Some(prefs) = &self.prefs else {
+            return off(fixed(&["4K", "1080p", "720p", "Auto"]));
+        };
+        let mut control = segments();
+        for (index, (label, quality)) in QUALITIES.iter().enumerate() {
+            let quality = *quality;
+            control = control.child(
+                segment(("quality", index), *label, prefs.quality == quality).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        if let Some(prefs) = &this.prefs {
+                            let next = with_quality(prefs, quality);
+                            this.set_prefs(next, cx);
+                        }
+                    }),
+                ),
+            );
+        }
+        control
+    }
+
+    /// A language dropdown for `picker`, or a switched-off one without preferences.
+    fn language_row(&self, picker: Picker, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(prefs) = &self.prefs else {
+            return off(select("English".to_owned())).into_any_element();
+        };
+        let code = match picker {
+            Picker::Subtitle => subtitle(prefs),
+            Picker::Fallback => fallback(prefs),
+            Picker::Audio => audio(prefs),
+        };
+        let value = code.map_or_else(|| "None".to_owned(), language_name);
+        self.language_select(picker, value, cx).into_any_element()
     }
 
     fn streaming(&self, cx: &mut Context<Self>) -> Div {
@@ -323,7 +471,7 @@ fn row(name: &'static str, help: Option<&'static str>, control: impl IntoElement
 }
 
 /// A closed dropdown showing its value.
-fn select(value: &'static str) -> Div {
+fn select(value: String) -> Div {
     div()
         .flex()
         .items_center()

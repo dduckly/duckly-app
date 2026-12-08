@@ -174,6 +174,7 @@ impl Root {
         if let Some(bridge) = &bridge {
             feeds.push(pump(bridge.addons(), cx, apply_addons));
             feeds.push(pump(bridge.continue_watching(), cx, apply_continue));
+            feeds.push(pump(bridge.preferences(), cx, apply_preferences));
             let feed = bridge.home();
             home_query = Some(feed.query());
             home_feed = Some(pump(feed, cx, apply_home));
@@ -1097,6 +1098,14 @@ fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let (View::Streams(streams), Some(slot)) = (view, &root.streams) {
         slot.screen
             .update(cx, |screen, cx| screen.apply(streams, cx));
+    }
+}
+
+fn apply_preferences(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let View::Preferences(prefs) = view {
+        let prefs = prefs.clone();
+        root.settings
+            .update(cx, |screen, cx| screen.preferences_arrived(prefs, cx));
     }
 }
 

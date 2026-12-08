@@ -313,7 +313,7 @@ fn render_group(
             div()
                 .text_size(px(15.))
                 .text_color(theme::muted())
-                .child(format!("· {}", group.kind)),
+                .child(format!("· {} · {}", group.catalog, group.kind)),
         )
         .child(
             div()

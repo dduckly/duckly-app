@@ -34,17 +34,22 @@ pub struct Hit {
     pub year: Option<String>,
     /// Name of the addon that found it (its id while the name is unknown).
     pub addon: String,
+    /// Name of that addon's catalog it came from, e.g. `Popular`.
+    pub catalog: String,
     /// The kind as a heading reads it, e.g. `Movies`, `Series`.
     pub kind: String,
     /// Poster address; the image itself comes from the engine.
     pub poster: Option<Url>,
 }
 
-/// Results of one addon and one kind, as the design groups them ("Cinemeta · Movies").
+/// Results of one catalog of one addon, and one kind, as the design groups them
+/// ("Cinemeta · Popular").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group<'a> {
     /// Addon name.
     pub addon: &'a str,
+    /// Catalog name.
+    pub catalog: &'a str,
     /// Kind heading.
     pub kind: &'a str,
     /// The results, each with its index in `SearchModel::visible`.
@@ -159,6 +164,11 @@ impl SearchModel {
                     .get(&hit.provider)
                     .cloned()
                     .unwrap_or_else(|| hit.provider.to_string()),
+                catalog: if hit.catalog_name.trim().is_empty() {
+                    hit.catalog_id.clone()
+                } else {
+                    hit.catalog_name.trim().to_owned()
+                },
                 kind: crate::screens::home::type_label(hit.media.content_type.as_str()),
                 poster: hit.poster.clone(),
             })
@@ -255,11 +265,16 @@ impl SearchModel {
         for (index, hit) in self.visible().into_iter().enumerate() {
             let found = groups
                 .iter()
-                .position(|group| group.addon == hit.addon && group.kind == hit.kind);
+                .position(|group| {
+                    group.addon == hit.addon
+                        && group.catalog == hit.catalog
+                        && group.kind == hit.kind
+                });
             match found.and_then(|at| groups.get_mut(at)) {
                 Some(group) => group.hits.push((index, hit)),
                 None => groups.push(Group {
                     addon: &hit.addon,
+                    catalog: &hit.catalog,
                     kind: &hit.kind,
                     hits: vec![(index, hit)],
                 }),
@@ -271,11 +286,12 @@ impl SearchModel {
     /// Titles, groups (catalogs) and addons among all results: "21 titles from 3
     /// catalogs across 2 addons".
     pub fn counts(&self) -> (usize, usize, usize) {
-        let mut groups: Vec<(&str, &str)> = Vec::new();
+        let mut groups: Vec<(&str, &str, &str)> = Vec::new();
         let mut addons: Vec<&str> = Vec::new();
         for hit in &self.hits {
-            if !groups.contains(&(hit.addon.as_str(), hit.kind.as_str())) {
-                groups.push((hit.addon.as_str(), hit.kind.as_str()));
+            let group = (hit.addon.as_str(), hit.catalog.as_str(), hit.kind.as_str());
+            if !groups.contains(&group) {
+                groups.push(group);
             }
             if !addons.contains(&hit.addon.as_str()) {
                 addons.push(&hit.addon);
@@ -631,6 +647,21 @@ mod tests {
         found.media = MediaRef::new(kind, id);
         found.provider = ProviderId::new(provider);
         found
+    }
+
+    #[test]
+    fn a_catalog_makes_its_own_group_and_a_blank_name_shows_the_id() {
+        let mut model = searching("t");
+        let mut top = hit("a");
+        top.catalog_id = "top".to_owned();
+        top.catalog_name = "Popular".to_owned();
+        let mut blank = hit("b");
+        blank.catalog_id = "new".to_owned();
+        blank.catalog_name = " ".to_owned();
+        model.apply(&view("t", vec![top, blank], true));
+        let catalogs: Vec<&str> = model.groups().iter().map(|group| group.catalog).collect();
+        assert_eq!(catalogs, ["Popular", "new"]);
+        assert_eq!(model.counts(), (2, 2, 1));
     }
 
     #[test]

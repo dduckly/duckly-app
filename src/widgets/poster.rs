@@ -1,28 +1,18 @@
-//! Posters. Images arrive as bytes from the engine (spec section 6), never from a URL;
-//! until one arrives, or when it cannot be loaded, a tile is a gradient derived from the
-//! title, with its initials.
+//! Posters, backdrops and logo blocks. Images arrive as bytes from the engine (spec
+//! section 6), never from a URL; until one arrives, or when it cannot be loaded, a poster
+//! is a quiet placeholder with the title's initials, as in the design.
 
 use std::sync::Arc;
 
 use gpui::{
-    Div, ElementId, FontWeight, Image, ObjectFit, Stateful, StyledImage, div, hsla, img,
+    Div, ElementId, FontWeight, Image, ObjectFit, Stateful, StyledImage, div, img,
     linear_color_stop, linear_gradient, prelude::*, px, transparent_black,
 };
 
 use crate::theme;
 
-/// Width of a poster card in a row.
-pub const CARD_WIDTH: f32 = 168.0;
-/// Height of the poster inside a card (2:3).
-pub const CARD_HEIGHT: f32 = 252.0;
-
-/// A stable hue in `0.0..1.0` for a title (FNV-1a), so a title always gets the same color.
-pub fn hue_for(title: &str) -> f32 {
-    let hash = title.bytes().fold(2_166_136_261_u32, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
-    });
-    f32::from(u16::try_from(hash % 360).unwrap_or(0)) / 360.0
-}
+/// Width over height of a poster.
+pub const POSTER_RATIO: f32 = 2.0 / 3.0;
 
 /// Up to two capital letters: the first letters of the first two words.
 pub fn initials(title: &str) -> String {
@@ -34,48 +24,52 @@ pub fn initials(title: &str) -> String {
         .collect()
 }
 
-/// A gradient tile of the given size.
-pub fn tile(title: &str, width: f32, height: f32, image: Option<Arc<Image>>) -> Div {
-    let hue = hue_for(title);
-    let top = hsla(hue, 0.55, 0.38, 1.0);
-    let bottom = hsla((hue + 0.07) % 1.0, 0.5, 0.13, 1.0);
-    let base = div()
-        .w(px(width))
-        .h(px(height))
-        .flex_none()
-        .rounded(px(14.))
+/// The empty look of an image: a soft diagonal fade between two dark greys.
+fn placeholder() -> Div {
+    div().bg(linear_gradient(
+        135.,
+        linear_color_stop(theme::placeholder(), 0.0),
+        linear_color_stop(theme::placeholder_low(), 1.0),
+    ))
+}
+
+/// A poster as wide as its parent (a grid cell), 2:3. With no image, the initials sit in
+/// the lower left corner like the design's "poster" label.
+pub fn cover(title: &str, image: Option<Arc<Image>>) -> Div {
+    let base = placeholder()
+        .relative()
+        .w_full()
+        .aspect_ratio(POSTER_RATIO)
+        .rounded(px(8.))
         .border_1()
         .border_color(transparent_black())
-        .overflow_hidden()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(linear_gradient(
-            160.,
-            linear_color_stop(top, 0.0),
-            linear_color_stop(bottom, 1.0),
-        ));
+        .overflow_hidden();
     match image {
         // Bytes from the engine, never a URL: `img()` gets an `Arc<Image>` only here.
         Some(image) => base.child(
             img(image)
+                .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
-                .rounded(px(13.))
                 .object_fit(ObjectFit::Cover),
         ),
-        None => base
-            .text_color(theme::text())
-            .text_size(px(width / 4.0))
-            .font_weight(FontWeight::BOLD)
-            .child(initials(title)),
+        None => base.flex().items_end().p(px(10.)).child(
+            div()
+                .font_family(theme::MONO)
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .child(initials(title)),
+        ),
     }
 }
 
-/// A poster with its title and year underneath. The caller adds `.on_click(..)`.
+/// A poster with its title and a caption (year, kind) underneath, for a grid cell. The
+/// caller adds `.on_click(..)`.
 pub fn card(
     id: impl Into<ElementId>,
     title: &str,
-    year: Option<&str>,
+    caption: Option<&str>,
     image: Option<Arc<Image>>,
 ) -> Stateful<Div> {
     div()
@@ -83,19 +77,19 @@ pub fn card(
         .group("poster-card")
         .flex()
         .flex_col()
-        .flex_none()
-        .gap_2()
-        .w(px(CARD_WIDTH))
+        .gap(px(10.))
+        .min_w_0()
         .cursor_pointer()
         .child(
-            tile(title, CARD_WIDTH, CARD_HEIGHT, image)
+            cover(title, image)
                 .group_hover("poster-card", |style| style.border_color(theme::accent())),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(2.))
+                .min_w_0()
                 .child(
                     div()
                         .truncate()
@@ -103,31 +97,42 @@ pub fn card(
                         .font_weight(FontWeight::MEDIUM)
                         .child(title.to_owned()),
                 )
-                .children(year.map(|year| {
+                .children(caption.map(|caption| {
                     div()
+                        .truncate()
                         .text_size(px(12.))
                         .text_color(theme::muted())
-                        .child(year.to_owned())
+                        .child(caption.to_owned())
                 })),
         )
+}
+
+/// A background image filling its (relative) parent, cropped to cover it.
+pub fn backdrop(image: Arc<Image>) -> Div {
+    div().absolute().top_0().left_0().size_full().child(
+        // Bytes from the engine, never a URL.
+        img(image).size_full().object_fit(ObjectFit::Cover),
+    )
+}
+
+/// A square block with initials, where an addon logo would be (`size` pixels).
+pub fn logo_block(name: &str, size: f32) -> Div {
+    placeholder()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(size / 4.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(size * 0.36))
+        .text_color(theme::secondary())
+        .child(initials(name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_title_always_gets_the_same_hue() {
-        assert_eq!(hue_for("Harbor Lights"), hue_for("Harbor Lights"));
-    }
-
-    #[test]
-    fn the_hue_is_a_fraction() {
-        for title in ["", "A", "Midnight Harbor", "日本語"] {
-            let hue = hue_for(title);
-            assert!((0.0..1.0).contains(&hue), "{title}: {hue}");
-        }
-    }
 
     #[test]
     fn initials_take_two_words() {

@@ -1,68 +1,159 @@
-//! Colors of the app. One dark theme: near-black violet surfaces, one accent.
+//! Colors and fonts of the app. One warm dark theme with a single amber accent, from the
+//! Duckly design (`Duckly Screens`). The design writes its colors in OKLCH; these are the
+//! same colors converted to sRGB once, by hand.
 
 use gpui::{Rgba, rgb, rgba};
 
-/// Window background.
+/// The interface font, bundled in `assets/fonts` (SIL Open Font License).
+pub const SANS: &str = "Instrument Sans";
+
+/// Numbers, versions, file names and shortcuts, bundled in `assets/fonts` (SIL OFL).
+pub const MONO: &str = "JetBrains Mono";
+
+/// Window background. `oklch(0.15 0.004 60)`.
 pub fn bg() -> Rgba {
-    rgb(0x0d0c14)
+    rgb(0x0c0b09)
 }
 
 /// Window background, fully transparent (start of edge fades).
 pub fn bg_clear() -> Rgba {
-    rgba(0x0d0c1400)
+    rgba(0x0c0b0900)
 }
 
-/// Sidebar, cards, panels.
+/// Window background at a given opacity, for fades over images.
+pub fn bg_alpha(alpha: f32) -> Rgba {
+    let mut color = bg();
+    color.a = alpha.clamp(0.0, 1.0);
+    color
+}
+
+/// Cards and dropdowns. `oklch(0.19 0.005 60)`.
 pub fn surface() -> Rgba {
-    rgb(0x15141f)
+    rgb(0x161312)
 }
 
-/// Hovered or raised surface.
+/// Hovered or selected surface, a selected settings entry. `oklch(0.21 0.005 60)`.
 pub fn surface_hi() -> Rgba {
-    rgb(0x1f1d2e)
+    rgb(0x1a1816)
 }
 
-/// Hairlines.
+/// The search field and stream rows. `oklch(0.20 0.005 60)`.
+pub fn field() -> Rgba {
+    rgb(0x181614)
+}
+
+/// The streams panel on a detail. `oklch(0.17 0.004 60)`.
+pub fn panel() -> Rgba {
+    rgb(0x110f0e)
+}
+
+/// Placeholder fill where an image will be (the design's stripes, flattened).
+pub fn placeholder() -> Rgba {
+    rgb(0x1c1a18)
+}
+
+/// Darker end of a placeholder.
+pub fn placeholder_low() -> Rgba {
+    rgb(0x171413)
+}
+
+/// Hairlines between sections. `oklch(0.24 0.005 60)`.
 pub fn border() -> Rgba {
-    rgb(0x2a2840)
+    rgb(0x211f1d)
 }
 
-/// Primary text.
+/// Outline of cards. `oklch(0.25 0.006 60)`.
+pub fn border_card() -> Rgba {
+    rgb(0x24211f)
+}
+
+/// Outline of fields. `oklch(0.28 0.006 60)`.
+pub fn border_field() -> Rgba {
+    rgb(0x2b2826)
+}
+
+/// Outline of pills and chips. `oklch(0.30 0.006 60)`.
+pub fn border_pill() -> Rgba {
+    rgb(0x302d2b)
+}
+
+/// Outline of outlined buttons. `oklch(0.32 0.006 60)`.
+pub fn border_button() -> Rgba {
+    rgb(0x353230)
+}
+
+/// A neutral raised fill: the play button of a stream, a selected segment.
+/// `oklch(0.28..0.30 0.006 60)`.
+pub fn raised() -> Rgba {
+    rgb(0x2b2826)
+}
+
+/// Primary text. `oklch(0.95 0.006 80)`.
 pub fn text() -> Rgba {
-    rgb(0xf3f2fb)
+    rgb(0xf1eeea)
 }
 
-/// Secondary text.
+/// Names inside quieter lines, e.g. cast. `oklch(0.90 0.006 80)`.
+pub fn text_soft() -> Rgba {
+    rgb(0xe0deda)
+}
+
+/// Body text on dark surfaces: descriptions, unselected pills. `oklch(0.78..0.85)`.
+pub fn secondary() -> Rgba {
+    rgb(0xc0bdba)
+}
+
+/// Secondary text. `oklch(0.70 0.008 70)`.
 pub fn muted() -> Rgba {
-    rgb(0x9390ad)
+    rgb(0xa29e99)
 }
 
-/// Brand accent.
+/// The quietest text: footnotes. `oklch(0.62 0.008 70)`.
+pub fn faint() -> Rgba {
+    rgb(0x898581)
+}
+
+/// Brand accent, amber. `oklch(0.80 0.13 75)`.
 pub fn accent() -> Rgba {
-    rgb(0x7c5cff)
+    rgb(0xeeb154)
 }
 
-/// Accent when hovered.
+/// Accent when hovered. `oklch(0.88 0.10 75)`.
 pub fn accent_hi() -> Rgba {
-    rgb(0x937aff)
+    rgb(0xfece8c)
 }
 
-/// Accent as a tint behind the active sidebar entry.
+/// Accent as a tint behind a selected row. `oklch(0.80 0.13 75 / 0.10)`.
 pub fn accent_soft() -> Rgba {
-    rgba(0x7c5cff33)
+    rgba(0xeeb1541a)
+}
+
+/// Accent as the outline of a selected row. `oklch(0.80 0.13 75 / 0.55)`.
+pub fn accent_line() -> Rgba {
+    rgba(0xeeb1548c)
+}
+
+/// Text and icons drawn on the accent. `oklch(0.20 0.03 70)`.
+pub fn ink() -> Rgba {
+    rgb(0x1f1306)
 }
 
 /// Errors.
 pub fn danger() -> Rgba {
-    rgb(0xff6b81)
+    rgb(0xef6661)
 }
 
 /// Healthy.
 pub fn ok() -> Rgba {
-    rgb(0x3ddc97)
+    rgb(0x63d18f)
 }
 
 /// Degraded.
 pub fn warn() -> Rgba {
-    rgb(0xf5b84a)
+    rgb(0xebbd57)
+}
+
+/// The dim layer behind a dialog.
+pub fn scrim() -> Rgba {
+    rgba(0x020201cc)
 }

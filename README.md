@@ -24,7 +24,7 @@ Addons screen; nothing is installed until you confirm the preview.
 
 | macOS | Windows / Linux | |
 |---|---|---|
-| ⌘F | Ctrl+F | Search |
+| ⌘K, ⌘F | Ctrl+K, Ctrl+F | Search |
 | Esc, ⌘[, mouse back button | Esc, Alt+←, mouse back button | Back |
 | ⌘R | Ctrl+R, F5 | Reload the screen |
 | ⌘Q | Ctrl+Q | Quit |
@@ -34,7 +34,7 @@ Addons screen; nothing is installed until you confirm the preview.
 ```
 src/
 ├─ main.rs            tokio bridge + GPUI application + window (wiring only)
-├─ root.rs            sidebar, top bar, navigation stack, executes Actions, toasts
+├─ root.rs            top bar, navigation stack, detail + streams panel, executes Actions, toasts
 ├─ action.rs          what a screen asks the root to do (Command pattern)
 ├─ navigator.rs       routes and the back stack (pure)
 ├─ outcomes.rs        per-addon status text: empty ≠ failed ≠ skipped (pure)
@@ -44,9 +44,10 @@ src/
 │  ├─ mod.rs          runtime, ViewFeed (watch channel, RAII cancel), commands, events
 │  └─ player.rs       IINA / mpv / system default; pure argument builder + launcher
 ├─ screens/<name>/    model.rs (pure: apply(view), update(msg) -> Action) + view.rs (GPUI)
-│  home, search, detail, streams, addons
-├─ widgets/           buttons, poster tile, status list, notice, icon, text input
-├─ assets.rs          bundled SVG icons
+│  home, search, detail, streams (the panel on a detail), addons;
+│  library and settings (layouts only, view.rs)
+├─ widgets/           buttons and pills, posters, layout, status list, notice, icon, text input
+├─ assets.rs          bundled SVG icons and fonts (Instrument Sans, JetBrains Mono; SIL OFL)
 └─ demo.rs            synthetic views for --demo
 tests/layering.rs     dependency and security rules from the spec, checked on the sources
 ```

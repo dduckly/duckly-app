@@ -124,6 +124,40 @@ pub enum Install {
     Installed(String),
 }
 
+/// Which addons the grid shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Filter {
+    /// Every installed addon.
+    #[default]
+    All,
+    /// Switched on.
+    On,
+    /// Switched off.
+    Off,
+}
+
+impl Filter {
+    /// The pills, in order.
+    pub const ALL: [Filter; 3] = [Filter::All, Filter::On, Filter::Off];
+
+    /// Pill text.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+
+    fn keeps(self, row: &AddonRow) -> bool {
+        match self {
+            Self::All => true,
+            Self::On => row.enabled,
+            Self::Off => !row.enabled,
+        }
+    }
+}
+
 /// User input and async answers on the addons screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
@@ -161,6 +195,8 @@ pub enum Msg {
     MoveUp(usize),
     /// Give a row a lower priority.
     MoveDown(usize),
+    /// A filter pill was clicked.
+    Filter(Filter),
 }
 
 /// State of the addons screen.
@@ -176,6 +212,8 @@ pub struct AddonsModel {
     expanded: Option<ProviderId>,
     /// Engine hints that several enabled addons serve the same streams.
     overlap: Vec<String>,
+    /// Which addons the grid shows.
+    filter: Filter,
 }
 
 impl AddonsModel {
@@ -228,6 +266,20 @@ impl AddonsModel {
     /// Installed addons in priority order.
     pub fn rows(&self) -> &[AddonRow] {
         &self.rows
+    }
+
+    /// The rows the grid shows, each with its index in `rows`, which messages carry.
+    pub fn shown(&self) -> Vec<(usize, &AddonRow)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| self.filter.keeps(row))
+            .collect()
+    }
+
+    /// The selected filter.
+    pub fn filter(&self) -> Filter {
+        self.filter
     }
 
     /// True once the engine has sent the list.
@@ -360,6 +412,10 @@ impl AddonsModel {
                 None => Action::None,
             },
             Msg::MoveDown(index) => self.reorder(index, index.saturating_add(1)),
+            Msg::Filter(filter) => {
+                self.filter = filter;
+                Action::None
+            }
             Msg::ToggleHash(index) => self.rows.get(index).map_or(Action::None, |row| {
                 Action::Dispatch(Command::SetSendVideoHash {
                     provider: row.id.clone(),
@@ -434,6 +490,24 @@ mod tests {
                 last_failure: None,
             },
         }
+    }
+
+    #[test]
+    fn the_filter_keeps_indexes_into_all_rows() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("A", true), addon("B", false), addon("C", true)]));
+        assert_eq!(model.shown().len(), 3);
+        model.update(Msg::Filter(Filter::Off));
+        let shown: Vec<(usize, &str)> = model
+            .shown()
+            .into_iter()
+            .map(|(index, row)| (index, row.name.as_str()))
+            .collect();
+        assert_eq!(shown, [(1, "B")]);
+        model.update(Msg::Filter(Filter::On));
+        assert_eq!(model.shown().len(), 2);
+        assert_eq!(model.filter(), Filter::On);
+        assert_eq!(Filter::ALL.map(Filter::label), ["All", "On", "Off"]);
     }
 
     fn view(addons: Vec<AddonView>) -> AddonsView {

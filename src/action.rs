@@ -12,6 +12,15 @@ pub enum Action {
     None,
     /// Go to another place.
     Navigate(Route),
+    /// Go back one place ("← Back" on a detail).
+    Back,
+    /// Ask the engine for the streams of a video and show them in the detail's panel.
+    ShowStreams {
+        /// The movie, or the chosen episode.
+        video: VideoRef,
+        /// What the panel calls it, e.g. `Show · S1E2 Pilot`.
+        title: String,
+    },
     /// Fetch an addon manifest and show what it would install. Installs nothing.
     Install {
         /// The manifest URL as typed.
@@ -36,6 +45,8 @@ pub enum Action {
     },
     /// Ask again: drop the current screen's query and start a new one.
     Reload,
+    /// Ask again for the streams in the detail's panel; the details stay.
+    ReloadStreams,
     /// Explain the live streams query ("Why?").
     Explain,
     /// Send a command to the engine.

@@ -30,10 +30,25 @@ pub struct Hit {
     pub media: MediaRef,
     /// Display title.
     pub title: String,
-    /// The line under the title: year and kind, e.g. `2010 · Series`.
-    pub caption: String,
+    /// Year text as the addon sent it, trimmed; the caption inside a group.
+    pub year: Option<String>,
+    /// Name of the addon that found it (its id while the name is unknown).
+    pub addon: String,
+    /// The kind as a heading reads it, e.g. `Movies`, `Series`.
+    pub kind: String,
     /// Poster address; the image itself comes from the engine.
     pub poster: Option<Url>,
+}
+
+/// Results of one addon and one kind, as the design groups them ("Cinemeta · Movies").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group<'a> {
+    /// Addon name.
+    pub addon: &'a str,
+    /// Kind heading.
+    pub kind: &'a str,
+    /// The results, each with its index in `SearchModel::visible`.
+    pub hits: Vec<(usize, &'a Hit)>,
 }
 
 /// What the line under the field says.
@@ -69,6 +84,8 @@ pub enum Msg {
     ShowMore,
     /// A recent search was clicked.
     UseRecent(usize),
+    /// A kind pill was clicked; `None` is "All".
+    Filter(Option<String>),
 }
 
 /// State of the search screen.
@@ -82,6 +99,8 @@ pub struct SearchModel {
     statuses: Vec<Status>,
     complete: bool,
     limit: usize,
+    /// Only results of this kind are drawn; `None` draws all.
+    filter: Option<String>,
     names: BTreeMap<ProviderId, String>,
     /// Searches the user meant (Enter, or a result opened), newest first.
     recent: Vec<String>,
@@ -98,6 +117,7 @@ impl Default for SearchModel {
             statuses: Vec::new(),
             complete: false,
             limit: PAGE,
+            filter: None,
             names: BTreeMap::new(),
             recent: Vec::new(),
         }
@@ -128,7 +148,18 @@ impl SearchModel {
             .map(|hit| Hit {
                 media: hit.media.clone(),
                 title: hit.title.clone(),
-                caption: caption(hit.year_text.as_deref(), hit.media.content_type.as_str()),
+                year: hit
+                    .year_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|year| !year.is_empty())
+                    .map(str::to_owned),
+                addon: self
+                    .names
+                    .get(&hit.provider)
+                    .cloned()
+                    .unwrap_or_else(|| hit.provider.to_string()),
+                kind: crate::screens::home::type_label(hit.media.content_type.as_str()),
                 poster: hit.poster.clone(),
             })
             .collect();
@@ -184,16 +215,73 @@ impl SearchModel {
         &self.recent
     }
 
-    /// Results to draw.
-    pub fn visible(&self) -> &[Hit] {
+    /// Results of the selected kind (all of them under "All").
+    fn shown(&self) -> impl Iterator<Item = &Hit> {
         self.hits
-            .get(..self.limit.min(self.hits.len()))
-            .unwrap_or_default()
+            .iter()
+            .filter(|hit| self.filter.as_ref().is_none_or(|kind| &hit.kind == kind))
+    }
+
+    /// Results to draw.
+    pub fn visible(&self) -> Vec<&Hit> {
+        self.shown().take(self.limit).collect()
     }
 
     /// Results not drawn yet.
     pub fn hidden(&self) -> usize {
-        self.hits.len().saturating_sub(self.limit)
+        self.shown().count().saturating_sub(self.limit)
+    }
+
+    /// The kinds among the results, in the order they first appear: the filter pills.
+    pub fn kinds(&self) -> Vec<&str> {
+        let mut kinds: Vec<&str> = Vec::new();
+        for hit in &self.hits {
+            if !kinds.contains(&hit.kind.as_str()) {
+                kinds.push(&hit.kind);
+            }
+        }
+        kinds
+    }
+
+    /// The selected kind; `None` is "All".
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_deref()
+    }
+
+    /// The drawn results grouped by addon and kind, groups in the order of their first
+    /// result (the engine ranks results; the best group comes first).
+    pub fn groups(&self) -> Vec<Group<'_>> {
+        let mut groups: Vec<Group<'_>> = Vec::new();
+        for (index, hit) in self.visible().into_iter().enumerate() {
+            let found = groups
+                .iter()
+                .position(|group| group.addon == hit.addon && group.kind == hit.kind);
+            match found.and_then(|at| groups.get_mut(at)) {
+                Some(group) => group.hits.push((index, hit)),
+                None => groups.push(Group {
+                    addon: &hit.addon,
+                    kind: &hit.kind,
+                    hits: vec![(index, hit)],
+                }),
+            }
+        }
+        groups
+    }
+
+    /// Titles, groups (catalogs) and addons among all results: "21 titles from 3
+    /// catalogs across 2 addons".
+    pub fn counts(&self) -> (usize, usize, usize) {
+        let mut groups: Vec<(&str, &str)> = Vec::new();
+        let mut addons: Vec<&str> = Vec::new();
+        for hit in &self.hits {
+            if !groups.contains(&(hit.addon.as_str(), hit.kind.as_str())) {
+                groups.push((hit.addon.as_str(), hit.kind.as_str()));
+            }
+            if !addons.contains(&hit.addon.as_str()) {
+                addons.push(&hit.addon);
+            }
+        }
+        (self.hits.len(), groups.len(), addons.len())
     }
 
     /// One line per addon of the current search.
@@ -251,6 +339,11 @@ impl SearchModel {
                 self.limit = self.limit.saturating_add(PAGE);
                 Action::None
             }
+            Msg::Filter(kind) => {
+                self.filter = kind;
+                self.limit = PAGE;
+                Action::None
+            }
         }
     }
 
@@ -289,21 +382,7 @@ impl SearchModel {
         self.statuses.clear();
         self.complete = false;
         self.limit = PAGE;
-    }
-}
-
-/// Year and kind of a result; results mix movies and series, unlike home rows.
-fn caption(year: Option<&str>, content_type: &str) -> String {
-    let kind = match content_type {
-        "movie" => "Movie".to_owned(),
-        "series" => "Series".to_owned(),
-        "channel" => "Channel".to_owned(),
-        "tv" => "TV".to_owned(),
-        other => crate::screens::home::type_label(other),
-    };
-    match year {
-        Some(year) if !year.trim().is_empty() => format!("{} · {kind}", year.trim()),
-        _ => kind,
+        self.filter = None;
     }
 }
 
@@ -530,10 +609,80 @@ mod tests {
     }
 
     #[test]
-    fn captions_name_year_and_kind() {
-        assert_eq!(caption(Some("2010"), "series"), "2010 · Series");
-        assert_eq!(caption(None, "movie"), "Movie");
-        assert_eq!(caption(Some(" "), "anime"), "Anime");
+    fn years_are_trimmed_and_blank_ones_dropped() {
+        let mut model = searching("t");
+        let mut with_year = hit("a");
+        with_year.year_text = Some(" 2010 ".to_owned());
+        let mut blank = hit("b");
+        blank.year_text = Some(" ".to_owned());
+        model.apply(&view("t", vec![with_year, blank], true));
+        let years: Vec<Option<&str>> = model
+            .visible()
+            .iter()
+            .map(|hit| hit.year.as_deref())
+            .collect();
+        assert_eq!(years, [Some("2010"), None]);
+    }
+
+    fn hit_of(id: &str, provider: &str, kind: ContentType) -> SearchHit {
+        let mut found = hit(id);
+        found.media = MediaRef::new(kind, id);
+        found.provider = ProviderId::new(provider);
+        found
+    }
+
+    #[test]
+    fn results_group_by_addon_and_kind_in_rank_order() {
+        let mut model = searching("t");
+        let mut names = BTreeMap::new();
+        names.insert(ProviderId::new("p"), "Alpha".to_owned());
+        model.set_names(names);
+        model.apply(&view(
+            "t",
+            vec![
+                hit_of("a", "p", ContentType::movie()),
+                hit_of("b", "q", ContentType::series()),
+                hit_of("c", "p", ContentType::movie()),
+                hit_of("d", "p", ContentType::series()),
+            ],
+            true,
+        ));
+        let groups = model.groups();
+        let heads: Vec<(&str, &str, usize)> = groups
+            .iter()
+            .map(|group| (group.addon, group.kind, group.hits.len()))
+            .collect();
+        assert_eq!(
+            heads,
+            [("Alpha", "Movies", 2), ("q", "Series", 1), ("Alpha", "Series", 1)]
+        );
+        let first = groups.first().expect("a group");
+        let indexes: Vec<usize> = first.hits.iter().map(|(index, _)| *index).collect();
+        assert_eq!(indexes, [0, 2]);
+        assert_eq!(model.counts(), (4, 3, 2));
+    }
+
+    #[test]
+    fn a_kind_filter_narrows_the_results_and_a_new_search_clears_it() {
+        let mut model = searching("t");
+        model.apply(&view(
+            "t",
+            vec![
+                hit_of("a", "p", ContentType::movie()),
+                hit_of("b", "p", ContentType::series()),
+            ],
+            true,
+        ));
+        assert_eq!(model.kinds(), ["Movies", "Series"]);
+        model.update(Msg::Filter(Some("Series".to_owned())));
+        assert_eq!(model.visible().len(), 1);
+        assert_eq!(
+            model.update(Msg::Open(0)),
+            Action::Navigate(Route::Detail(MediaRef::new(ContentType::series(), "b")))
+        );
+        model.update(Msg::TextChanged("u".to_owned()));
+        model.update(Msg::Submit);
+        assert_eq!(model.filter(), None);
     }
 
     #[test]

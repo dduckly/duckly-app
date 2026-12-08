@@ -24,6 +24,10 @@ pub struct TextInput {
     focus: FocusHandle,
     buffer: TextBuffer,
     placeholder: SharedString,
+    /// Drawn without its own box: the owner draws the frame (the top bar's search pill).
+    bare: bool,
+    /// Text in the monospace font (manifest URLs).
+    mono: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -35,7 +39,21 @@ impl TextInput {
             focus: cx.focus_handle(),
             buffer: TextBuffer::default(),
             placeholder: placeholder.into(),
+            bare: false,
+            mono: false,
         }
+    }
+
+    /// Draws the field without its own box, for owners that draw the frame.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// Draws the text in the monospace font.
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
     }
 
     /// The current text.
@@ -168,7 +186,7 @@ impl Render for TextInput {
                 })
                 .child(after.to_owned())
         };
-        div()
+        let field = div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(
@@ -179,21 +197,30 @@ impl Render for TextInput {
             .items_center()
             .flex_1()
             .min_w_0()
-            .h(px(40.))
-            .px_4()
-            .rounded(px(12.))
-            .bg(theme::bg())
-            .border_1()
-            .border_color(if focused {
-                theme::accent()
-            } else {
-                theme::border()
-            })
             .cursor_text()
             .overflow_hidden()
             .whitespace_nowrap()
-            .text_size(px(14.))
             .gap_2()
+            .when(self.mono, |field| {
+                field.font_family(theme::MONO).text_size(px(12.))
+            })
+            .when(!self.mono, |field| field.text_size(px(14.)));
+        let field = if self.bare {
+            field
+        } else {
+            field
+                .h(px(40.))
+                .px(px(14.))
+                .rounded(px(8.))
+                .bg(theme::surface())
+                .border_1()
+                .border_color(if focused {
+                    theme::accent()
+                } else {
+                    theme::border_field()
+                })
+        };
+        field
             .child(div().flex_1().min_w_0().overflow_hidden().child(content))
             .children((!self.buffer.is_empty()).then(|| {
                 div()
@@ -205,7 +232,7 @@ impl Render for TextInput {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|style| style.bg(theme::surface_hi()))
+                    .hover(|style| style.bg(theme::raised()))
                     .child(icon(Icon::Close, 14., theme::muted()))
                     .on_click(cx.listener(|this, _event, _window, cx| this.clear_by_user(cx)))
             }))

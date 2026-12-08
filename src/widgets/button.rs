@@ -1,9 +1,9 @@
-//! Pill buttons and chips.
+//! Pill buttons, filter pills, chips and tags in the design's style.
 
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use crate::theme;
-use crate::widgets::icon::{Icon, icon, spinner};
+use crate::widgets::icon::spinner;
 
 /// Look of a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,18 +32,19 @@ fn shell(id: impl Into<ElementId>, kind: Kind) -> Stateful<Div> {
     match kind {
         Kind::Primary => base
             .bg(theme::accent())
-            .text_color(theme::text())
+            .text_color(theme::ink())
+            .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|style| style.bg(theme::accent_hi())),
         Kind::Ghost => base
-            .bg(theme::surface_hi())
             .border_1()
-            .border_color(theme::border())
+            .border_color(theme::border_button())
             .text_color(theme::text())
             .cursor_pointer()
-            .hover(|style| style.border_color(theme::accent())),
+            .hover(|style| style.bg(theme::surface_hi()).border_color(theme::muted())),
         Kind::Disabled => base
-            .bg(theme::surface_hi())
+            .border_1()
+            .border_color(theme::border_pill())
             .text_color(theme::muted())
             .opacity(0.6),
     }
@@ -58,24 +59,6 @@ pub fn button(
     shell(id, kind).child(label.into())
 }
 
-/// A pill button with an icon before the label.
-pub fn icon_button(
-    id: impl Into<ElementId>,
-    glyph: Icon,
-    label: impl Into<SharedString>,
-    kind: Kind,
-) -> Stateful<Div> {
-    let color = if kind == Kind::Disabled {
-        theme::muted()
-    } else {
-        theme::text()
-    };
-    shell(id, kind)
-        .pl_3()
-        .child(icon(glyph, 16., color))
-        .child(label.into())
-}
-
 /// A disabled pill with a spinner: the action is on its way.
 pub fn loading_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     shell(id, Kind::Disabled)
@@ -88,12 +71,64 @@ pub fn loading_button(id: impl Into<ElementId>, label: impl Into<SharedString>) 
 pub fn chip(label: impl Into<SharedString>) -> Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
         .h(px(26.))
         .px_3()
         .rounded_full()
-        .bg(theme::surface_hi())
+        .border_1()
+        .border_color(theme::border_pill())
         .text_size(px(12.))
+        .text_color(theme::secondary())
+        .child(label.into())
+}
+
+/// A filter pill: filled with the text color when selected, outlined otherwise.
+/// `small` is the 28 px pill of the streams panel; others are 34 px. The caller adds
+/// `.on_click(..)`.
+pub fn pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    small: bool,
+) -> Stateful<Div> {
+    let (height, size) = if small { (28., 12.) } else { (34., 14.) };
+    let base = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(height))
+        .px(px(if small { 12. } else { 16. }))
+        .rounded_full()
+        .text_size(px(size))
+        .cursor_pointer()
+        .child(label.into());
+    if selected {
+        base.bg(theme::text())
+            .text_color(theme::bg())
+            .font_weight(FontWeight::MEDIUM)
+    } else {
+        base.border_1()
+            .border_color(theme::border_pill())
+            .text_color(theme::secondary())
+            .hover(|style| style.border_color(theme::muted()).text_color(theme::text()))
+    }
+}
+
+/// A small monospace tag such as an age rating or a shortcut: `16+`, `⌘K`.
+pub fn tag(label: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::border_pill())
+        .font_family(theme::MONO)
+        .text_size(px(11.))
         .text_color(theme::muted())
         .child(label.into())
 }

@@ -8,9 +8,32 @@ use duckly::protocol::{HomeView, Loadable, ShelfView};
 use crate::action::Action;
 use crate::navigator::Route;
 
-/// Posters drawn per row at first, and added per "More" click. Catalog pages often hold
-/// 100 items; drawing them all on every engine update made the window sluggish.
-pub const ROW_LIMIT: usize = 24;
+/// Columns of the poster grid when the window width is not known yet (the design's 8).
+pub const COLUMNS: usize = 8;
+
+/// Posters added to an opened row per "See all" / "Show more". A row starts with one
+/// line of the grid. Catalog pages often hold 100 items; drawing them all on every engine
+/// update made the window sluggish.
+pub const ROW_STEP: usize = 24;
+
+/// Narrowest and widest grid, in columns.
+const MIN_COLUMNS: usize = 4;
+const MAX_COLUMNS: usize = 10;
+
+/// Room one poster column needs, gap included, in pixels.
+const COLUMN_WIDTH: f32 = 166.0;
+
+/// Horizontal padding of a page (48 px each side) minus one gap (16 px).
+const PAGE_PADDING: f32 = 80.0;
+
+/// How many poster columns fit a page `width` pixels wide: 8 at the design's 1440 px,
+/// fewer on a small window, never fewer than 4 or more than 10.
+pub fn columns_for(width: f32) -> usize {
+    let room = (width - PAGE_PADDING).max(0.0);
+    // `room` is at most a few thousand; the cast cannot truncate anything that matters.
+    let fit = (room / COLUMN_WIDTH).floor() as usize;
+    fit.clamp(MIN_COLUMNS, MAX_COLUMNS)
+}
 
 /// Rows drawn at first, and added each time the page nears its bottom.
 pub const ROWS_STEP: usize = 6;
@@ -65,8 +88,10 @@ pub struct Row {
     pub provider: ProviderId,
     /// What to draw.
     pub state: RowState,
-    /// How many titles are drawn.
+    /// How many titles are drawn: one grid line, plus what "See all" opened.
     pub limit: usize,
+    /// "See all" was used: the row shows more than its first line.
+    pub opened: bool,
     /// The addon has another page.
     pub next_page: bool,
     /// A next page is being loaded.
@@ -125,22 +150,57 @@ pub enum Msg {
 }
 
 /// State of the home screen.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct HomeModel {
     /// A snapshot from the engine has arrived. Before that the screen is loading,
     /// not empty.
     loaded: bool,
     rows: Vec<Row>,
-    /// How far each row was opened, by (source, title), so it survives new snapshots
-    /// and rows moving when addons change.
+    /// How many posters each row was opened by beyond its first line, by (source,
+    /// title), so it survives new snapshots and rows moving when addons change.
     limits: HashMap<(String, String), usize>,
+    /// Columns of the poster grid; a row's first line holds this many posters.
+    columns: usize,
     /// Addon names by id, for row headers and failure messages.
     names: BTreeMap<ProviderId, String>,
     /// Rows drawn beyond the first `ROWS_STEP`, grown as the page is scrolled.
     extra_rows: usize,
 }
 
+impl Default for HomeModel {
+    fn default() -> Self {
+        Self {
+            loaded: false,
+            rows: Vec::new(),
+            limits: HashMap::new(),
+            columns: COLUMNS,
+            names: BTreeMap::new(),
+            extra_rows: 0,
+        }
+    }
+}
+
 impl HomeModel {
+    /// The grid's column count changed (the window was resized). Every row keeps its
+    /// first line full. Returns true when anything changed.
+    pub fn set_columns(&mut self, columns: usize) -> bool {
+        let columns = columns.clamp(MIN_COLUMNS, MAX_COLUMNS);
+        if columns == self.columns {
+            return false;
+        }
+        self.columns = columns;
+        for row in &mut self.rows {
+            let extra = self.limits.get(&row.key()).copied().unwrap_or(0);
+            row.limit = columns.saturating_add(extra);
+        }
+        true
+    }
+
+    /// Columns of the poster grid.
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
     /// Takes a new snapshot from the engine. Returns false when nothing visible changed,
     /// so the view can skip a redraw.
     pub fn apply(&mut self, view: &HomeView) -> bool {
@@ -171,7 +231,9 @@ impl HomeModel {
             .iter()
             .map(|shelf| {
                 let mut row = row_from(shelf, &self.names);
-                row.limit = self.limits.get(&row.key()).copied().unwrap_or(ROW_LIMIT);
+                let extra = self.limits.get(&row.key()).copied();
+                row.opened = extra.is_some();
+                row.limit = self.columns.saturating_add(extra.unwrap_or(0));
                 row
             })
             .collect();
@@ -239,8 +301,15 @@ impl HomeModel {
                     More::Loading | More::None => return Action::None,
                 };
                 // Open the row further; titles of a fetched page show as they arrive.
-                row.limit = row.limit.saturating_add(ROW_LIMIT);
-                self.limits.insert(row.key(), row.limit);
+                let extra = self
+                    .limits
+                    .get(&row.key())
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(ROW_STEP);
+                self.limits.insert(row.key(), extra);
+                row.limit = self.columns.saturating_add(extra);
+                row.opened = true;
                 action
             }
             Msg::NearBottom => {
@@ -306,7 +375,8 @@ fn row_from(shelf: &ShelfView, names: &BTreeMap<ProviderId, String>) -> Row {
         source: name_of(names, &shelf.provider),
         provider: shelf.provider.clone(),
         state,
-        limit: ROW_LIMIT,
+        limit: COLUMNS,
+        opened: false,
         next_page: shelf.next_skip.is_some(),
         loading_more: shelf.loading_more,
     }
@@ -448,8 +518,9 @@ mod tests {
     fn a_long_shelf_draws_only_the_first_posters() {
         let model = model_with(Loadable::Ready(previews(100)));
         let row = &model.rows()[0];
-        assert_eq!(row.visible().len(), ROW_LIMIT);
-        assert_eq!(row.more(), More::Reveal(100 - ROW_LIMIT));
+        assert_eq!(row.visible().len(), COLUMNS);
+        assert_eq!(row.more(), More::Reveal(100 - COLUMNS));
+        assert!(!row.opened);
     }
 
     #[test]
@@ -464,14 +535,15 @@ mod tests {
     #[test]
     fn more_at_the_end_of_what_is_loaded_asks_for_the_next_page() {
         let mut model = HomeModel::default();
-        model.apply(&paged(10, Some(10), false));
+        model.apply(&paged(COLUMNS, Some(10), false));
         assert_eq!(model.update(Msg::More { row: 0 }), Action::LoadMoreRow(0));
+        assert!(model.rows()[0].opened);
     }
 
     #[test]
     fn more_while_a_page_is_loading_does_nothing() {
         let mut model = HomeModel::default();
-        model.apply(&paged(10, Some(10), true));
+        model.apply(&paged(COLUMNS, Some(10), true));
         assert_eq!(model.rows()[0].more(), More::Loading);
         assert_eq!(model.update(Msg::More { row: 0 }), Action::None);
     }
@@ -479,10 +551,10 @@ mod tests {
     #[test]
     fn a_fetched_page_shows_without_another_click() {
         let mut model = HomeModel::default();
-        model.apply(&paged(24, Some(24), false));
+        model.apply(&paged(COLUMNS, Some(8), false));
         model.update(Msg::More { row: 0 });
         model.apply(&paged(48, Some(48), false));
-        assert_eq!(model.rows()[0].visible().len(), 48);
+        assert_eq!(model.rows()[0].visible().len(), COLUMNS + ROW_STEP);
     }
 
     #[test]
@@ -491,7 +563,8 @@ mod tests {
         model.apply(&paged(60, None, false));
         model.update(Msg::More { row: 0 });
         model.apply(&paged(61, None, false));
-        assert_eq!(model.rows()[0].visible().len(), 2 * ROW_LIMIT);
+        assert_eq!(model.rows()[0].visible().len(), COLUMNS + ROW_STEP);
+        assert!(model.rows()[0].opened);
     }
 
     #[test]
@@ -516,7 +589,7 @@ mod tests {
         let mut names = BTreeMap::new();
         names.insert(ProviderId::new("p"), "Alpha".to_owned());
         model.set_names(names);
-        assert_eq!(model.rows()[0].visible().len(), 2 * ROW_LIMIT);
+        assert_eq!(model.rows()[0].visible().len(), COLUMNS + ROW_STEP);
     }
 
     #[test]
@@ -537,10 +610,33 @@ mod tests {
     #[test]
     fn reaching_the_end_twice_asks_for_one_page() {
         let mut model = HomeModel::default();
-        model.apply(&paged(10, Some(10), false));
+        model.apply(&paged(COLUMNS, Some(10), false));
         assert_eq!(model.update(Msg::More { row: 0 }), Action::LoadMoreRow(0));
         assert_eq!(model.rows()[0].more(), More::Loading);
         assert_eq!(model.update(Msg::More { row: 0 }), Action::None);
+    }
+
+    #[test]
+    fn the_grid_fits_the_window() {
+        assert_eq!(columns_for(1440.0), 8);
+        assert_eq!(columns_for(1280.0), 7);
+        assert_eq!(columns_for(960.0), 5);
+        assert_eq!(columns_for(300.0), MIN_COLUMNS);
+        assert_eq!(columns_for(9000.0), MAX_COLUMNS);
+    }
+
+    #[test]
+    fn a_resize_keeps_the_first_line_full_and_opened_rows_open() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(100, None, false));
+        assert!(model.set_columns(6));
+        assert_eq!(model.rows()[0].visible().len(), 6);
+        model.update(Msg::More { row: 0 });
+        assert!(model.set_columns(5));
+        assert_eq!(model.rows()[0].visible().len(), 5 + ROW_STEP);
+        assert!(!model.set_columns(5));
+        model.apply(&paged(100, None, false));
+        assert_eq!(model.rows()[0].visible().len(), 5 + ROW_STEP);
     }
 
     #[test]

@@ -6,7 +6,6 @@ use duckly::model::{ProviderId, Url, VideoRef};
 use duckly::protocol::{Loadable, MetaView};
 
 use crate::action::Action;
-use crate::navigator::Route;
 use crate::outcomes::{self, Status};
 
 /// One episode of a series.
@@ -33,8 +32,10 @@ pub struct Details {
     pub description: Option<String>,
     /// Genres.
     pub genres: Vec<String>,
-    /// Runtime and rating text, as sent by the addon.
+    /// Release year and runtime text, as sent by the addon.
     pub facts: Vec<String>,
+    /// Rating text as sent by the addon, e.g. `7.8`.
+    pub rating: Option<String>,
     /// Cast members.
     pub cast: Vec<String>,
     /// Directors.
@@ -47,6 +48,8 @@ pub struct Details {
     pub movie: Option<VideoRef>,
     /// Poster address; the image itself comes from the engine.
     pub poster: Option<Url>,
+    /// Background address; drawn behind the title (the poster stands in without one).
+    pub background: Option<Url>,
 }
 
 /// Loading state of the screen.
@@ -66,7 +69,7 @@ pub enum State {
 pub enum Msg {
     /// A season chip was clicked.
     SelectSeason(u32),
-    /// "Streams" of a movie was clicked.
+    /// The streams of a movie are wanted (shown as soon as its details are in).
     MovieStreams,
     /// An episode of the selected season was clicked.
     OpenEpisode(usize),
@@ -88,6 +91,8 @@ pub struct DetailModel {
     extra_episodes: usize,
     statuses: Vec<Status>,
     names: BTreeMap<ProviderId, String>,
+    /// The episode whose streams the panel shows.
+    selected: Option<VideoRef>,
 }
 
 impl DetailModel {
@@ -143,8 +148,13 @@ impl DetailModel {
                         .map(|date| year_of(date.as_unix_millis()).to_string())
                         .into_iter()
                         .chain(details.runtime_text.clone())
-                        .chain(details.rating_text.clone())
                         .collect(),
+                    rating: details
+                        .rating_text
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|rating| !rating.is_empty())
+                        .map(str::to_owned),
                     cast: details.cast.clone(),
                     directors: details.directors.clone(),
                     episodes,
@@ -155,6 +165,7 @@ impl DetailModel {
                         .unwrap_or_else(|| details.provider.to_string()),
                     movie: details.videos.is_empty().then(|| details.movie_video()),
                     poster: details.poster.clone(),
+                    background: details.background.clone(),
                 }))
             }
         };
@@ -183,6 +194,23 @@ impl DetailModel {
     /// The season whose episodes are shown.
     pub fn selected_season(&self) -> Option<u32> {
         self.season
+    }
+
+    /// The movie's video and title, once its details are in: the root shows its streams
+    /// right away. `None` for a series, whose streams wait for an episode.
+    pub fn movie_streams(&self) -> Option<(VideoRef, String)> {
+        match &self.state {
+            State::Ready(details) => details
+                .movie
+                .clone()
+                .map(|video| (video, details.title.clone())),
+            _ => None,
+        }
+    }
+
+    /// True for the episode whose streams the panel shows.
+    pub fn is_selected(&self, episode: &Episode) -> bool {
+        self.selected.as_ref() == Some(&episode.video)
     }
 
     /// Episodes of the selected season.
@@ -232,27 +260,22 @@ impl DetailModel {
                 }
                 Action::None
             }
-            Msg::MovieStreams => match &self.state {
-                State::Ready(details) => details.movie.clone().map_or(Action::None, |video| {
-                    Action::Navigate(Route::Streams {
-                        video,
-                        title: details.title.clone(),
-                    })
-                }),
-                _ => Action::None,
-            },
+            Msg::MovieStreams => self
+                .movie_streams()
+                .map_or(Action::None, |(video, title)| Action::ShowStreams { video, title }),
             Msg::OpenEpisode(index) => {
                 let State::Ready(details) = &self.state else {
                     return Action::None;
                 };
-                self.visible_episodes()
+                let Some((video, title)) = self
+                    .visible_episodes()
                     .get(index)
-                    .map_or(Action::None, |episode| {
-                        Action::Navigate(Route::Streams {
-                            video: episode.video.clone(),
-                            title: episode_title(&details.title, episode),
-                        })
-                    })
+                    .map(|episode| (episode.video.clone(), episode_title(&details.title, episode)))
+                else {
+                    return Action::None;
+                };
+                self.selected = Some(video.clone());
+                Action::ShowStreams { video, title }
             }
         }
     }
@@ -376,9 +399,20 @@ mod tests {
     }
 
     #[test]
-    fn facts_come_from_runtime_and_rating() {
+    fn facts_come_from_runtime_and_the_rating_stands_apart() {
         let model = model(Vec::new());
         assert!(matches!(model.state(), State::Ready(d) if d.facts == ["45 min"]));
+        let media = MediaRef::new(ContentType::movie(), "m");
+        let mut details = MediaDetails::new(media, "Film", ProviderId::new("p"));
+        details.rating_text = Some(" 7.8 ".to_owned());
+        let mut rated = DetailModel::default();
+        rated.apply(&MetaView {
+            state: Loadable::Ready(Box::new(details)),
+            outcomes: Vec::new(),
+        });
+        assert!(
+            matches!(rated.state(), State::Ready(d) if d.rating.as_deref() == Some("7.8") && d.facts.is_empty())
+        );
     }
 
     #[test]
@@ -437,11 +471,12 @@ mod tests {
         });
         assert_eq!(
             model.update(Msg::MovieStreams),
-            Action::Navigate(Route::Streams {
+            Action::ShowStreams {
                 video: VideoRef::new(ContentType::movie(), "m"),
                 title: "Film".to_owned(),
-            })
+            }
         );
+        assert!(model.movie_streams().is_some());
     }
 
     #[test]
@@ -449,13 +484,16 @@ mod tests {
         let mut model = model(vec![episode(Some(1), 1), episode(Some(1), 2)]);
         assert_eq!(
             model.update(Msg::OpenEpisode(1)),
-            Action::Navigate(Route::Streams {
+            Action::ShowStreams {
                 video: VideoRef::new(ContentType::series(), "s:Some(1):2"),
                 title: "Show · S1E2 Ep 2".to_owned(),
-            })
+            }
         );
+        let chosen = model.visible_episodes()[1].clone();
+        assert!(model.is_selected(&chosen));
         assert_eq!(model.update(Msg::OpenEpisode(9)), Action::None);
         assert_eq!(model.update(Msg::MovieStreams), Action::None);
+        assert_eq!(model.movie_streams(), None);
     }
 
     #[test]

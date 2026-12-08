@@ -1,5 +1,6 @@
-//! The root view: sidebar, top bar and the screen of the current route.
-//! It executes the `Action`s the screens return and feeds them engine views.
+//! The root view: the top bar and the screen of the current route (a detail with its
+//! streams panel beside it). It executes the `Action`s the screens return and feeds them
+//! engine views.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -7,26 +8,28 @@ use std::time::Duration;
 use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, Url, VideoRef};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, MouseButton, NavigationDirection, Render, Subscription, Task, Window,
-    WindowControlArea, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
+    IntoElement, MouseButton, NavigationDirection, Render, Stateful, Subscription, Task, Window,
+    WindowControlArea, div, prelude::*, px,
 };
 
 use crate::action::Action;
 use crate::bridge::player;
 use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
-use crate::keys::{FocusSearch, GoBack, Refresh};
+use crate::keys::{self, FocusSearch, GoBack, Refresh};
 use crate::navigator::{Navigator, Route};
 use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::home::HomeScreen;
+use crate::screens::library::LibraryScreen;
 use crate::screens::search::SearchScreen;
-use crate::screens::streams::StreamsScreen;
+use crate::screens::settings::SettingsScreen;
+use crate::screens::streams::{StreamsScreen, placeholder_panel};
 use crate::theme;
 use crate::toasts::{self, Severity, Toast, ToastQueue};
-use crate::widgets::button::{Kind, icon_button};
+use crate::widgets::button::tag;
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::notice::notice;
 
@@ -51,9 +54,11 @@ struct DetailSlot {
     _subscription: Subscription,
 }
 
-/// The open streams screen. Dropping it cancels its engine query.
+/// The streams panel of the open detail. Dropping it cancels its engine query.
 struct StreamsSlot {
     video: VideoRef,
+    /// What the panel calls the video, kept for "Refresh".
+    title: String,
     screen: Entity<StreamsScreen>,
     explainer: Option<Explainer>,
     _feed: Option<Task<()>>,
@@ -79,6 +84,8 @@ pub struct Root {
     home: Entity<HomeScreen>,
     addons: Entity<AddonsScreen>,
     search: Entity<SearchScreen>,
+    library: Entity<LibraryScreen>,
+    settings: Entity<SettingsScreen>,
     /// Notices in the corner.
     toasts: ToastQueue,
     /// The live search. Replacing or dropping it cancels the engine query.
@@ -119,6 +126,16 @@ impl Root {
             .subscribe(&search, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
+        let library = cx.new(|_| LibraryScreen::default());
+        let library_subscription = cx
+            .subscribe(&library, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
+        let settings = cx.new(|_| SettingsScreen::default());
+        let settings_subscription = cx
+            .subscribe(&settings, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
         if demo {
             home.update(cx, |screen, cx| screen.apply(&demo::home(), cx));
             addons.update(cx, |screen, cx| screen.apply(&demo::addons(), cx));
@@ -157,6 +174,8 @@ impl Root {
             home,
             addons,
             search,
+            library,
+            settings,
             search_feed: None,
             toasts: ToastQueue::default(),
             detail: None,
@@ -167,6 +186,8 @@ impl Root {
                 home_subscription,
                 addons_subscription,
                 search_subscription,
+                library_subscription,
+                settings_subscription,
                 posters_subscription,
             ],
         };
@@ -244,10 +265,27 @@ impl Root {
         match action {
             Action::None => {}
             Action::Navigate(route) => self.go(route, cx),
+            Action::Back => self.back(cx),
+            Action::ShowStreams { video, title } => {
+                self.ensure_streams(video, title, cx);
+                cx.notify();
+            }
+            Action::ReloadStreams => {
+                if let Some(slot) = self.streams.take() {
+                    self.ensure_streams(slot.video, slot.title, cx);
+                    cx.notify();
+                }
+            }
             Action::Install { url, local } => self.install(url, local, cx),
             Action::ConfirmInstall(preview) => self.confirm_install(preview, cx),
             Action::Dispatch(command) => self.dispatch(command, cx),
-            Action::Search(text) => self.search(text, cx),
+            Action::Search(text) => {
+                // Typing in the top bar from any screen opens the results.
+                if self.nav.current() != &Route::Search {
+                    self.go(Route::Search, cx);
+                }
+                self.search(text, cx);
+            }
             Action::Explain => self.explain(cx),
             Action::Reload => self.reload(cx),
             Action::Play { stream, video } => self.play(stream, video, cx),
@@ -423,16 +461,11 @@ impl Root {
         }
     }
 
-    /// Keeps exactly one detail screen while the current route is a detail, none otherwise.
-    /// Keeps the screens of the current route: a detail stays alive under its streams,
-    /// so Back is instant; going to a sidebar section drops both (and their queries).
+    /// Keeps exactly one detail screen (and its streams panel) while the current route is
+    /// a detail, none otherwise; leaving drops both, which cancels their queries.
     fn sync_screens(&mut self, cx: &mut Context<Self>) {
         match self.nav.current().clone() {
-            Route::Detail(media) => {
-                self.streams = None;
-                self.ensure_detail(media, cx);
-            }
-            Route::Streams { video, title } => self.ensure_streams(video, title, cx),
+            Route::Detail(media) => self.ensure_detail(media, cx),
             _ => {
                 self.detail = None;
                 self.streams = None;
@@ -444,6 +477,8 @@ impl Root {
         if self.detail.as_ref().is_some_and(|slot| slot.media == media) {
             return;
         }
+        // Another title: the old panel's streams belong to the old title.
+        self.streams = None;
         let posters = self.posters.clone();
         let screen = cx.new(|cx| DetailScreen::new(posters, cx));
         let names = self.names.clone();
@@ -452,10 +487,7 @@ impl Root {
             .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
-        if self.demo {
-            let view = demo::meta(&media);
-            screen.update(cx, |screen, cx| screen.apply(&view, cx));
-        }
+        let demo_view = self.demo.then(|| demo::meta(&media));
         let feed = self
             .bridge
             .as_ref()
@@ -467,6 +499,24 @@ impl Root {
             _feed: feed,
             _subscription: subscription,
         });
+        if let Some(view) = demo_view {
+            if let Some(slot) = &self.detail {
+                slot.screen.update(cx, |screen, cx| screen.apply(&view, cx));
+            }
+            self.show_movie_streams(cx);
+        }
+    }
+
+    /// A movie's streams show in the panel as soon as its details are in; a series waits
+    /// for an episode.
+    fn show_movie_streams(&mut self, cx: &mut Context<Self>) {
+        let Some(slot) = &self.detail else {
+            return;
+        };
+        let Some((video, title)) = slot.screen.read(cx).movie_streams() else {
+            return;
+        };
+        self.ensure_streams(video, title, cx);
     }
 
     fn ensure_streams(&mut self, video: VideoRef, title: String, cx: &mut Context<Self>) {
@@ -477,7 +527,7 @@ impl Root {
         {
             return;
         }
-        let screen = cx.new(|_| StreamsScreen::new(video.clone(), title));
+        let screen = cx.new(|_| StreamsScreen::new(video.clone(), title.clone()));
         let names = self.names.clone();
         screen.update(cx, |screen, cx| screen.set_names(names, cx));
         let subscription = cx
@@ -497,6 +547,7 @@ impl Root {
         };
         self.streams = Some(StreamsSlot {
             video,
+            title,
             screen,
             explainer,
             _feed: feed,
@@ -545,9 +596,11 @@ impl Root {
                 }
                 return;
             }
-            Route::Addons => return,
-            Route::Detail(_) => self.detail = None,
-            Route::Streams { .. } => self.streams = None,
+            Route::Addons | Route::Library | Route::Settings => return,
+            Route::Detail(_) => {
+                self.detail = None;
+                self.streams = None;
+            }
         }
         self.sync_screens(cx);
         cx.notify();
@@ -573,159 +626,189 @@ impl Root {
         .detach();
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.nav.active_root().clone();
-        let logo = div()
-            .size(px(40.))
+    /// One text entry of the top bar, underlined in the accent when it is where the user is.
+    fn nav_item(&self, route: Route, active: &Route, cx: &mut Context<Self>) -> Stateful<Div> {
+        let selected = &route == active;
+        let label = route.title();
+        div()
+            .id(label)
+            .relative()
             .flex()
             .items_center()
-            .justify_center()
-            .rounded(px(12.))
-            .text_size(px(20.))
-            .font_weight(FontWeight::BOLD)
-            .bg(linear_gradient(
-                135.,
-                linear_color_stop(theme::accent_hi(), 0.0),
-                linear_color_stop(theme::accent(), 1.0),
-            ))
-            .child("D");
-        let mut items = div().flex().flex_col().items_center().gap_1();
-        for (glyph, route) in [
-            (Icon::Home, Route::Home),
-            (Icon::Search, Route::Search),
-            (Icon::Addons, Route::Addons),
-        ] {
-            let selected = route == active;
-            let color = if selected {
+            .h_full()
+            .text_size(px(15.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if selected {
                 theme::text()
             } else {
                 theme::muted()
-            };
-            let label = route.title();
-            items = items.child(
+            })
+            .cursor_pointer()
+            .hover(|style| style.text_color(theme::text()))
+            .child(label)
+            .child(
                 div()
-                    .id(label)
-                    .size(px(64.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .rounded(px(14.))
-                    .cursor_pointer()
-                    .text_color(color)
-                    .when(selected, |item| item.bg(theme::accent_soft()))
-                    .when(!selected, |item| {
-                        item.hover(|style| style.bg(theme::surface_hi()))
-                    })
-                    .child(icon(glyph, 22., color))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label),
-                    )
-                    .on_click(cx.listener(move |this, _event, window, cx| {
-                        this.go(route.clone(), cx);
-                        if route == Route::Search {
-                            this.focus_search(window, cx);
-                        }
-                    })),
-            );
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.))
+                    .bg(if selected {
+                        theme::accent()
+                    } else {
+                        theme::bg_clear()
+                    }),
+            )
+            .on_click(cx.listener(move |this, _event, _window, cx| this.go(route.clone(), cx)))
+    }
+
+    /// The design's top bar: logo, Home / Library / Addons, the search field in the
+    /// middle and Settings on the right. On macOS the traffic lights sit at its left end.
+    fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let active = self.nav.active_root().clone();
+        let (input, lit) = {
+            let search = self.search.read(cx);
+            let focused = search.focus_handle(cx).is_focused(window);
+            (search.input(), focused || search.has_text())
+        };
+        let left = if cfg!(target_os = "macos") { 96. } else { 48. };
+        let mut nav = div().flex().gap_7().h_full();
+        for route in [Route::Home, Route::Library, Route::Addons] {
+            nav = nav.child(self.nav_item(route, &active, cx));
         }
+        let search_box = div()
+            .id("search-box")
+            .flex()
+            .items_center()
+            .gap_3()
+            .w(px(460.))
+            .h(px(40.))
+            .px_4()
+            .rounded_full()
+            .bg(theme::field())
+            .border_1()
+            .border_color(if lit {
+                theme::accent()
+            } else {
+                theme::border_field()
+            })
+            .cursor_text()
+            .child(icon(Icon::Search, 16., theme::muted()))
+            .child(input)
+            .child(tag(keys::search_hint()))
+            // Clicking the field opens Search, where the results will be.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, window, cx| {
+                    if this.nav.current() != &Route::Search {
+                        this.go(Route::Search, cx);
+                    }
+                    this.focus_search(window, cx);
+                }),
+            );
         div()
             .flex()
-            .flex_col()
             .items_center()
-            .gap_6()
-            .flex_none()
-            .w(px(88.))
-            .pt(px(52.))
-            .bg(theme::surface())
-            .border_r_1()
-            .border_color(theme::border())
-            .child(logo)
-            .child(items)
-    }
-
-    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // The search screen has its own big field; the pill would only repeat it.
-        let on_search = self.nav.current() == &Route::Search;
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .gap_4()
+            .gap_10()
             .flex_none()
             .h(px(64.))
-            .px_8()
-            .window_control_area(WindowControlArea::Drag);
-        if self.nav.can_back() {
-            bar = bar.child(
-                icon_button("back", Icon::Back, "Back", Kind::Ghost)
-                    .on_click(cx.listener(|this, _event, _window, cx| this.back(cx))),
-            );
-        }
-        bar.child(
-            div()
-                .text_size(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(self.nav.current().title()),
-        )
-        .child(div().flex_1())
-        .when(!on_search, |bar| {
-            bar.child(
+            .pl(px(left))
+            .pr_12()
+            .bg(theme::bg())
+            .border_b_1()
+            .border_color(theme::border())
+            .window_control_area(WindowControlArea::Drag)
+            .child(logo())
+            .child(nav)
+            .child(div().flex().flex_1().justify_center().child(search_box))
+            .child(
                 div()
-                    .id("search-pill")
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .w(px(320.))
-                    .h(px(36.))
-                    .px_4()
-                    .rounded_full()
-                    .bg(theme::surface())
-                    .border_1()
-                    .border_color(theme::border())
-                    .text_size(px(13.))
-                    .text_color(theme::muted())
-                    .cursor_pointer()
-                    .hover(|style| style.border_color(theme::accent()))
-                    .child(icon(Icon::Search, 16., theme::muted()))
-                    .child("Search titles")
-                    .on_click(cx.listener(|this, _event, window, cx| {
-                        this.go(Route::Search, cx);
-                        this.focus_search(window, cx);
-                    })),
+                    .h_full()
+                    .child(self.nav_item(Route::Settings, &active, cx)),
             )
-        })
     }
 
-    fn content(&self) -> AnyElement {
+    fn content(&self, cx: &App) -> AnyElement {
         match self.nav.current() {
             Route::Home => screen(&self.home),
-            Route::Addons => screen(&self.addons),
             Route::Search => screen(&self.search),
-            Route::Detail(_) => match &self.detail {
-                Some(slot) => screen(&slot.screen),
-                None => div().into_any_element(),
-            },
-            Route::Streams { .. } => match &self.streams {
-                Some(slot) => screen(&slot.screen),
-                None => div().into_any_element(),
-            },
+            Route::Library => screen(&self.library),
+            Route::Addons => screen(&self.addons),
+            Route::Settings => screen(&self.settings),
+            Route::Detail(_) => {
+                let Some(slot) = &self.detail else {
+                    return div().into_any_element();
+                };
+                let panel = match &self.streams {
+                    Some(streams) => screen(&streams.screen),
+                    None => placeholder_panel(slot.screen.read(cx).panel_hint()).into_any_element(),
+                };
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(screen(&slot.screen))
+                    .child(panel)
+                    .into_any_element()
+            }
         }
     }
 }
 
+/// The Duckly mark (an amber ring and a light bar, drawn with two shapes as in the
+/// design's SVG) and the word "duckly".
+fn logo() -> Div {
+    let mark = div()
+        .relative()
+        .size(px(26.))
+        .flex_none()
+        .child(
+            div()
+                .absolute()
+                .left(px(2.))
+                .top(px(8.))
+                .size(px(15.))
+                .rounded_full()
+                .border_4()
+                .border_color(theme::accent()),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(18.5))
+                .top(px(3.))
+                .w(px(4.))
+                .h(px(20.))
+                .rounded_full()
+                .bg(theme::text()),
+        );
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .child(mark)
+        .child(
+            div()
+                .text_size(px(22.))
+                .line_height(px(24.))
+                .font_weight(FontWeight::BOLD)
+                .child("duckly"),
+        )
+}
+
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let banner = self.engine_error.as_ref().map(|error| {
-            div().px_8().pb_4().child(notice(
+            div().px_12().pt_4().child(notice(
                 format!("The engine is not running: {error}"),
                 theme::danger(),
             ))
         });
         let toasts = self.toast_stack(cx);
+        let top_bar = self.top_bar(window, cx);
+        let content = self.content(cx);
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
@@ -742,26 +825,20 @@ impl Render for Root {
             .relative()
             .size_full()
             .flex()
+            .flex_col()
             .bg(theme::bg())
+            .font_family(theme::SANS)
             .text_color(theme::text())
             .text_size(px(14.))
-            .child(self.sidebar(cx))
+            .child(top_bar)
+            .children(banner)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
-                    .child(self.top_bar(cx))
-                    .children(banner)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(self.content()),
-                    ),
+                    .min_h_0()
+                    .child(content),
             )
             .child(toasts)
     }
@@ -834,7 +911,11 @@ fn apply_home(root: &mut Root, view: &View, cx: &mut Context<Root>) {
 }
 
 fn apply_meta(root: &mut Root, view: &View, cx: &mut Context<Root>) {
-    if let (View::Meta(meta), Some(slot)) = (view, &root.detail) {
+    let View::Meta(meta) = view else {
+        return;
+    };
+    if let Some(slot) = &root.detail {
         slot.screen.update(cx, |screen, cx| screen.apply(meta, cx));
     }
+    root.show_movie_streams(cx);
 }

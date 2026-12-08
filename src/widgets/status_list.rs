@@ -9,8 +9,9 @@ use crate::theme;
 pub fn status_list(statuses: &[Status]) -> Div {
     let mut list = div().flex().flex_col().gap_2().max_w(px(760.)).child(
         div()
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_family(theme::MONO)
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(theme::muted())
             .child("ADDONS"),
     );

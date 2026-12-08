@@ -2,6 +2,7 @@
 
 pub mod button;
 pub mod icon;
+pub mod layout;
 pub mod notice;
 pub mod poster;
 pub mod skeleton;

@@ -1,4 +1,4 @@
-//! Presentation model of the streams screen. Pure.
+//! Presentation model of the streams panel on a detail. Pure.
 //!
 //! Ranking, merging and "unsupported" are the engine's (spec 1, non-goals); this model
 //! only turns them into rows and remembers what the user opened.
@@ -26,10 +26,27 @@ pub struct StreamRow {
     pub tags: Vec<String>,
     /// Addon that offered it, plus how many others offered the same.
     pub addon: String,
+    /// Addon that offered it: the group the panel puts it in.
+    pub source: String,
+    /// Resolution as the quality column and the filter pills write it (`4K`, `1080p`).
+    pub quality: Option<String>,
     /// Why it ranks here, e.g. `1080p +30`.
     pub reasons: Vec<String>,
     /// Why this build cannot play it.
     pub unsupported: Option<String>,
+}
+
+impl StreamRow {
+    /// The tags after the quality, joined: `HEVC · 1.4 GB`. The quality has its own
+    /// column.
+    pub fn facts(&self) -> String {
+        self.tags
+            .iter()
+            .filter(|tag| Some(tag.as_str()) != self.quality.as_deref())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
 }
 
 /// The "Why?" panel.
@@ -57,6 +74,18 @@ pub enum Play {
     /// It could not be played.
     Failed(String),
 }
+
+/// Streams of one addon, as the panel groups them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamGroup<'a> {
+    /// Addon name.
+    pub addon: &'a str,
+    /// The streams, best first, each with its index in `StreamsModel::items`.
+    pub rows: Vec<(usize, &'a StreamRow)>,
+}
+
+/// Qualities in the order the filter pills show them.
+const QUALITIES: [&str; 4] = ["4K", "1080p", "720p", "480p"];
 
 /// What the line under the header says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +120,8 @@ pub enum Msg {
     Played(Result<String, String>),
     /// "Try again" once every addon has answered.
     Retry,
+    /// A quality pill was clicked; `None` is "All".
+    Filter(Option<String>),
 }
 
 /// State of the streams screen.
@@ -105,6 +136,8 @@ pub struct StreamsModel {
     show_unsupported: bool,
     why: Why,
     play: Play,
+    /// Only streams of this quality are drawn; `None` draws all.
+    filter: Option<String>,
     names: BTreeMap<ProviderId, String>,
 }
 
@@ -121,6 +154,7 @@ impl StreamsModel {
             show_unsupported: false,
             why: Why::Closed,
             play: Play::Idle,
+            filter: None,
             names: BTreeMap::new(),
         }
     }
@@ -162,6 +196,56 @@ impl StreamsModel {
     /// Playable streams, best first.
     pub fn items(&self) -> &[StreamRow] {
         &self.items
+    }
+
+    /// The qualities among the playable streams, best first: the filter pills.
+    pub fn qualities(&self) -> Vec<&'static str> {
+        QUALITIES
+            .into_iter()
+            .filter(|quality| {
+                self.items
+                    .iter()
+                    .any(|row| row.quality.as_deref() == Some(*quality))
+            })
+            .collect()
+    }
+
+    /// The selected quality; `None` is "All".
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_deref()
+    }
+
+    /// The playable streams of the selected quality, grouped by addon. Groups come in the
+    /// order of their best stream, so the engine's best match leads.
+    pub fn groups(&self) -> Vec<StreamGroup<'_>> {
+        let mut groups: Vec<StreamGroup<'_>> = Vec::new();
+        let shown = self.items.iter().enumerate().filter(|(_, row)| {
+            self.filter
+                .as_ref()
+                .is_none_or(|quality| row.quality.as_ref() == Some(quality))
+        });
+        for (index, row) in shown {
+            let found = groups.iter().position(|group| group.addon == row.source);
+            match found.and_then(|at| groups.get_mut(at)) {
+                Some(group) => group.rows.push((index, row)),
+                None => groups.push(StreamGroup {
+                    addon: &row.source,
+                    rows: vec![(index, row)],
+                }),
+            }
+        }
+        groups
+    }
+
+    /// How many addons offered the playable streams.
+    pub fn addon_count(&self) -> usize {
+        let mut addons: Vec<&str> = Vec::new();
+        for row in &self.items {
+            if !addons.contains(&row.source.as_str()) {
+                addons.push(&row.source);
+            }
+        }
+        addons.len()
     }
 
     /// Streams this build cannot play.
@@ -244,7 +328,12 @@ impl StreamsModel {
                 self.unsupported.clear();
                 self.why = Why::Closed;
                 self.play = Play::Idle;
-                Action::Reload
+                self.filter = None;
+                Action::ReloadStreams
+            }
+            Msg::Filter(quality) => {
+                self.filter = quality;
+                Action::None
             }
             Msg::Played(result) => {
                 if matches!(self.play, Play::Preparing(_)) {
@@ -277,15 +366,18 @@ impl StreamsModel {
             .cloned()
             .unwrap_or_else(|| stream.provider.to_string());
         let addon = match ranked.also_from.len() {
-            0 => name,
+            0 => name.clone(),
             others => format!("{name} +{others}"),
         };
+        let quality = stream.attrs.resolution.and_then(quality_of);
         StreamRow {
             id: stream.id.clone(),
             title,
             detail,
             tags: tags(ranked),
             addon,
+            source: name,
+            quality,
             reasons: ranked
                 .reasons
                 .iter()
@@ -368,6 +460,18 @@ fn tags(ranked: &RankedStream) -> Vec<String> {
         tags.push(langs.join("/"));
     }
     tags
+}
+
+/// The quality label of a resolution; none for resolutions without a pill.
+fn quality_of(resolution: Resolution) -> Option<String> {
+    let label = match resolution {
+        Resolution::P480 => "480p",
+        Resolution::P720 => "720p",
+        Resolution::P1080 => "1080p",
+        Resolution::P2160 => "4K",
+        _ => return None,
+    };
+    Some(label.to_owned())
 }
 
 /// `1.4 GB`, `700 MB`; decimal units, one decimal place for GB.
@@ -476,7 +580,50 @@ mod tests {
         assert_eq!(row.detail.as_deref(), Some("Movie.2020.1080p · 1.4 GB"));
         assert_eq!(row.tags, vec!["1080p", "HEVC", "1.4 GB"]);
         assert_eq!(row.addon, "p +1");
+        assert_eq!(row.source, "p");
+        assert_eq!(row.quality.as_deref(), Some("1080p"));
+        assert_eq!(row.facts(), "HEVC · 1.4 GB");
         assert_eq!(row.reasons, vec!["resolution 1080p +30"]);
+    }
+
+    fn from(id: &str, provider: &str, resolution: Resolution) -> RankedStream {
+        let mut stream = ranked(id, None);
+        stream.stream.provider = ProviderId::new(provider);
+        stream.stream.attrs.resolution = Some(resolution);
+        stream
+    }
+
+    #[test]
+    fn streams_group_by_addon_in_rank_order_and_filter_by_quality() {
+        let mut model = model_with(&view(
+            vec![
+                from("a", "p", Resolution::P1080),
+                from("b", "q", Resolution::P2160),
+                from("c", "p", Resolution::P720),
+            ],
+            Vec::new(),
+            true,
+        ));
+        assert_eq!(model.qualities(), ["4K", "1080p", "720p"]);
+        assert_eq!(model.addon_count(), 2);
+        let heads: Vec<(&str, Vec<usize>)> = model
+            .groups()
+            .iter()
+            .map(|group| (group.addon, group.rows.iter().map(|(i, _)| *i).collect()))
+            .collect();
+        assert_eq!(heads, [("p", vec![0, 2]), ("q", vec![1])]);
+        model.update(Msg::Filter(Some("4K".to_owned())));
+        let groups = model.groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(model.filter(), Some("4K"));
+        // Play keeps using the index into all streams, whatever the filter.
+        assert_eq!(
+            model.update(Msg::Play(1)),
+            Action::Play {
+                stream: StreamId::new("b"),
+                video: video(),
+            }
+        );
     }
 
     #[test]
@@ -542,7 +689,7 @@ mod tests {
         let mut model = model_with(&view(Vec::new(), Vec::new(), false));
         assert_eq!(model.update(Msg::Retry), Action::None);
         let mut model = model_with(&view(Vec::new(), Vec::new(), true));
-        assert_eq!(model.update(Msg::Retry), Action::Reload);
+        assert_eq!(model.update(Msg::Retry), Action::ReloadStreams);
         assert_eq!(model.phase(), Phase::Looking);
     }
 

@@ -1,6 +1,6 @@
 //! Where the user is. Pure: no windows, no engine, no I/O.
 
-use duckly::model::{MediaRef, VideoRef};
+use duckly::model::MediaRef;
 
 /// A place the user can be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,33 +9,31 @@ pub enum Route {
     Home,
     /// Search across addons.
     Search,
+    /// Saved titles and progress (a layout only for now: the engine keeps no library).
+    Library,
     /// Installed addons.
     Addons,
-    /// Details of one title.
+    /// Preferences (a layout only for now: the app writes nothing to disk, spec 10).
+    Settings,
+    /// Details of one title, with the streams of the chosen video beside them.
     Detail(MediaRef),
-    /// Ranked streams of one video.
-    Streams {
-        /// The video.
-        video: VideoRef,
-        /// What to call it in the header, e.g. `Show · S1E2 Pilot`.
-        title: String,
-    },
 }
 
 impl Route {
-    /// Root routes are the sidebar entries. Going to one clears the history.
+    /// Root routes are the top bar entries and search. Going to one clears the history.
     pub fn is_root(&self) -> bool {
-        !matches!(self, Self::Detail(_) | Self::Streams { .. })
+        !matches!(self, Self::Detail(_))
     }
 
-    /// Short name for the top bar.
+    /// Short name, as the top bar writes it.
     pub fn title(&self) -> &'static str {
         match self {
             Self::Home => "Home",
             Self::Search => "Search",
+            Self::Library => "Library",
             Self::Addons => "Addons",
+            Self::Settings => "Settings",
             Self::Detail(_) => "Details",
-            Self::Streams { .. } => "Streams",
         }
     }
 }
@@ -61,7 +59,7 @@ impl Navigator {
         &self.current
     }
 
-    /// The sidebar entry this place belongs to (a detail belongs to where it was opened from).
+    /// The top bar entry this place belongs to (a detail belongs to where it was opened from).
     pub fn active_root(&self) -> &Route {
         self.history.first().unwrap_or(&self.current)
     }
@@ -139,17 +137,15 @@ mod tests {
     }
 
     #[test]
-    fn streams_stack_on_top_of_a_detail() {
+    fn library_and_settings_are_sections() {
         let mut nav = Navigator::new(Route::Home);
         nav.navigate(detail("a"));
-        nav.navigate(Route::Streams {
-            video: VideoRef::new(ContentType::movie(), "a"),
-            title: "A".to_owned(),
-        });
-        assert!(nav.back());
-        assert_eq!(nav.current(), &detail("a"));
-        assert!(nav.back());
-        assert_eq!(nav.current(), &Route::Home);
+        nav.navigate(Route::Library);
+        assert!(!nav.can_back());
+        nav.navigate(Route::Settings);
+        assert_eq!(nav.current().title(), "Settings");
+        assert!(Route::Library.is_root() && Route::Settings.is_root());
+        assert!(!detail("a").is_root());
     }
 
     #[test]

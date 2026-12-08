@@ -1,21 +1,24 @@
-//! GPUI view of the search screen: the field, a summary line, a status line per addon
-//! and a grid of results that grows as addons answer.
+//! GPUI view of the search screen: "Results for …", kind pills, and the results grouped by
+//! addon and kind as poster grids that grow as addons answer. The field itself sits in the
+//! top bar (the root draws it); this screen owns it.
 
 use std::collections::BTreeMap;
 
 use duckly::model::{ProviderId, Url};
 use duckly::protocol::SearchView;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, ScrollHandle,
-    Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
+    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
 };
 
-use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
+use super::model::{DEBOUNCE, Group, Msg, Phase, SearchModel};
 use crate::action::Action;
 use crate::posters::Posters;
+use crate::screens::home::columns_for;
 use crate::theme;
-use crate::widgets::button::{Kind, button};
-use crate::widgets::icon::{Icon, icon, spinner};
+use crate::widgets::button::{Kind, button, pill};
+use crate::widgets::icon::spinner;
+use crate::widgets::layout::section_label;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
@@ -44,7 +47,7 @@ impl SearchScreen {
     /// An empty search that draws its posters from `posters`.
     pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
-        let input = cx.new(|cx| TextInput::new("Search movies and series", cx));
+        let input = cx.new(|cx| TextInput::new("Search movies, series, anime", cx).bare());
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
                 InputEvent::Changed(text) => Msg::TextChanged(text.clone()),
@@ -63,9 +66,19 @@ impl SearchScreen {
         }
     }
 
-    /// The field, to focus it when the screen opens.
+    /// The field, for the top bar to draw.
+    pub fn input(&self) -> Entity<TextInput> {
+        self.input.clone()
+    }
+
+    /// The field, to focus it when search opens.
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.input.read(cx).focus_handle()
+    }
+
+    /// True when something is typed in the field.
+    pub fn has_text(&self) -> bool {
+        !self.model.text().trim().is_empty()
     }
 
     /// The query of the current search, for reloading it.
@@ -73,7 +86,7 @@ impl SearchScreen {
         self.model.searched().map(str::to_owned)
     }
 
-    /// Which addon is called what, for status lines.
+    /// Which addon is called what, for group headers and status lines.
     pub fn set_names(&mut self, names: BTreeMap<ProviderId, String>) {
         self.model.set_names(names);
     }
@@ -119,37 +132,9 @@ impl SearchScreen {
 }
 
 impl Render for SearchScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let field = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .max_w(px(760.))
-            .child(icon(Icon::Search, 20., theme::muted()))
-            .child(self.input.clone());
-        let summary = match self.model.phase() {
-            Phase::Idle => "Type to search every addon that can search.".to_owned(),
-            Phase::Searching => "Searching…".to_owned(),
-            Phase::Results { count, complete } => {
-                let noun = if count == 1 { "result" } else { "results" };
-                if complete {
-                    format!("{count} {noun}")
-                } else {
-                    format!("{count} {noun} · more addons still answering")
-                }
-            }
-            Phase::NothingFound(query) => format!("Nothing found for “{query}”."),
-        };
-        let busy = self.model.busy();
-        let summary_line = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(px(20.))
-            .text_size(px(13.))
-            .text_color(theme::muted())
-            .children(busy.then(|| spinner("search-spin", 14., theme::accent())))
-            .child(summary);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let columns = columns_for(f32::from(window.viewport_size().width));
+        let phase = self.model.phase();
         let mut page = div()
             .id("search")
             .flex_1()
@@ -159,45 +144,19 @@ impl Render for SearchScreen {
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             .flex()
             .flex_col()
-            .gap_6()
-            .px_8()
-            .pt_2()
-            .pb_10()
-            .child(field)
-            .child(summary_line);
-        let phase = self.model.phase();
-        // Before any result the addon list explains the wait; once results are in, it
-        // moves below them.
-        if phase == Phase::Idle && !self.model.recent().is_empty() {
-            let mut chips = div().flex().flex_wrap().gap_2();
-            for (index, query) in self.model.recent().iter().enumerate() {
-                chips = chips.child(
-                    button(("recent", index), query.clone(), Kind::Ghost).on_click(cx.listener(
-                        move |this, _event, _window, cx| this.send(Msg::UseRecent(index), cx),
-                    )),
-                );
-            }
-            page = page.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::muted())
-                            .child("RECENT"),
-                    )
-                    .child(chips),
-            );
+            .gap_11()
+            .px_12()
+            .pt_10()
+            .pb_12()
+            .child(self.header(&phase, cx));
+        if phase == Phase::Idle {
+            return page.children(self.recent(cx));
         }
-        let statuses_first = matches!(phase, Phase::Searching | Phase::NothingFound(_));
-        if statuses_first {
+        if matches!(phase, Phase::Searching | Phase::NothingFound(_)) {
             page = page.child(status_list(self.model.statuses()));
         }
         if phase == Phase::Searching {
-            page = page.child(skeleton::poster_grid("search-sk", 12));
+            return page.child(skeleton::poster_grid("search-sk", columns * 2, columns));
         }
         let wanted: Vec<Url> = self
             .model
@@ -209,23 +168,12 @@ impl Render for SearchScreen {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));
         }
-        let mut grid = div().flex().flex_wrap().gap_4();
-        for (index, hit) in self.model.visible().iter().enumerate() {
-            let image = hit
-                .poster
-                .as_ref()
-                .and_then(|url| self.posters.read(cx).get(url));
-            let caption = Some(hit.caption.as_str());
-            grid = grid.child(
-                poster::card(("hit", index), &hit.title, caption, image).on_click(
-                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
-                ),
-            );
+        for (number, group) in self.model.groups().into_iter().enumerate() {
+            page = page.child(render_group(number, &group, columns, &self.posters, cx));
         }
-        page = page.child(grid);
         let hidden = self.model.hidden();
         if hidden > 0 {
-            page = page.child(div().child(
+            page = page.child(div().flex().justify_center().child(
                 button("show-more", format!("Show {hidden} more"), Kind::Ghost).on_click(
                     cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
                 ),
@@ -236,4 +184,169 @@ impl Render for SearchScreen {
         }
         page
     }
+}
+
+impl SearchScreen {
+    /// The big title, the line under it and the kind pills.
+    fn header(&self, phase: &Phase, cx: &mut Context<Self>) -> Div {
+        let title = match (phase, self.model.searched()) {
+            (Phase::Idle, _) | (_, None) => "Search".to_owned(),
+            (_, Some(query)) => format!("Results for “{query}”"),
+        };
+        let line = match phase {
+            Phase::Idle => "Type in the search bar above. Every addon that can search is asked."
+                .to_owned(),
+            Phase::Searching => "Searching…".to_owned(),
+            Phase::Results { complete, .. } => {
+                let (titles, groups, addons) = self.model.counts();
+                let mut line = format!(
+                    "{titles} {} from {groups} {} across {addons} {}",
+                    plural(titles, "title", "titles"),
+                    plural(groups, "catalog", "catalogs"),
+                    plural(addons, "addon", "addons"),
+                );
+                if !complete {
+                    line.push_str(" · more addons still answering");
+                }
+                line
+            }
+            Phase::NothingFound(query) => format!("Nothing found for “{query}”."),
+        };
+        let busy = self.model.busy();
+        let text = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(40.))
+                    .line_height(px(44.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(15.))
+                    .text_color(theme::muted())
+                    .children(busy.then(|| spinner("search-spin", 14., theme::accent())))
+                    .child(line),
+            );
+        let kinds = self.model.kinds();
+        let pills = (matches!(phase, Phase::Results { .. }) && kinds.len() > 1).then(|| {
+            let selected = self.model.filter();
+            let mut pills = div().flex().flex_none().gap_2().child(
+                pill("kind-all", "All", selected.is_none(), false).on_click(cx.listener(
+                    |this, _event, _window, cx| this.send(Msg::Filter(None), cx),
+                )),
+            );
+            for (index, kind) in kinds.iter().enumerate() {
+                let kind = (*kind).to_owned();
+                let chosen = selected == Some(kind.as_str());
+                pills = pills.child(pill(("kind", index), kind.clone(), chosen, false).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.send(Msg::Filter(Some(kind.clone())), cx)
+                    }),
+                ));
+            }
+            pills
+        });
+        div()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap_6()
+            .child(text)
+            .children(pills)
+    }
+
+    /// Recent searches, before anything is searched.
+    fn recent(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.model.recent().is_empty() {
+            return None;
+        }
+        let mut chips = div().flex().flex_wrap().gap_2();
+        for (index, query) in self.model.recent().iter().enumerate() {
+            chips = chips.child(pill(("recent", index), query.clone(), false, false).on_click(
+                cx.listener(move |this, _event, _window, cx| this.send(Msg::UseRecent(index), cx)),
+            ));
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(section_label("RECENT"))
+                .child(chips),
+        )
+    }
+}
+
+fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
+    if count == 1 { one } else { many }
+}
+
+fn render_group(
+    number: usize,
+    group: &Group<'_>,
+    columns: usize,
+    posters: &Entity<Posters>,
+    cx: &mut Context<SearchScreen>,
+) -> impl IntoElement {
+    let count = group.hits.len();
+    let header = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(poster::logo_block(group.addon, 28.))
+        .child(
+            div()
+                .text_size(px(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(group.addon.to_owned()),
+        )
+        .child(
+            div()
+                .text_size(px(15.))
+                .text_color(theme::muted())
+                .child(format!("· {}", group.kind)),
+        )
+        .child(
+            div()
+                .ml_auto()
+                .text_size(px(14.))
+                .text_color(theme::muted())
+                .child(format!("{count} {}", plural(count, "result", "results"))),
+        );
+    let mut grid = div()
+        .grid()
+        .grid_cols(u16::try_from(columns).unwrap_or(8))
+        .gap_x_4()
+        .gap_y_7();
+    for (index, hit) in &group.hits {
+        let index = *index;
+        let image = hit
+            .poster
+            .as_ref()
+            .and_then(|url| posters.read(cx).get(url));
+        grid = grid.child(
+            poster::card(("hit", index), &hit.title, hit.year.as_deref(), image).on_click(
+                cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
+            ),
+        );
+    }
+    div()
+        .id(("group", number))
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .pt_6()
+        .border_t_1()
+        .border_color(theme::border())
+        .child(header)
+        .child(grid)
 }

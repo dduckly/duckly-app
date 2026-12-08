@@ -1,4 +1,5 @@
-//! Assets compiled into the binary. Only our own icons; nothing is loaded from disk or the network.
+//! Assets compiled into the binary: our own icons and the two bundled fonts. Nothing is
+//! loaded from disk or the network.
 
 use std::borrow::Cow;
 
@@ -26,6 +27,22 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/spinner.svg"),
     ),
 ];
+
+/// The fonts of the design (`theme::SANS`, `theme::MONO`), both under the SIL Open Font
+/// License (`assets/fonts/OFL-*.txt`). Registered once in `main`.
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSans-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+];
+
+/// The bundled fonts, as GPUI's text system takes them.
+pub fn fonts() -> Vec<Cow<'static, [u8]>> {
+    FONTS.iter().map(|bytes| Cow::Borrowed(*bytes)).collect()
+}
 
 /// The app's asset source, registered once in `main`.
 pub struct Assets;
@@ -56,6 +73,14 @@ mod tests {
         for (name, bytes) in FILES {
             let text = std::str::from_utf8(bytes).unwrap();
             assert!(text.starts_with("<svg"), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_font_is_a_truetype_file() {
+        assert_eq!(fonts().len(), 6);
+        for bytes in FONTS {
+            assert_eq!(bytes.get(..4), Some(&[0, 1, 0, 0][..]));
         }
     }
 

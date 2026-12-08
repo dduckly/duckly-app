@@ -1,17 +1,20 @@
-//! GPUI view of the addons screen: the install form, the installed addons and the
-//! preview dialog. On the first run it explains addons and suggests none (spec 5.1).
+//! GPUI view of the addons screen: the title with the manifest field and "Install from
+//! URL", filter pills, the installed addons as a grid of cards, and the preview dialog.
+//! There is no "Discover" tab: Duckly ships with no addons and suggests none (spec 5.1).
 
 use duckly::protocol::{AddonsView, HealthState, InstallPreview};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, Render, Stateful,
-    Subscription, Window, div, prelude::*, px, rgba,
+    Context, Div, ElementId, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, Render,
+    Rgba, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
-use super::model::{AddonRow, AddonsModel, Install, Msg, scope_kinds, scope_label};
+use super::model::{AddonRow, AddonsModel, Filter, Install, Msg, scope_kinds, scope_label};
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, chip, loading_button};
+use crate::widgets::button::{Kind, button, chip, loading_button, pill, tag};
+use crate::widgets::layout::{heading, tab};
 use crate::widgets::notice::notice;
+use crate::widgets::poster;
 use crate::widgets::skeleton;
 use crate::widgets::text_input::{InputEvent, TextInput};
 
@@ -27,7 +30,7 @@ impl EventEmitter<Action> for AddonsScreen {}
 impl AddonsScreen {
     /// An empty screen with an empty install field.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Addon manifest URL", cx));
+        let input = cx.new(|cx| TextInput::new("Paste addon manifest URL…", cx).mono());
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
                 InputEvent::Changed(text) => Msg::UrlChanged(text.clone()),
@@ -84,40 +87,42 @@ impl AddonsScreen {
 
 impl Render for AddonsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut page =
-            div()
-                .id("addons")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_6()
-                .px_8()
-                .pt_2()
-                .pb_10()
-                .child(div().text_color(theme::muted()).max_w(px(640.)).child(
-                    "Addons are the sources Duckly pulls catalogs, details and streams from.",
-                ))
-                .child(self.install_card(cx));
+        let mut page = div()
+            .id("addons")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_8()
+            .px_12()
+            .pt_10()
+            .pb_12()
+            .child(self.header(cx))
+            .child(self.install_options(cx));
         if !self.model.is_loaded() {
-            page = page.child(skeleton::rows("addons-sk", 2, 74.));
+            page = page.child(skeleton::cards("addons-sk", 3));
         } else if self.model.is_empty() {
             page = page.child(first_run());
+        } else {
+            page = page.child(self.filters(cx));
         }
         for warning in self.model.overlap() {
-            page = page.child(
-                div()
-                    .max_w(px(760.))
-                    .child(notice(warning.clone(), theme::warn())),
-            );
+            page = page.child(notice(warning.clone(), theme::warn()));
         }
-        for (index, row) in self.model.rows().iter().enumerate() {
+        let shown = self.model.shown();
+        if self.model.is_loaded() && !self.model.is_empty() && shown.is_empty() {
+            page = page.child(notice("No addon matches this filter.", theme::muted()));
+        }
+        let mut grid = div().grid().grid_cols(3).gap_5().items_start();
+        let count = self.model.rows().len();
+        for (index, row) in shown {
             let removing = self.model.removing() == Some(&row.id);
             let expanded = self.model.expanded() == Some(&row.id);
-            let last = index + 1 == self.model.rows().len();
-            page = page.child(addon_row(index, row, removing, expanded, last, cx));
+            let last = index + 1 == count;
+            grid = grid.child(addon_card(index, row, removing, expanded, last, cx));
         }
+        page = page.child(grid);
         let dialog = match self.model.install() {
             Install::Preview(preview) => Some(preview_dialog(preview, false, cx)),
             Install::Installing(preview) => Some(preview_dialog(preview, true, cx)),
@@ -135,42 +140,48 @@ impl Render for AddonsScreen {
 }
 
 impl AddonsScreen {
-    fn install_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// "Addons", the Installed tab, and the manifest field with its button.
+    fn header(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.model.busy();
         let submit = if busy {
             loading_button("install", "Fetching…")
         } else {
-            button("install", "Install", Kind::Primary).on_click(Self::on(Msg::Submit, cx))
+            square_button("install", "Install from URL").on_click(Self::on(Msg::Submit, cx))
         };
-        let local = self.model.local();
-        let local_switch = div()
-            .id("local")
+        let installed = format!("Installed · {}", self.model.rows().len());
+        div()
             .flex()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .text_size(px(13.))
-            .text_color(theme::muted())
+            .flex_wrap()
+            .items_end()
+            .justify_between()
+            .gap_6()
             .child(
                 div()
-                    .size(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.))
+                    .child(heading("Addons"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_7()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tab("addons-installed", installed, true)),
+                    ),
+            )
+            .child(
+                div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(if local {
-                        theme::accent()
-                    } else {
-                        theme::border()
-                    })
-                    .when(local, |box_| {
-                        box_.bg(theme::accent())
-                            .child(div().size(px(6.)).rounded_full().bg(theme::text()))
-                    }),
+                    .gap_2p5()
+                    .child(div().flex().w(px(380.)).child(self.input.clone()))
+                    .child(submit),
             )
-            .child("Runs on this computer or my local network (allows http and private addresses)")
-            .on_click(Self::on(Msg::ToggleLocal, cx));
+    }
+
+    /// The "local addon" switch and the result of the last install.
+    fn install_options(&self, cx: &mut Context<Self>) -> Div {
         let status = match self.model.install() {
             Install::Failed(message) => Some(notice(message.clone(), theme::danger())),
             Install::Installed(name) => Some(notice(format!("{name} is installed."), theme::ok())),
@@ -180,28 +191,54 @@ impl AddonsScreen {
             .flex()
             .flex_col()
             .gap_3()
-            .max_w(px(760.))
-            .p_5()
-            .rounded(px(16.))
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::border())
             .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Add an addon"),
+                div().flex().justify_end().child(
+                    check_row(
+                        "local",
+                        self.model.local(),
+                        "Runs on this computer or my local network (allows http and private \
+                         addresses)",
+                    )
+                    .on_click(Self::on(Msg::ToggleLocal, cx)),
+                ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(self.input.clone())
-                    .child(submit),
-            )
-            .child(local_switch)
             .children(status)
     }
+
+    fn filters(&self, cx: &mut Context<Self>) -> Div {
+        let mut pills = div().flex().gap_2();
+        for (index, filter) in Filter::ALL.into_iter().enumerate() {
+            pills = pills.child(
+                pill(
+                    ("addons-filter", index),
+                    filter.label(),
+                    filter == self.model.filter(),
+                    false,
+                )
+                .on_click(Self::on(Msg::Filter(filter), cx)),
+            );
+        }
+        pills
+    }
+}
+
+/// The design's square outlined button ("Install from URL").
+fn square_button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(40.))
+        .px(px(18.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme::border_button())
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_hi()).border_color(theme::muted()))
+        .child(label)
 }
 
 fn first_run() -> impl IntoElement {
@@ -210,12 +247,61 @@ fn first_run() -> impl IntoElement {
         .flex_col()
         .gap_2()
         .max_w(px(760.))
+        .py_10()
         .text_color(theme::muted())
-        .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("No addons installed"))
-        .child("Duckly ships with none and suggests none. Paste the manifest address of an addon you trust; you will see what it offers before anything is installed.")
+        .child(
+            div()
+                .text_size(px(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .child("No addons installed"),
+        )
+        .child(
+            "Duckly ships with none and suggests none. Paste the manifest address of an addon \
+             you trust; you will see what it offers before anything is installed.",
+        )
 }
 
-fn addon_row(
+fn health_text(row: &AddonRow) -> (Rgba, String) {
+    let (color, state) = match row.health {
+        HealthState::Healthy => (theme::ok(), "Healthy"),
+        HealthState::Degraded => (theme::warn(), "Degraded"),
+        HealthState::Down => (theme::danger(), "Down"),
+    };
+    (
+        color,
+        format!("{state} · {}% ok · {} ms", row.success_percent, row.latency_ms),
+    )
+}
+
+/// What the addon may be asked for: everything, or the allowed kinds.
+fn scopes_text(row: &AddonRow) -> String {
+    let allowed: Vec<&str> = scope_kinds()
+        .iter()
+        .filter(|kind| row.allows(kind))
+        .map(scope_label)
+        .collect();
+    if allowed.len() == scope_kinds().len() {
+        "Receives every request".to_owned()
+    } else if allowed.is_empty() {
+        "Receives nothing".to_owned()
+    } else {
+        format!("Receives {}", allowed.join(" · "))
+    }
+}
+
+/// A quiet text button inside a card.
+fn link(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .text_size(px(13.))
+        .text_color(theme::muted())
+        .cursor_pointer()
+        .hover(|style| style.text_color(theme::text()))
+        .child(label)
+}
+
+fn addon_card(
     index: usize,
     row: &AddonRow,
     removing: bool,
@@ -223,13 +309,64 @@ fn addon_row(
     last: bool,
     cx: &mut Context<AddonsScreen>,
 ) -> impl IntoElement {
-    let actions: Div = if removing {
+    let (color, health) = health_text(row);
+    let top = div()
+        .flex()
+        .items_center()
+        .gap_3p5()
+        .child(poster::logo_block(&row.name, 52.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(row.name.clone()),
+                        )
+                        .children(row.local.then(|| tag("local"))),
+                )
+                .child(
+                    div()
+                        .font_family(theme::MONO)
+                        .text_size(px(11.))
+                        .text_color(theme::muted())
+                        .child(format!("v{}", row.version.trim_start_matches('v'))),
+                ),
+        );
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .text_size(px(14.))
+        .text_color(theme::secondary())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
+                .child(health),
+        )
+        .child(div().text_color(theme::muted()).child(scopes_text(row)));
+    let bottom: Div = if removing {
         div()
             .flex()
             .items_center()
             .gap_2()
             .child(
                 div()
+                    .flex_1()
                     .text_size(px(13.))
                     .text_color(theme::danger())
                     .child(format!("Remove {}?", row.name)),
@@ -243,93 +380,55 @@ fn addon_row(
                     .on_click(AddonsScreen::on(Msg::ConfirmRemove, cx)),
             )
     } else {
+        let toggle = if row.enabled {
+            pill(("toggle", index), "On", true, false)
+        } else {
+            pill(("toggle", index), "Off", false, false)
+        };
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_4()
             .child(
-                button(
-                    ("toggle", index),
-                    if row.enabled { "On" } else { "Off" },
-                    if row.enabled {
-                        Kind::Primary
-                    } else {
-                        Kind::Ghost
-                    },
-                )
-                .on_click(AddonsScreen::on(Msg::ToggleEnabled(index), cx)),
+                link(("settings", index), if expanded { "Close" } else { "Settings" })
+                    .on_click(AddonsScreen::on(Msg::ToggleSettings(index), cx)),
             )
             .child(
-                button(
-                    ("settings", index),
-                    if expanded { "Close" } else { "Settings" },
-                    Kind::Ghost,
-                )
-                .on_click(AddonsScreen::on(Msg::ToggleSettings(index), cx)),
-            )
-            .child(
-                button(("remove", index), "Remove", Kind::Ghost)
+                link(("remove", index), "Remove")
                     .on_click(AddonsScreen::on(Msg::AskRemove(index), cx)),
             )
+            .child(div().flex_1())
+            .child(toggle.on_click(AddonsScreen::on(Msg::ToggleEnabled(index), cx)))
     };
-    let line = div()
-        .flex()
-        .items_center()
-        .gap_4()
-        .p_4()
-        .rounded(px(14.))
-        .bg(theme::surface())
-        .border_1()
-        .border_color(theme::border())
-        .when(!row.enabled, |row| row.opacity(0.7))
-        .child(health_dot(row.health))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap_2()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(row.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme::muted())
-                                .child(row.version.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme::muted())
-                        .child(format!(
-                            "{}% ok · {} ms",
-                            row.success_percent, row.latency_ms
-                        )),
-                ),
-        )
-        .children(row.local.then(|| chip("local")))
-        .child(actions);
     let settings = expanded.then(|| settings_panel(index, row, last, cx));
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .max_w(px(760.))
-        .child(line)
+        .gap_4()
+        .min_w_0()
+        .p(px(22.))
+        .rounded(px(12.))
+        .bg(theme::surface())
+        .border_1()
+        .border_color(if expanded {
+            theme::border_button()
+        } else {
+            theme::border_card()
+        })
+        .child(top)
+        .child(body.when(!row.enabled, |body| body.opacity(0.6)))
+        .child(
+            div()
+                .pt_3p5()
+                .border_t_1()
+                .border_color(theme::border_card())
+                .child(bottom),
+        )
         .children(settings)
 }
 
-/// Per-addon settings: refresh, which resources it may receive, and the file hash.
+/// Per-addon settings: which resources it may receive, the file hash, priority and
+/// refresh.
 fn settings_panel(index: usize, row: &AddonRow, last: bool, cx: &mut Context<AddonsScreen>) -> Div {
     let up = if index == 0 {
         button(("up", index), "Move up", Kind::Disabled)
@@ -343,20 +442,12 @@ fn settings_panel(index: usize, row: &AddonRow, last: bool, cx: &mut Context<Add
         button(("down", index), "Move down", Kind::Ghost)
             .on_click(AddonsScreen::on(Msg::MoveDown(index), cx))
     };
-    let mut scopes = div().flex().flex_wrap().items_center().gap_2().child(
-        div()
-            .w(px(96.))
-            .flex_none()
-            .text_size(px(13.))
-            .text_color(theme::muted())
-            .child("Receives"),
-    );
+    let mut scopes = div().flex().flex_wrap().gap_1p5();
     for (position, kind) in scope_kinds().into_iter().enumerate() {
         let allowed = row.allows(&kind);
         let label = scope_label(&kind);
-        let kind_style = if allowed { Kind::Primary } else { Kind::Ghost };
         scopes = scopes.child(
-            button(("scope", index * 8 + position), label, kind_style)
+            pill(("scope", index * 8 + position), label, allowed, true)
                 .on_click(AddonsScreen::on(Msg::ToggleScope(index, kind), cx)),
         );
     }
@@ -364,46 +455,40 @@ fn settings_panel(index: usize, row: &AddonRow, last: bool, cx: &mut Context<Add
         .flex()
         .flex_col()
         .gap_4()
-        .p_4()
-        .rounded(px(14.))
-        .bg(theme::surface())
-        .border_1()
-        .border_color(theme::border())
+        .pt_3p5()
+        .border_t_1()
+        .border_color(theme::border_card())
+        .child(label_line("RECEIVES"))
         .child(scopes)
         .child(
             check_row(
                 ("hash", index),
                 row.send_video_hash,
-                "Send the video file hash: better subtitle matches, but it tells the addon which file you play",
+                "Send the video file hash: better subtitle matches, but it tells the addon \
+                 which file you play",
             )
             .on_click(AddonsScreen::on(Msg::ToggleHash(index), cx)),
         )
+        .child(label_line("PRIORITY"))
+        .child(div().flex().flex_wrap().gap_2().child(up).child(down))
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(96.))
-                        .flex_none()
-                        .text_size(px(13.))
-                        .text_color(theme::muted())
-                        .child("Priority"),
-                )
-                .child(up)
-                .child(down)
-                .child(div().flex_1())
-                .child(
-                    button(("refresh", index), "Refresh manifest", Kind::Ghost)
-                        .on_click(AddonsScreen::on(Msg::Refresh(index), cx)),
-                ),
+            div().child(
+                button(("refresh", index), "Refresh manifest", Kind::Ghost)
+                    .on_click(AddonsScreen::on(Msg::Refresh(index), cx)),
+            ),
         )
 }
 
+fn label_line(text: &'static str) -> Div {
+    div()
+        .font_family(theme::MONO)
+        .text_size(px(11.))
+        .text_color(theme::muted())
+        .child(text)
+}
+
 /// A checkbox with a label; the caller adds `.on_click(..)`.
-fn check_row(id: impl Into<gpui::ElementId>, checked: bool, label: &'static str) -> Stateful<Div> {
+fn check_row(id: impl Into<ElementId>, checked: bool, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -424,17 +509,17 @@ fn check_row(id: impl Into<gpui::ElementId>, checked: bool, label: &'static str)
                 .border_color(if checked {
                     theme::accent()
                 } else {
-                    theme::border()
+                    theme::border_button()
                 })
                 .when(checked, |mark| {
                     mark.bg(theme::accent())
-                        .child(div().size(px(6.)).rounded_full().bg(theme::text()))
+                        .child(div().size(px(6.)).rounded_full().bg(theme::ink()))
                 }),
         )
         .child(label)
 }
 
-fn danger_button(id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
+fn danger_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -448,15 +533,6 @@ fn danger_button(id: impl Into<gpui::ElementId>, label: &'static str) -> Statefu
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .child(label)
-}
-
-fn health_dot(state: HealthState) -> Div {
-    let color = match state {
-        HealthState::Healthy => theme::ok(),
-        HealthState::Degraded => theme::warn(),
-        HealthState::Down => theme::danger(),
-    };
-    div().size(px(10.)).flex_none().rounded_full().bg(color)
 }
 
 fn chips(label: &str, values: &[String]) -> Option<Div> {
@@ -478,7 +554,7 @@ fn chips(label: &str, values: &[String]) -> Option<Div> {
     })
 }
 
-fn lines(values: &[String], color: gpui::Rgba) -> Div {
+fn lines(values: &[String], color: Rgba) -> Div {
     div()
         .flex()
         .flex_col()
@@ -515,39 +591,37 @@ fn preview_dialog(
         .flex()
         .flex_col()
         .gap_4()
-        .w(px(520.))
+        .w(px(540.))
         .p_6()
-        .rounded(px(18.))
+        .rounded(px(14.))
         .bg(theme::surface())
         .border_1()
-        .border_color(theme::border())
+        .border_color(theme::border_card())
         .child(
             div()
                 .flex()
-                .items_baseline()
-                .gap_2()
+                .items_center()
+                .gap_3p5()
+                .child(poster::logo_block(&preview.name, 52.))
                 .child(
                     div()
-                        .text_size(px(22.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(preview.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_color(theme::muted())
-                        .child(preview.version.clone()),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .text_size(px(13.))
-                .child(div().text_color(theme::muted()).child("From"))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(preview.domain.clone()),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(24.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(preview.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_family(theme::MONO)
+                                .text_size(px(12.))
+                                .text_color(theme::muted())
+                                .child(format!("{} · {}", preview.version, preview.domain)),
+                        ),
                 ),
         )
         .children(chips("Provides", &preview.resources))
@@ -577,7 +651,7 @@ fn preview_dialog(
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgba(0x05040acc))
+        .bg(theme::scrim())
         .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
             cx.stop_propagation()
         })

@@ -58,13 +58,19 @@ fn main() {
                 window_min_size: Some(size(px(960.), px(600.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Duckly".into()),
-                    // macOS draws the traffic lights over our sidebar. Elsewhere a
-                    // transparent title bar would hide the close/minimize buttons.
+                    // macOS draws the traffic lights over the left end of our top bar,
+                    // centered in its 64 px. Elsewhere a transparent title bar would hide
+                    // the close/minimize buttons.
                     appears_transparent: cfg!(target_os = "macos"),
-                    traffic_light_position: Some(point(px(18.), px(20.))),
+                    traffic_light_position: Some(point(px(20.), px(25.))),
                 }),
                 ..Default::default()
             };
+            // The design's fonts. If the platform refuses them, GPUI falls back to its
+            // own sans-serif font, so the app still works.
+            if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
+                tracing::warn!(%error, "bundled fonts could not be loaded");
+            }
             keys::register(cx);
             let opened = cx.open_window(options, |window, cx| {
                 let root = cx.new(|cx| Root::new(boot, cx));

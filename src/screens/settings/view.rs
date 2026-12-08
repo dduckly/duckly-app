@@ -375,14 +375,14 @@ impl SettingsScreen {
         for (index, (label, quality)) in QUALITIES.iter().enumerate() {
             let quality = *quality;
             control = control.child(
-                segment(("quality", index), label, prefs.quality == quality).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
+                segment(("quality", index), label, prefs.quality == quality).on_click(cx.listener(
+                    move |this, _event, _window, cx| {
                         if let Some(prefs) = &this.prefs {
                             let next = with_quality(prefs, quality);
                             this.set_prefs(next, cx);
                         }
-                    }),
-                ),
+                    },
+                )),
             );
         }
         control

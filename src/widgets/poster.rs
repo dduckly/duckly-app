@@ -14,6 +14,9 @@ use crate::theme;
 /// Width over height of a poster.
 pub const POSTER_RATIO: f32 = 2.0 / 3.0;
 
+/// Corner radius of a poster or frame image: the 8 px frame minus its 1 px border.
+const INNER_RADIUS: f32 = 7.0;
+
 /// Up to two capital letters: the first letters of the first two words.
 pub fn initials(title: &str) -> String {
     title
@@ -52,6 +55,9 @@ pub fn cover(title: &str, image: Option<Arc<Image>>) -> Div {
                 .top_0()
                 .left_0()
                 .size_full()
+                // GPUI does not clip children to a parent's rounded corners: the image
+                // gets its own radius (the frame's 8 px minus its 1 px border).
+                .rounded(px(INNER_RADIUS))
                 .object_fit(ObjectFit::Cover),
         ),
         None => base.flex().items_end().p(px(10.)).child(
@@ -132,6 +138,9 @@ pub fn frame(
                 .top_0()
                 .left_0()
                 .size_full()
+                // GPUI does not clip children to a parent's rounded corners: the image
+                // gets its own radius (the frame's 8 px minus its 1 px border).
+                .rounded(px(INNER_RADIUS))
                 .object_fit(ObjectFit::Cover),
         ),
         None => picture.flex().items_end().p(px(10.)).child(
@@ -206,7 +215,12 @@ pub fn logo_block(name: &str, size: f32, image: Option<Arc<Image>>) -> Div {
         .overflow_hidden();
     match image {
         // Bytes from the engine, never a URL.
-        Some(image) => base.child(img(image).size_full().object_fit(ObjectFit::Contain)),
+        Some(image) => base.child(
+            img(image)
+                .size_full()
+                .rounded(px(size / 4.0))
+                .object_fit(ObjectFit::Contain),
+        ),
         None => base
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(size * 0.36))

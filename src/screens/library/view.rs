@@ -91,7 +91,10 @@ impl LibraryScreen {
             .iter()
             .filter(|card| shelf.holds(&card.media))
             .collect();
-        let wanted: Vec<Url> = shown.iter().filter_map(|card| card.poster.clone()).collect();
+        let wanted: Vec<Url> = shown
+            .iter()
+            .filter_map(|card| card.poster.clone())
+            .collect();
         if !wanted.is_empty() {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));

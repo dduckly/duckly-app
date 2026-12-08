@@ -236,7 +236,11 @@ fn hero(
         None => button("library", "+ Add to library", Kind::Disabled),
         Some(saved) => button(
             "library",
-            if saved { "✓ In library" } else { "+ Add to library" },
+            if saved {
+                "✓ In library"
+            } else {
+                "+ Add to library"
+            },
             Kind::Ghost,
         )
         .on_click(cx.listener(|this, _event, _window, cx| this.toggle_library(cx))),

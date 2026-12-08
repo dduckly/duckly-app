@@ -130,21 +130,27 @@ impl Tracker {
                 self.ended = true;
                 vec![PlayerReport::Ended]
             }
-            // Stopped or quit early: keep where it was.
-            MpvEvent::EndFile(false) => {
-                self.ended = true;
-                self.position_report().into_iter().collect()
-            }
+            // Stopped or quit early: keep where it was, and let the engine close the
+            // playback (a torrent stops being served) without marking it watched.
+            MpvEvent::EndFile(false) => self.stopped(),
         }
     }
 
-    /// The connection closed without an end-of-file message: save the last position.
+    /// The connection closed without an end-of-file message: mpv was quit. Saves the
+    /// last position and stops the playback (engine decision 046).
     pub fn closed(&mut self) -> Vec<PlayerReport> {
         if self.ended {
             return Vec::new();
         }
+        self.stopped()
+    }
+
+    fn stopped(&mut self) -> Vec<PlayerReport> {
         self.ended = true;
-        self.position_report().into_iter().collect()
+        self.position_report()
+            .into_iter()
+            .chain([PlayerReport::Stopped])
+            .collect()
     }
 }
 
@@ -261,11 +267,15 @@ mod tests {
         tracker.on(MpvEvent::Position(43.0));
         assert_eq!(
             tracker.closed(),
-            [PlayerReport::Position {
-                position_ms: 43_000,
-                duration_ms: None,
-            }]
+            [
+                PlayerReport::Position {
+                    position_ms: 43_000,
+                    duration_ms: None,
+                },
+                PlayerReport::Stopped,
+            ]
         );
+        assert!(tracker.closed().is_empty());
         assert_eq!(millis(-1.0), 0);
         assert_eq!(millis(f64::NAN), 0);
     }

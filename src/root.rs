@@ -146,8 +146,10 @@ impl Root {
         );
         match &bridge {
             Some(bridge) => {
-                let folder = bridge.downloads_dir().to_string_lossy().into_owned();
-                downloads.update(cx, |screen, _cx| screen.set_folder(folder));
+                if let Some(folder) = bridge.downloads_dir() {
+                    let folder = folder.to_string_lossy().into_owned();
+                    downloads.update(cx, |screen, _cx| screen.set_folder(folder));
+                }
             }
             None => downloads.update(cx, |screen, _cx| screen.set_offline()),
         }
@@ -567,7 +569,11 @@ impl Root {
         };
         match action {
             DownloadAction::OpenFolder => {
-                if let Err(error) = player::open_folder(&bridge.downloads_dir()) {
+                let opened = bridge.downloads_dir().map_or_else(
+                    || Err("This build downloads nothing, so there is no folder.".to_owned()),
+                    |folder| player::open_folder(&folder),
+                );
+                if let Err(error) = opened {
                     self.toast(Toast::new(Severity::Warning, error), cx);
                 }
             }

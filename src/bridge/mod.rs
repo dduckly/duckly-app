@@ -237,14 +237,10 @@ impl Bridge {
         DownloadsFeed { rx }
     }
 
-    /// The folder torrents are downloaded to: the engine's default, `<data dir>/torrents`,
-    /// or `duckly-torrents` in the temporary folder when data stays in memory. It exists
-    /// once something was downloaded.
-    pub fn downloads_dir(&self) -> PathBuf {
-        match &self.data_dir {
-            Some(dir) => dir.join("torrents"),
-            None => std::env::temp_dir().join("duckly-torrents"),
-        }
+    /// The folder torrents are downloaded to, as the engine reports it (engine decision
+    /// 046); `None` without torrent support. It exists once something was downloaded.
+    pub fn downloads_dir(&self) -> Option<PathBuf> {
+        self.handle.download_folder()
     }
 
     /// The app's own settings file, next to the engine's `data.db` (preferences decision,

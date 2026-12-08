@@ -9,7 +9,8 @@ actions!(duckly, [FocusSearch, GoBack, Refresh, Quit]);
 /// The search shortcut as the top bar prints it.
 pub fn search_hint() -> &'static str {
     if cfg!(target_os = "macos") {
-        "⌘K"
+        // The space keeps the ⌘ glyph (from a fallback font) off the K.
+        "⌘ K"
     } else {
         "Ctrl K"
     }

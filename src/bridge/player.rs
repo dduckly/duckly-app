@@ -142,7 +142,22 @@ pub fn plan(
     extras: &Extras,
 ) -> Result<LaunchPlan, String> {
     check_scheme(url)?;
-    let link = url.as_str().to_owned();
+    Ok(launch(player, url.as_str().to_owned(), headers, extras))
+}
+
+/// The process that plays a downloaded file in `player` (decision 011). The path is
+/// exactly one argument, after `--` for mpv, like a link.
+pub fn plan_file(player: &Player, file: &Path, extras: &Extras) -> LaunchPlan {
+    launch(player, file.to_string_lossy().into_owned(), &[], extras)
+}
+
+/// The process for a link or a file that passed its checks.
+fn launch(
+    player: &Player,
+    link: String,
+    headers: &[(String, String)],
+    extras: &Extras,
+) -> LaunchPlan {
     let dropped = |name: &str| {
         (!headers.is_empty()).then(|| {
             format!(
@@ -152,7 +167,7 @@ pub fn plan(
             )
         })
     };
-    Ok(match player {
+    match player {
         Player::Iina => LaunchPlan {
             program: "open".to_owned(),
             args: vec!["-a".to_owned(), "IINA".to_owned(), link],
@@ -206,7 +221,26 @@ pub fn plan(
                 subtitles: 0,
             }
         }
-    })
+    }
+}
+
+/// Plays a downloaded file (a finished torrent) in the player Settings pick. The caller
+/// found the file inside the engine's download folder.
+pub fn play_file(file: &Path, settings: &AppSettings) -> Result<String, String> {
+    let (player, note) = prefer(&detect(), false, settings.player);
+    let scale = settings.subtitle_size.scale();
+    let extras = Extras {
+        sub_scale: ((scale - 1.0).abs() > f32::EPSILON).then_some(scale),
+        ..Extras::default()
+    };
+    let launch = plan_file(&player, file, &extras);
+    run(&launch)?;
+    let opened = format!("Opened in {}.", launch.name);
+    Ok([Some(opened), note]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" "))
 }
 
 /// The process that opens `url` in the browser (`Playback::External`).
@@ -498,6 +532,15 @@ mod tests {
             headers: vec![("Referer".to_owned(), "https://site.test/".to_owned())],
         };
         assert_eq!(target_link(&direct).unwrap().1.len(), 1);
+    }
+
+    #[test]
+    fn a_file_is_one_argument_after_the_options() {
+        let file = PathBuf::from("/data/torrents/Film -- Cut.mkv");
+        let launch = plan_file(&Player::Mpv(PathBuf::from("/bin/mpv")), &file, &Extras::default());
+        assert_eq!(launch.args, ["--", "/data/torrents/Film -- Cut.mkv"]);
+        let launch = plan_file(&Player::Iina, &file, &Extras::default());
+        assert_eq!(launch.args.last().map(String::as_str), Some("/data/torrents/Film -- Cut.mkv"));
     }
 
     #[test]

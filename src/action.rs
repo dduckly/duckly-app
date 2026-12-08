@@ -80,6 +80,8 @@ pub enum DownloadAction {
     },
     /// Delete a download and its files.
     Remove(String),
+    /// Play the video of a finished download; carries the torrent's name.
+    Play(String),
     /// Show the downloads folder in the file manager.
     OpenFolder,
 }

@@ -225,6 +225,16 @@ fn download_row(
     } else {
         let keep_label = if row.kept { "Kept" } else { "Keep" };
         let mut actions = div().flex().items_center().gap_4();
+        if row.can_play {
+            actions = actions.child(
+                button(("play", index), "Play", Kind::Primary)
+                    .h(px(28.))
+                    .text_size(px(12.))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.send(Msg::Play(index), cx)
+                    })),
+            );
+        }
         if row.can_resume {
             actions = actions.child(
                 button(("resume", index), "Continue download", Kind::Primary)

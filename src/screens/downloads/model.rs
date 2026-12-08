@@ -44,6 +44,10 @@ pub struct DownloadRow {
     pub watching: bool,
     /// Stopped before the end: "Continue download" can finish it.
     pub can_resume: bool,
+    /// Finished, with a name to find its file by: "Play" opens it.
+    pub can_play: bool,
+    /// The torrent's name: its file or folder in the download folder.
+    name: Option<String>,
 }
 
 /// User input and answers on the Downloads screen.
@@ -55,6 +59,8 @@ pub enum Msg {
     ToggleKeep(usize),
     /// "Continue download" of a stopped row: keep it and finish it in the background.
     Resume(usize),
+    /// "Play" of a finished row.
+    Play(usize),
     /// "Share" / "Stop sharing" of a row.
     ToggleSeed(usize),
     /// "Delete" of a row: asks first.
@@ -134,6 +140,13 @@ impl DownloadsModel {
                 }),
                 _ => Action::None,
             },
+            Msg::Play(index) => match self.rows.get(index) {
+                Some(row) if row.can_play => row
+                    .name
+                    .clone()
+                    .map_or(Action::None, |name| Action::Download(DownloadAction::Play(name))),
+                _ => Action::None,
+            },
             Msg::ToggleSeed(index) => match self.rows.get(index) {
                 Some(row) if row.can_seed => Action::Download(DownloadAction::Seed {
                     id: row.id.clone(),
@@ -194,6 +207,8 @@ fn row(item: &DownloadInfo) -> DownloadRow {
         seeding: item.seeding,
         can_seed: item.kept && item.complete,
         watching: item.watching,
+        can_play: item.complete && name.is_some(),
+        name: name.map(str::to_owned),
         can_resume: !item.complete && !moving(item) && (item.paused || item.activity.error.is_some()),
     }
 }
@@ -367,6 +382,17 @@ mod tests {
             })
         );
         assert_eq!(model.update(Msg::Resume(1)), Action::None);
+    }
+
+    #[test]
+    fn a_finished_download_plays_by_its_name() {
+        let mut model = loaded(vec![item("a", 1000, true), item("b", 10, false)]);
+        assert_eq!(
+            model.update(Msg::Play(0)),
+            Action::Download(DownloadAction::Play("Film.2020.1080p.mkv".to_owned()))
+        );
+        assert!(!model.rows()[1].can_play);
+        assert_eq!(model.update(Msg::Play(1)), Action::None);
     }
 
     #[test]

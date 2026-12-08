@@ -589,6 +589,15 @@ impl Root {
                 let pending = bridge.set_seeding(id, on);
                 self.after_download(pending, cx);
             }
+            DownloadAction::Play(name) => {
+                match bridge
+                    .download_file(&name)
+                    .and_then(|file| player::play_file(&file, &self.app_settings))
+                {
+                    Ok(text) => self.toast(Toast::new(Severity::Info, text), cx),
+                    Err(error) => self.toast(Toast::new(Severity::Error, error), cx),
+                }
+            }
             DownloadAction::Remove(id) => {
                 let pending = bridge.remove_download(id);
                 self.after_download(pending, cx);

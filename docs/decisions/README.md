@@ -13,5 +13,6 @@ Engine decisions live in `engine/docs/decisions/`.
 - [008: Following mpv for Continue watching](008-mpv-progress.md)
 - [009: A Downloads screen](009-downloads-screen.md)
 - [010: The app's own settings](010-app-settings.md)
+- [011: Playing a finished download](011-play-downloads.md)
 
 Review of the app against the spec: [`../review.md`](../review.md).

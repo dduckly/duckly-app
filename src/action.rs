@@ -43,6 +43,8 @@ pub enum Action {
         /// The video it plays.
         video: VideoRef,
     },
+    /// Something on the Downloads screen.
+    Download(DownloadAction),
     /// Open a web page in the browser (an addon's settings page). The address may carry
     /// an addon's token: it is never logged or shown.
     OpenLink(Url),
@@ -54,4 +56,27 @@ pub enum Action {
     Explain,
     /// Send a command to the engine.
     Dispatch(Command),
+}
+
+/// What the Downloads screen asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadAction {
+    /// Keep a download after watching, or give it back to the cache.
+    Keep {
+        /// Download id.
+        id: String,
+        /// Keep it.
+        keep: bool,
+    },
+    /// Share a kept download with other peers, or stop.
+    Seed {
+        /// Download id.
+        id: String,
+        /// Share it.
+        on: bool,
+    },
+    /// Delete a download and its files.
+    Remove(String),
+    /// Show the downloads folder in the file manager.
+    OpenFolder,
 }

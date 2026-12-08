@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::{MediaRef, QueryId, StreamId, Url, VideoRef};
+use duckly::model::{DownloadInfo, MediaRef, QueryId, StreamId, Url, VideoRef};
 use duckly::protocol::{Command, Event, InstallPreview, View};
 use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
@@ -21,6 +21,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 /// How long closing the app waits for the engine to stop.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
+/// How often the open Downloads screen asks the engine for a fresh list. The engine has
+/// no live view of downloads, only a snapshot.
+const DOWNLOADS_EVERY: Duration = Duration::from_secs(2);
 
 /// The engine could not be started.
 #[derive(Debug)]
@@ -53,6 +57,8 @@ pub struct Bridge {
     runtime: Runtime,
     engine: Option<Engine>,
     handle: EngineHandle,
+    /// Where `data.db` lives; `None` keeps everything in memory.
+    data_dir: Option<PathBuf>,
 }
 
 impl Bridge {
@@ -65,7 +71,7 @@ impl Bridge {
             .build()
             .map_err(BridgeError::Runtime)?;
         let options = Options {
-            data_dir,
+            data_dir: data_dir.clone(),
             ..Options::default()
         };
         let engine = runtime
@@ -76,6 +82,7 @@ impl Bridge {
             runtime,
             engine: Some(engine),
             handle,
+            data_dir,
         })
     }
 
@@ -202,6 +209,77 @@ impl Bridge {
         })
     }
 
+    /// Downloaded files (torrents), refreshed every two seconds while the feed lives.
+    /// Dropping the feed stops asking.
+    pub fn downloads(&self) -> DownloadsFeed {
+        let handle = self.handle.clone();
+        let (tx, rx) = watch::channel(None);
+        self.runtime.spawn(async move {
+            loop {
+                let list = handle.downloads().await;
+                if tx.send(Some(Arc::new(list))).is_err() {
+                    return;
+                }
+                tokio::select! {
+                    () = tx.closed() => return,
+                    () = tokio::time::sleep(DOWNLOADS_EVERY) => {}
+                }
+            }
+        });
+        DownloadsFeed { rx }
+    }
+
+    /// The folder torrents are downloaded to: the engine's default, `<data dir>/torrents`,
+    /// or `duckly-torrents` in the temporary folder when data stays in memory. It exists
+    /// once something was downloaded.
+    pub fn downloads_dir(&self) -> PathBuf {
+        match &self.data_dir {
+            Some(dir) => dir.join("torrents"),
+            None => std::env::temp_dir().join("duckly-torrents"),
+        }
+    }
+
+    /// Keeps a download after watching, or gives it back to the cache.
+    pub fn set_keep(
+        &self,
+        id: String,
+        keep: bool,
+    ) -> impl Future<Output = Result<(), String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            handle
+                .set_keep(&id, keep)
+                .await
+                .map_err(|error| error.message)
+        })
+    }
+
+    /// Shares a kept download with other peers, or stops sharing it.
+    pub fn set_seeding(
+        &self,
+        id: String,
+        on: bool,
+    ) -> impl Future<Output = Result<(), String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            handle
+                .set_seeding(&id, on)
+                .await
+                .map_err(|error| error.message)
+        })
+    }
+
+    /// Deletes a download and its files now.
+    pub fn remove_download(&self, id: String) -> impl Future<Output = Result<(), String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            handle
+                .remove_download(&id)
+                .await
+                .map_err(|error| error.message)
+        })
+    }
+
     /// Sends a command to the engine.
     pub fn dispatch(&self, command: Command) -> impl Future<Output = Result<(), String>> + 'static {
         let handle = self.handle.clone();
@@ -306,6 +384,23 @@ impl Explainer {
             answer
                 .await
                 .unwrap_or_else(|_| "This list is closed.".to_owned())
+        }
+    }
+}
+
+/// Snapshots of the downloads list for the UI. Dropping it stops the polling.
+pub struct DownloadsFeed {
+    rx: watch::Receiver<Option<Arc<Vec<DownloadInfo>>>>,
+}
+
+impl DownloadsFeed {
+    /// Waits for the next list. `None` once the engine has stopped.
+    pub async fn next(&mut self) -> Option<Arc<Vec<DownloadInfo>>> {
+        loop {
+            self.rx.changed().await.ok()?;
+            if let Some(list) = self.rx.borrow_and_update().clone() {
+                return Some(list);
+            }
         }
     }
 }

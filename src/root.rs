@@ -13,7 +13,7 @@ use gpui::{
     WindowControlArea, div, prelude::*, px,
 };
 
-use crate::action::Action;
+use crate::action::{Action, DownloadAction};
 use crate::bridge::player;
 use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
@@ -22,6 +22,7 @@ use crate::navigator::{Navigator, Route};
 use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
+use crate::screens::downloads::DownloadsScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
 use crate::screens::search::SearchScreen;
@@ -86,6 +87,9 @@ pub struct Root {
     search: Entity<SearchScreen>,
     library: Entity<LibraryScreen>,
     settings: Entity<SettingsScreen>,
+    downloads: Entity<DownloadsScreen>,
+    /// Polls the downloads list while the Downloads screen is open.
+    downloads_feed: Option<Task<()>>,
     /// Notices in the corner.
     toasts: ToastQueue,
     /// The live search. Replacing or dropping it cancels the engine query.
@@ -131,6 +135,18 @@ impl Root {
             .subscribe(&library, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
+        let downloads = cx.new(|_| DownloadsScreen::default());
+        let downloads_subscription = cx
+            .subscribe(&downloads, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
+        match &bridge {
+            Some(bridge) => {
+                let folder = bridge.downloads_dir().to_string_lossy().into_owned();
+                downloads.update(cx, |screen, _cx| screen.set_folder(folder));
+            }
+            None => downloads.update(cx, |screen, _cx| screen.set_offline()),
+        }
         let settings = cx.new(|_| SettingsScreen::default());
         let settings_subscription = cx
             .subscribe(&settings, |this: &mut Self, _screen, action: &Action, cx| {
@@ -177,6 +193,8 @@ impl Root {
             search,
             library,
             settings,
+            downloads,
+            downloads_feed: None,
             search_feed: None,
             toasts: ToastQueue::default(),
             detail: None,
@@ -189,6 +207,7 @@ impl Root {
                 search_subscription,
                 library_subscription,
                 settings_subscription,
+                downloads_subscription,
                 posters_subscription,
             ],
         };
@@ -288,6 +307,7 @@ impl Root {
                 self.search(text, cx);
             }
             Action::Explain => self.explain(cx),
+            Action::Download(action) => self.download_action(action, cx),
             Action::OpenLink(url) => {
                 // The address may hold an addon's token: only the error is shown.
                 if let Err(error) = player::open_link(&url) {
@@ -478,6 +498,82 @@ impl Root {
                 self.streams = None;
             }
         }
+        // The downloads list is polled only while it is on screen.
+        if self.nav.current() == &Route::Downloads {
+            self.ensure_downloads_feed(cx);
+        } else {
+            self.downloads_feed = None;
+        }
+    }
+
+    fn ensure_downloads_feed(&mut self, cx: &mut Context<Self>) {
+        if self.downloads_feed.is_some() {
+            return;
+        }
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        let mut feed = bridge.downloads();
+        self.downloads_feed = Some(cx.spawn(async move |this, cx| {
+            while let Some(list) = feed.next().await {
+                let applied = this.update(cx, |root, cx| {
+                    root.downloads
+                        .update(cx, |screen, cx| screen.apply(&list, cx));
+                });
+                if applied.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Keep, Share, Delete and "Show in Finder" on the Downloads screen.
+    fn download_action(&mut self, action: DownloadAction, cx: &mut Context<Self>) {
+        let Some(bridge) = &self.bridge else {
+            let reason = "Downloads need the engine; there are none in demo mode.".to_owned();
+            self.toast(Toast::new(Severity::Warning, reason), cx);
+            return;
+        };
+        match action {
+            DownloadAction::OpenFolder => {
+                if let Err(error) = player::open_folder(&bridge.downloads_dir()) {
+                    self.toast(Toast::new(Severity::Warning, error), cx);
+                }
+            }
+            DownloadAction::Keep { id, keep } => {
+                let pending = bridge.set_keep(id, keep);
+                self.after_download(pending, cx);
+            }
+            DownloadAction::Seed { id, on } => {
+                let pending = bridge.set_seeding(id, on);
+                self.after_download(pending, cx);
+            }
+            DownloadAction::Remove(id) => {
+                let pending = bridge.remove_download(id);
+                self.after_download(pending, cx);
+            }
+        }
+    }
+
+    /// Waits for a downloads command, shows its error, and asks for a fresh list at once.
+    fn after_download(
+        &mut self,
+        pending: impl std::future::Future<Output = Result<(), String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = pending.await;
+            let _ = this.update(cx, |root, cx| {
+                if let Err(error) = result {
+                    root.toast(Toast::new(Severity::Error, error), cx);
+                }
+                if root.nav.current() == &Route::Downloads {
+                    root.downloads_feed = None;
+                    root.ensure_downloads_feed(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn ensure_detail(&mut self, media: MediaRef, cx: &mut Context<Self>) {
@@ -614,6 +710,11 @@ impl Root {
                 }
                 return;
             }
+            Route::Downloads => {
+                self.downloads_feed = None;
+                self.ensure_downloads_feed(cx);
+                return;
+            }
             Route::Addons | Route::Library | Route::Settings => return,
             Route::Detail(_) => {
                 self.detail = None;
@@ -699,7 +800,10 @@ impl Root {
             .flex()
             .items_center()
             .gap_3()
-            .w(px(460.))
+            // 460 px as designed, narrower when the window is small.
+            .flex_1()
+            .min_w(px(180.))
+            .max_w(px(460.))
             .h(px(40.))
             .px_4()
             .rounded_full()
@@ -738,11 +842,20 @@ impl Root {
             .window_control_area(WindowControlArea::Drag)
             .child(logo())
             .child(nav)
-            .child(div().flex().flex_1().justify_center().child(search_box))
             .child(
                 div()
                     .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .justify_center()
+                    .child(search_box),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_7()
                     .h_full()
+                    .child(self.nav_item(Route::Downloads, &active, cx))
                     .child(self.nav_item(Route::Settings, &active, cx)),
             )
     }
@@ -754,6 +867,7 @@ impl Root {
             Route::Library => screen(&self.library),
             Route::Addons => screen(&self.addons),
             Route::Settings => screen(&self.settings),
+            Route::Downloads => screen(&self.downloads),
             Route::Detail(_) => {
                 let Some(slot) = &self.detail else {
                     return div().into_any_element();

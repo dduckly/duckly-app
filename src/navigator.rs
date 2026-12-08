@@ -13,6 +13,8 @@ pub enum Route {
     Library,
     /// Installed addons.
     Addons,
+    /// Torrents the engine downloaded to play them.
+    Downloads,
     /// Preferences (a layout only for now: the app writes nothing to disk, spec 10).
     Settings,
     /// Details of one title, with the streams of the chosen video beside them.
@@ -32,6 +34,7 @@ impl Route {
             Self::Search => "Search",
             Self::Library => "Library",
             Self::Addons => "Addons",
+            Self::Downloads => "Downloads",
             Self::Settings => "Settings",
             Self::Detail(_) => "Details",
         }

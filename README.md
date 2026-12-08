@@ -45,7 +45,7 @@ src/
 │  └─ player.rs       IINA / mpv / system default; pure argument builder + launcher
 ├─ screens/<name>/    model.rs (pure: apply(view), update(msg) -> Action) + view.rs (GPUI)
 │  home, search, detail, streams (the panel on a detail), addons;
-│  library and settings (layouts only, view.rs)
+│  library (continue watching), downloads, settings (layout only)
 ├─ widgets/           buttons and pills, posters, layout, status list, notice, icon, text input
 ├─ assets.rs          bundled SVG icons and fonts (Instrument Sans, JetBrains Mono; SIL OFL)
 └─ demo.rs            synthetic views for --demo

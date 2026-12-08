@@ -195,6 +195,21 @@ pub fn open_link(url: &Url) -> Result<(), String> {
     run(&browser_plan(url)?)
 }
 
+/// Shows a folder in Finder, Explorer or the desktop's file manager.
+pub fn open_folder(path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err("Nothing has been downloaded yet, so there is no folder to show.".to_owned());
+    }
+    let (program, args) = system_open(path.to_string_lossy().into_owned());
+    run(&LaunchPlan {
+        program,
+        args,
+        name: "the file manager",
+        warning: None,
+        subtitles: 0,
+    })
+}
+
 /// The system's "open this link" program, without a shell.
 fn system_open(link: String) -> (String, Vec<String>) {
     let program = if cfg!(target_os = "macos") {
@@ -265,10 +280,7 @@ fn run(launch: &LaunchPlan) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("could not start {}: {error}", launch.name))?;
-    tracing::info!(
-        player = launch.name,
-        "handed a stream to an external player"
-    );
+    tracing::info!(program = launch.name, "started an external program");
     std::thread::spawn(move || {
         let _ = child.wait();
     });

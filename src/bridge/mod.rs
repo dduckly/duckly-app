@@ -3,6 +3,7 @@
 //! GPUI and tokio are two executors. The engine lives on a tokio runtime owned here; the
 //! UI only ever sees [`ViewFeed`]s, which can be awaited from a GPUI task.
 
+pub mod mpv;
 pub mod player;
 
 use std::fmt;
@@ -101,6 +102,13 @@ impl Bridge {
     /// Started, unfinished videos, most recent first (engine decision 043).
     pub fn continue_watching(&self) -> ViewFeed {
         self.watch(|handle| handle.continue_watching())
+    }
+
+    /// Follows mpv over its control socket and reports progress to the engine until mpv
+    /// quits (decision 008). Runs on the engine's runtime; nothing to wait for.
+    pub fn follow_player(&self, socket: PathBuf) {
+        let handle = self.handle.clone();
+        self.runtime.spawn(mpv::follow(socket, handle));
     }
 
     /// Details of one title.

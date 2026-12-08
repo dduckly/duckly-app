@@ -18,7 +18,7 @@ duckly = { path = "../engine/crates/duckly" }
 gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.26.2" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.26.2", features = ["font-kit", "wayland", "x11"] }
 # Only in src/bridge/: the engine runs on tokio (spec section 3.2, decision 003).
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util"] }
 # Platform data folder for data.db.
 directories = "6"
 tracing = "0.1"

@@ -41,6 +41,31 @@ pub struct Extras {
     pub subtitles: Vec<Url>,
     /// Where to start, when the video was watched before.
     pub start_at: Option<Duration>,
+    /// Control socket mpv opens, so the app can follow its progress (decision 008).
+    pub ipc: Option<PathBuf>,
+}
+
+/// A stream handed to a player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// For the user: where it went, plus a warning when something could not be honoured.
+    pub text: String,
+    /// The control socket of the player, when its progress can be followed.
+    pub progress: Option<PathBuf>,
+}
+
+/// A fresh control-socket path for one mpv run, in the temporary folder. mpv creates the
+/// socket and removes it when it quits (`bridge::mpv::follow` removes it too). `None`
+/// where mpv's control socket is not a Unix socket.
+pub fn socket_path() -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static RUN: AtomicU32 = AtomicU32::new(0);
+    if !cfg!(unix) {
+        return None;
+    }
+    let run = RUN.fetch_add(1, Ordering::Relaxed);
+    let name = format!("duckly-mpv-{}-{run}.sock", std::process::id());
+    Some(std::env::temp_dir().join(name))
 }
 
 /// A process to start.
@@ -124,6 +149,9 @@ pub fn plan(
             if let Some(start) = extras.start_at {
                 args.push(format!("--start=+{}", start.as_secs()));
             }
+            if let Some(socket) = &extras.ipc {
+                args.push(format!("--input-ipc-server={}", socket.to_string_lossy()));
+            }
             // Everything after `--` is a file or URL, never an option.
             args.push("--".to_owned());
             args.push(link);
@@ -179,17 +207,23 @@ fn system_open(link: String) -> (String, Vec<String>) {
     (program.to_owned(), vec![link])
 }
 
-/// Hands what the engine prepared to a player or the browser. Returns the text for the
-/// user: where it went, plus a warning when something could not be honoured.
-pub fn start(playback: &Playback) -> Result<String, String> {
+/// Hands what the engine prepared to a player or the browser: where it went, and for mpv
+/// the control socket to follow its progress.
+pub fn start(playback: &Playback) -> Result<Started, String> {
+    let mut progress = None;
     let launch = match playback {
         Playback::Play(handle) => match &handle.target {
             PlayTarget::Direct { url, headers } => {
                 let player = choose(&detect(), !headers.is_empty());
+                // Only mpv tells where it is; IINA and others play without progress.
+                if matches!(player, Player::Mpv(_)) {
+                    progress = socket_path();
+                }
                 let extras = Extras {
                     title: (!handle.title.is_empty()).then(|| handle.title.clone()),
                     subtitles: handle.subtitles.iter().map(|sub| sub.url.clone()).collect(),
                     start_at: handle.start_at,
+                    ipc: progress.clone(),
                 };
                 plan(&player, url, headers, &extras)?
             }
@@ -206,10 +240,11 @@ pub fn start(playback: &Playback) -> Result<String, String> {
         1 => format!("Opened in {} with 1 subtitle track.", launch.name),
         n => format!("Opened in {} with {n} subtitle tracks.", launch.name),
     };
-    Ok(match launch.warning {
+    let text = match launch.warning {
         Some(warning) => format!("{opened} {warning}"),
         None => opened,
-    })
+    };
+    Ok(Started { text, progress })
 }
 
 /// Starts the process and reaps it in the background, so no zombie is left behind.
@@ -360,6 +395,7 @@ mod tests {
             title: Some("Film".to_owned()),
             subtitles: vec![url("https://subs.test/en.srt"), url("file:///etc/passwd")],
             start_at: Some(Duration::from_secs(95)),
+            ipc: Some(PathBuf::from("/tmp/duckly-mpv-1-0.sock")),
         };
         let plan = plan(
             &Player::Mpv(PathBuf::from("/bin/mpv")),
@@ -374,6 +410,7 @@ mod tests {
                 "--force-media-title=Film".to_owned(),
                 "--sub-files-append=https://subs.test/en.srt".to_owned(),
                 "--start=+95".to_owned(),
+                "--input-ipc-server=/tmp/duckly-mpv-1-0.sock".to_owned(),
                 "--".to_owned(),
                 "https://a.test/v.mp4".to_owned(),
             ]
@@ -382,11 +419,21 @@ mod tests {
     }
 
     #[test]
+    fn every_mpv_run_gets_its_own_socket() {
+        if cfg!(unix) {
+            assert_ne!(socket_path(), socket_path());
+        } else {
+            assert_eq!(socket_path(), None);
+        }
+    }
+
+    #[test]
     fn other_players_get_only_the_address() {
         let extras = Extras {
             title: Some("Film".to_owned()),
             subtitles: vec![url("https://subs.test/en.srt")],
             start_at: Some(Duration::from_secs(95)),
+            ipc: None,
         };
         let plan = plan(&Player::Iina, &url("https://a.test/v.mp4"), &[], &extras).unwrap();
         assert_eq!(plan.args.len(), 3);

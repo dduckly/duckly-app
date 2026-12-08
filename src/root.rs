@@ -578,8 +578,19 @@ impl Root {
             return;
         };
         let pending = bridge.prepare(stream, video);
-        cx.spawn(async move |_this, cx| {
-            let result = pending.await.and_then(|playback| player::start(&playback));
+        cx.spawn(async move |this, cx| {
+            let started = pending.await.and_then(|playback| player::start(&playback));
+            let result = started.map(|started| {
+                // mpv tells where it is; the engine saves it for Continue watching.
+                if let Some(socket) = started.progress {
+                    let _ = this.update(cx, |root, _cx| {
+                        if let Some(bridge) = &root.bridge {
+                            bridge.follow_player(socket);
+                        }
+                    });
+                }
+                started.text
+            });
             let _ = screen.update(cx, |screen, cx| screen.played(result, cx));
         })
         .detach();

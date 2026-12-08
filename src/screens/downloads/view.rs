@@ -154,7 +154,7 @@ fn empty() -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Nothing downloaded"),
         )
-        .child(div().max_w(px(600.)).text_color(theme::muted()).child(
+        .child(div().max_w(px(600.)).text_center().text_color(theme::muted()).child(
             "Torrent streams are downloaded while they play. Unless you keep one, it \
                  is removed again after watching to free the space.",
         ))

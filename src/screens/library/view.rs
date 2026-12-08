@@ -116,7 +116,7 @@ impl LibraryScreen {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(headline),
             )
-            .child(div().max_w(px(560.)).text_color(theme::muted()).child(text))
+            .child(div().max_w(px(560.)).text_center().text_color(theme::muted()).child(text))
             .child(button("library-home", "Browse Home", Kind::Ghost).on_click(
                 cx.listener(|_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Home))),
             ))

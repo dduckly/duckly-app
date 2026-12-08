@@ -434,6 +434,7 @@ mod tests {
             }],
             also_from: vec![ProviderId::new("q")],
             unsupported,
+            can_keep: false,
         }
     }
 

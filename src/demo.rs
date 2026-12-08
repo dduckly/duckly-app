@@ -194,6 +194,7 @@ fn demo_stream(
         }],
         also_from: Vec::new(),
         unsupported,
+        can_keep: false,
     })
 }
 

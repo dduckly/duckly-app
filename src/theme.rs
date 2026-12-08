@@ -133,6 +133,11 @@ pub fn accent_line() -> Rgba {
     rgba(0xeeb1548c)
 }
 
+/// Selected text in a field: the accent, translucent.
+pub fn selection() -> Rgba {
+    rgba(0xeeb15459)
+}
+
 /// Text and icons drawn on the accent. `oklch(0.20 0.03 70)`.
 pub fn ink() -> Rgba {
     rgb(0x1f1306)

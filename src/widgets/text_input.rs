@@ -1,9 +1,15 @@
-//! A one-line text field. Enough for URLs: typing, paste, arrows, Home/End, Backspace,
-//! Delete, Enter. No selection and no IME composition yet.
+//! A one-line text field. Enough for URLs and search: typing, paste, arrows, Home/End,
+//! Backspace, Delete, Enter, and selection with the mouse (drag, double click for a word,
+//! triple click for all, Shift+click) or the keyboard (Shift+arrows, Cmd/Ctrl+A), with
+//! copy and cut. No IME composition yet.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
-    Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, div,
-    prelude::*, px,
+    Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, TextRun, Window,
+    canvas, div, font, prelude::*, px,
 };
 
 use crate::theme;
@@ -28,6 +34,10 @@ pub struct TextInput {
     bare: bool,
     /// Text in the monospace font (manifest URLs).
     mono: bool,
+    /// A mouse drag is selecting.
+    selecting: bool,
+    /// Where the text was drawn last, to turn a mouse position into a text index.
+    text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -41,6 +51,8 @@ impl TextInput {
             placeholder: placeholder.into(),
             bare: false,
             mono: false,
+            selecting: false,
+            text_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -97,6 +109,16 @@ impl TextInput {
         let word =
             keystroke.modifiers.alt || (keystroke.modifiers.control && !cfg!(target_os = "macos"));
         let line = keystroke.modifiers.platform;
+        let shift = keystroke.modifiers.shift;
+        // A cursor motion; with Shift it selects what it passes over.
+        let motion = |buffer: &mut TextBuffer, step: fn(&mut TextBuffer)| {
+            if shift {
+                buffer.extend(step);
+            } else {
+                step(buffer);
+            }
+            false
+        };
         let changed = match keystroke.key.as_str() {
             "enter" => {
                 cx.emit(InputEvent::Submit);
@@ -111,38 +133,31 @@ impl TextInput {
             "backspace" if word => self.buffer.delete_word_back(),
             "backspace" => self.buffer.backspace(),
             "delete" => self.buffer.delete(),
-            "left" if line => {
-                self.buffer.home();
+            "left" if line => motion(&mut self.buffer, TextBuffer::home),
+            "right" if line => motion(&mut self.buffer, TextBuffer::end),
+            "left" if word => motion(&mut self.buffer, TextBuffer::word_left),
+            "right" if word => motion(&mut self.buffer, TextBuffer::word_right),
+            "left" => motion(&mut self.buffer, TextBuffer::left),
+            "right" => motion(&mut self.buffer, TextBuffer::right),
+            "home" | "up" => motion(&mut self.buffer, TextBuffer::home),
+            "end" | "down" => motion(&mut self.buffer, TextBuffer::end),
+            "a" if command => {
+                self.buffer.select_all();
                 false
             }
-            "right" if line => {
-                self.buffer.end();
+            "c" if command => {
+                if let Some(text) = self.buffer.selected_text() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                }
                 false
             }
-            "left" if word => {
-                self.buffer.word_left();
-                false
-            }
-            "right" if word => {
-                self.buffer.word_right();
-                false
-            }
-            "left" => {
-                self.buffer.left();
-                false
-            }
-            "right" => {
-                self.buffer.right();
-                false
-            }
-            "home" | "up" => {
-                self.buffer.home();
-                false
-            }
-            "end" | "down" => {
-                self.buffer.end();
-                false
-            }
+            "x" if command => match self.buffer.selected_text() {
+                Some(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                    self.buffer.delete_selection()
+                }
+                None => false,
+            },
             "v" if command => {
                 let pasted = cx.read_from_clipboard().and_then(|item| item.text());
                 pasted.is_some_and(|text| self.buffer.insert(&text))
@@ -160,12 +175,78 @@ impl TextInput {
         cx.stop_propagation();
         cx.notify();
     }
+
+    /// The text index under a mouse position, from the text as it was drawn last.
+    fn index_at(&self, position: Point<Pixels>, window: &Window) -> usize {
+        let Some(bounds) = self.text_bounds.get() else {
+            return self.buffer.text().len();
+        };
+        let text = self.buffer.text();
+        if text.is_empty() || position.x <= bounds.left() {
+            return 0;
+        }
+        let (family, size) = self.font();
+        let run = TextRun {
+            len: text.len(),
+            font: font(family),
+            ..TextRun::default()
+        };
+        let line =
+            window
+                .text_system()
+                .shape_line(SharedString::from(text.to_owned()), px(size), &[run], None);
+        line.closest_index_for_x(position.x - bounds.left())
+    }
+
+    /// The font family and size the text is drawn in.
+    fn font(&self) -> (&'static str, f32) {
+        if self.mono {
+            (theme::MONO, 12.)
+        } else {
+            (theme::SANS, 14.)
+        }
+    }
+
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        let index = self.index_at(event.position, window);
+        match event.click_count {
+            2 => self.buffer.select_word_at(index),
+            3.. => self.buffer.select_all(),
+            _ if event.modifiers.shift => self.buffer.select_to(index),
+            _ => self.buffer.move_to(index),
+        }
+        self.selecting = true;
+        cx.notify();
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
+            self.selecting = false;
+            return;
+        }
+        let index = self.index_at(event.position, window);
+        self.buffer.select_to(index);
+        cx.notify();
+    }
+
+    fn on_mouse_up(&mut self, _event: &MouseUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.selecting = false;
+    }
 }
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
-        let (before, after) = self.buffer.split();
+        let parts = self.buffer.parts();
+        let caret = || {
+            div()
+                .w(px(2.))
+                .h(px(18.))
+                .flex_none()
+                .rounded_full()
+                .bg(theme::accent())
+        };
         let content = if self.buffer.is_empty() && !focused {
             div()
                 .text_color(theme::muted())
@@ -174,25 +255,34 @@ impl Render for TextInput {
             div()
                 .flex()
                 .items_center()
-                .child(before.to_owned())
-                .when(focused, |line| {
+                .child(parts.before.to_owned())
+                .when(focused && !parts.cursor_at_end, |line| line.child(caret()))
+                .when(!parts.selected.is_empty(), |line| {
                     line.child(
                         div()
-                            .w(px(2.))
-                            .h(px(18.))
-                            .rounded_full()
-                            .bg(theme::accent()),
+                            .rounded(px(2.))
+                            .bg(theme::selection())
+                            .child(parts.selected.to_owned()),
                     )
                 })
-                .child(after.to_owned())
+                .when(focused && parts.cursor_at_end, |line| line.child(caret()))
+                .child(parts.after.to_owned())
         };
+        let bounds = self.text_bounds.clone();
+        // Remembers where the text is drawn, for clicks and drags.
+        let measure = canvas(
+            move |area, _window, _cx| bounds.set(Some(area)),
+            |_area, (), _window, _cx| {},
+        )
+        .absolute()
+        .size_full();
+        let (_, size) = self.font();
         let field = div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, window, cx| this.focus.focus(window, cx)),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .flex()
             .items_center()
             .flex_1()
@@ -201,10 +291,8 @@ impl Render for TextInput {
             .overflow_hidden()
             .whitespace_nowrap()
             .gap_2()
-            .when(self.mono, |field| {
-                field.font_family(theme::MONO).text_size(px(12.))
-            })
-            .when(!self.mono, |field| field.text_size(px(14.)));
+            .text_size(px(size))
+            .when(self.mono, |field| field.font_family(theme::MONO));
         let field = if self.bare {
             field
         } else {
@@ -221,7 +309,15 @@ impl Render for TextInput {
                 })
         };
         field
-            .child(div().flex_1().min_w_0().overflow_hidden().child(content))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(measure)
+                    .child(content),
+            )
             .children((!self.buffer.is_empty()).then(|| {
                 div()
                     .id("clear")

@@ -26,6 +26,14 @@ const FILES: &[(&str, &[u8])] = &[
         "icons/spinner.svg",
         include_bytes!("../assets/icons/spinner.svg"),
     ),
+    (
+        "icons/downloads.svg",
+        include_bytes!("../assets/icons/downloads.svg"),
+    ),
+    (
+        "icons/settings.svg",
+        include_bytes!("../assets/icons/settings.svg"),
+    ),
 ];
 
 /// The fonts of the design (`theme::SANS`, `theme::MONO`), both under the SIL Open Font

@@ -21,6 +21,10 @@ pub enum Icon {
     Spinner,
     /// A cross.
     Close,
+    /// An arrow into a tray.
+    Downloads,
+    /// A gear.
+    Settings,
 }
 
 impl Icon {
@@ -31,6 +35,8 @@ impl Icon {
             Self::Play => "icons/play.svg",
             Self::Spinner => "icons/spinner.svg",
             Self::Close => "icons/close.svg",
+            Self::Downloads => "icons/downloads.svg",
+            Self::Settings => "icons/settings.svg",
         }
     }
 }

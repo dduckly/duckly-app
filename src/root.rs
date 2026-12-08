@@ -781,8 +781,43 @@ impl Root {
             .on_click(cx.listener(move |this, _event, _window, cx| this.go(route.clone(), cx)))
     }
 
+    /// A round icon button of the top bar (Downloads, Settings), lit when it is where the
+    /// user is.
+    fn icon_item(
+        &self,
+        route: Route,
+        glyph: Icon,
+        active: &Route,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = &route == active;
+        div()
+            .id(route.title())
+            .size(px(40.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .when(selected, |item| item.bg(theme::surface_hi()))
+            .when(!selected, |item| {
+                item.hover(|style| style.bg(theme::surface()))
+            })
+            .child(icon(
+                glyph,
+                20.,
+                if selected {
+                    theme::accent()
+                } else {
+                    theme::muted()
+                },
+            ))
+            .on_click(cx.listener(move |this, _event, _window, cx| this.go(route.clone(), cx)))
+    }
+
     /// The design's top bar: logo, Home / Library / Addons, the search field in the
-    /// middle and Settings on the right. On macOS the traffic lights sit at its left end.
+    /// middle and Downloads and Settings as icons on the right. On macOS the traffic lights sit at its left end.
     fn top_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let active = self.nav.active_root().clone();
         let (input, lit) = {
@@ -853,10 +888,11 @@ impl Root {
             .child(
                 div()
                     .flex()
-                    .gap_7()
-                    .h_full()
-                    .child(self.nav_item(Route::Downloads, &active, cx))
-                    .child(self.nav_item(Route::Settings, &active, cx)),
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(self.icon_item(Route::Downloads, Icon::Downloads, &active, cx))
+                    .child(self.icon_item(Route::Settings, Icon::Settings, &active, cx)),
             )
     }
 

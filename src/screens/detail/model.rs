@@ -69,8 +69,6 @@ pub enum State {
 pub enum Msg {
     /// A season chip was clicked.
     SelectSeason(u32),
-    /// The streams of a movie are wanted (shown as soon as its details are in).
-    MovieStreams,
     /// An episode of the selected season was clicked.
     OpenEpisode(usize),
     /// Scrolled near the bottom, or "Show more" clicked: draw more episodes.
@@ -260,9 +258,6 @@ impl DetailModel {
                 }
                 Action::None
             }
-            Msg::MovieStreams => self
-                .movie_streams()
-                .map_or(Action::None, |(video, title)| Action::ShowStreams { video, title }),
             Msg::OpenEpisode(index) => {
                 let State::Ready(details) = &self.state else {
                     return Action::None;
@@ -470,13 +465,9 @@ mod tests {
             outcomes: Vec::new(),
         });
         assert_eq!(
-            model.update(Msg::MovieStreams),
-            Action::ShowStreams {
-                video: VideoRef::new(ContentType::movie(), "m"),
-                title: "Film".to_owned(),
-            }
+            model.movie_streams(),
+            Some((VideoRef::new(ContentType::movie(), "m"), "Film".to_owned()))
         );
-        assert!(model.movie_streams().is_some());
     }
 
     #[test]
@@ -492,7 +483,6 @@ mod tests {
         let chosen = model.visible_episodes()[1].clone();
         assert!(model.is_selected(&chosen));
         assert_eq!(model.update(Msg::OpenEpisode(9)), Action::None);
-        assert_eq!(model.update(Msg::MovieStreams), Action::None);
         assert_eq!(model.movie_streams(), None);
     }
 

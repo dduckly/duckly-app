@@ -133,6 +133,8 @@ pub fn search(text: &str) -> SearchView {
                     poster: None,
                     year_text: Some((2008 + index * 2 % 17).to_string()),
                     provider: provider(),
+                    catalog_id: "demo".to_owned(),
+                    catalog_name: "Demo".to_owned(),
                     also_from: Vec::new(),
                 });
             }
@@ -305,6 +307,14 @@ pub fn addons() -> AddonsView {
                 latency: Duration::from_millis(millis),
                 last_failure: None,
             },
+            description: None,
+            logo: None,
+            resources: Vec::new(),
+            types: Vec::new(),
+            catalogs: Vec::new(),
+            configurable: false,
+            configuration_required: false,
+            configure_url: None,
         };
     AddonsView {
         providers: vec![

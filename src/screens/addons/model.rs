@@ -489,6 +489,14 @@ mod tests {
                 latency: Duration::from_millis(250),
                 last_failure: None,
             },
+            description: None,
+            logo: None,
+            resources: Vec::new(),
+            types: Vec::new(),
+            catalogs: Vec::new(),
+            configurable: false,
+            configuration_required: false,
+            configure_url: None,
         }
     }
 

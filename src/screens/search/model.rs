@@ -409,6 +409,8 @@ mod tests {
             poster: None,
             year_text: None,
             provider: ProviderId::new("p"),
+            catalog_id: "test".to_owned(),
+            catalog_name: "Test".to_owned(),
             also_from: Vec::new(),
         }
     }

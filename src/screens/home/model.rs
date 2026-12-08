@@ -259,6 +259,7 @@ impl HomeModel {
     }
 
     /// Rows in provider priority order.
+    #[cfg(test)]
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }

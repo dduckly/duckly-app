@@ -115,19 +115,26 @@ pub fn backdrop(image: Arc<Image>) -> Div {
     )
 }
 
-/// A square block with initials, where an addon logo would be (`size` pixels).
-pub fn logo_block(name: &str, size: f32) -> Div {
-    placeholder()
+/// An addon logo of `size` pixels: the image from the engine when there is one, its
+/// initials on a placeholder otherwise.
+pub fn logo_block(name: &str, size: f32, image: Option<Arc<Image>>) -> Div {
+    let base = placeholder()
         .size(px(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(size / 4.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(size * 0.36))
-        .text_color(theme::secondary())
-        .child(initials(name))
+        .overflow_hidden();
+    match image {
+        // Bytes from the engine, never a URL.
+        Some(image) => base.child(img(image).size_full().object_fit(ObjectFit::Contain)),
+        None => base
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(size * 0.36))
+            .text_color(theme::secondary())
+            .child(initials(name)),
+    }
 }
 
 #[cfg(test)]

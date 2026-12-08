@@ -2,14 +2,20 @@
 //! URL", filter pills, the installed addons as a grid of cards, and the preview dialog.
 //! There is no "Discover" tab: Duckly ships with no addons and suggests none (spec 5.1).
 
+use std::sync::Arc;
+
+use duckly::model::Url;
 use duckly::protocol::{AddonsView, HealthState, InstallPreview};
 use gpui::{
-    Context, Div, ElementId, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, Render,
-    Rgba, Stateful, Subscription, Window, div, prelude::*, px,
+    Context, Div, ElementId, Entity, EventEmitter, FontWeight, Image, IntoElement, MouseButton,
+    Render, Rgba, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
-use super::model::{AddonRow, AddonsModel, Filter, Install, Msg, scope_kinds, scope_label};
+use super::model::{
+    AddonRow, AddonsModel, Configure, Filter, Install, Msg, scope_kinds, scope_label,
+};
 use crate::action::Action;
+use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::button::{Kind, button, chip, loading_button, pill, tag};
 use crate::widgets::layout::{heading, tab};
@@ -22,14 +28,18 @@ use crate::widgets::text_input::{InputEvent, TextInput};
 pub struct AddonsScreen {
     model: AddonsModel,
     input: Entity<TextInput>,
+    /// Logos come through the same image cache as posters.
+    posters: Entity<Posters>,
     _input_events: Subscription,
+    _posters_changed: Subscription,
 }
 
 impl EventEmitter<Action> for AddonsScreen {}
 
 impl AddonsScreen {
-    /// An empty screen with an empty install field.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// An empty screen with an empty install field, drawing logos from `posters`.
+    pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
+        let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
         let input = cx.new(|cx| TextInput::new("Paste addon manifest URL…", cx).mono());
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
@@ -41,7 +51,9 @@ impl AddonsScreen {
         Self {
             model: AddonsModel::default(),
             input,
+            posters,
             _input_events: input_events,
+            _posters_changed: posters_changed,
         }
     }
 
@@ -114,13 +126,27 @@ impl Render for AddonsScreen {
         if self.model.is_loaded() && !self.model.is_empty() && shown.is_empty() {
             page = page.child(notice("No addon matches this filter.", theme::muted()));
         }
+        let logos: Vec<Url> = shown.iter().filter_map(|(_, row)| row.logo.clone()).collect();
+        if !logos.is_empty() {
+            self.posters.update(cx, |posters, cx| posters.want(logos, cx));
+        }
         let mut grid = div().grid().grid_cols(3).gap_5().items_start();
         let count = self.model.rows().len();
         for (index, row) in shown {
             let removing = self.model.removing() == Some(&row.id);
             let expanded = self.model.expanded() == Some(&row.id);
             let last = index + 1 == count;
-            grid = grid.child(addon_card(index, row, removing, expanded, last, cx));
+            let logo = row
+                .logo
+                .as_ref()
+                .and_then(|url| self.posters.read(cx).get(url));
+            let card = Card {
+                index,
+                removing,
+                expanded,
+                last,
+            };
+            grid = grid.child(addon_card(card, row, logo, cx));
         }
         page = page.child(grid);
         let dialog = match self.model.install() {
@@ -301,20 +327,36 @@ fn link(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
-fn addon_card(
+/// Where a card sits and what is open on it.
+struct Card {
+    /// Index in the model's rows, which messages carry.
     index: usize,
-    row: &AddonRow,
+    /// "Remove?" is asked.
     removing: bool,
+    /// Its settings are open.
     expanded: bool,
+    /// Lowest priority (no "Move down").
     last: bool,
+}
+
+fn addon_card(
+    card: Card,
+    row: &AddonRow,
+    logo: Option<Arc<Image>>,
     cx: &mut Context<AddonsScreen>,
 ) -> impl IntoElement {
+    let Card {
+        index,
+        removing,
+        expanded,
+        last,
+    } = card;
     let (color, health) = health_text(row);
     let top = div()
         .flex()
         .items_center()
         .gap_3p5()
-        .child(poster::logo_block(&row.name, 52.))
+        .child(poster::logo_block(&row.name, 52., logo))
         .child(
             div()
                 .flex()
@@ -344,21 +386,43 @@ fn addon_card(
                         .child(format!("v{}", row.version.trim_start_matches('v'))),
                 ),
         );
+    let provides = row.provides();
     let body = div()
         .flex()
         .flex_col()
-        .gap_1p5()
+        .gap_2p5()
         .text_size(px(14.))
         .text_color(theme::secondary())
+        .children(
+            row.description
+                .as_ref()
+                .map(|text| div().line_height(px(21.)).child(text.clone())),
+        )
+        .when(!provides.is_empty(), |body| {
+            body.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(provides.into_iter().map(chip)),
+            )
+        })
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
+                .text_size(px(13.))
+                .text_color(theme::muted())
                 .child(div().size(px(8.)).flex_none().rounded_full().bg(color))
                 .child(health),
         )
-        .child(div().text_color(theme::muted()).child(scopes_text(row)));
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(theme::muted())
+                .child(scopes_text(row)),
+        );
     let bottom: Div = if removing {
         div()
             .flex()
@@ -385,10 +449,26 @@ fn addon_card(
         } else {
             pill(("toggle", index), "Off", false, false)
         };
+        let configure = match &row.configure {
+            Configure::None => None,
+            Configure::Optional(_) => Some(
+                link(("configure", index), "Configure")
+                    .on_click(AddonsScreen::on(Msg::Configure(index), cx))
+                    .into_any_element(),
+            ),
+            Configure::Required(_) => Some(
+                button(("configure", index), "Configure first", Kind::Primary)
+                    .h(px(30.))
+                    .text_size(px(13.))
+                    .on_click(AddonsScreen::on(Msg::Configure(index), cx))
+                    .into_any_element(),
+            ),
+        };
         div()
             .flex()
             .items_center()
             .gap_4()
+            .children(configure)
             .child(
                 link(("settings", index), if expanded { "Close" } else { "Settings" })
                     .on_click(AddonsScreen::on(Msg::ToggleSettings(index), cx)),
@@ -469,6 +549,17 @@ fn settings_panel(index: usize, row: &AddonRow, last: bool, cx: &mut Context<Add
             )
             .on_click(AddonsScreen::on(Msg::ToggleHash(index), cx)),
         )
+        .when(!row.home_rows.is_empty(), |panel| {
+            panel.child(label_line("ADDS TO HOME")).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .text_color(theme::secondary())
+                    .children(row.home_rows.iter().map(|name| div().child(name.clone()))),
+            )
+        })
         .child(label_line("PRIORITY"))
         .child(div().flex().flex_wrap().gap_2().child(up).child(down))
         .child(
@@ -602,7 +693,7 @@ fn preview_dialog(
                 .flex()
                 .items_center()
                 .gap_3p5()
-                .child(poster::logo_block(&preview.name, 52.))
+                .child(poster::logo_block(&preview.name, 52., None))
                 .child(
                     div()
                         .flex()

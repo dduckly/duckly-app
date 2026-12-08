@@ -112,7 +112,7 @@ impl Root {
             |this: &mut Self, _posters, wanted: &Wanted, cx| this.fetch_posters(&wanted.0, cx),
         );
         let home = cx.new(|cx| HomeScreen::new(posters.clone(), cx));
-        let addons = cx.new(AddonsScreen::new);
+        let addons = cx.new(|cx| AddonsScreen::new(posters.clone(), cx));
         let home_subscription = cx
             .subscribe(&home, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
@@ -287,6 +287,12 @@ impl Root {
                 self.search(text, cx);
             }
             Action::Explain => self.explain(cx),
+            Action::OpenLink(url) => {
+                // The address may hold an addon's token: only the error is shown.
+                if let Err(error) = player::open_link(&url) {
+                    self.toast(Toast::new(Severity::Error, error), cx);
+                }
+            }
             Action::Reload => self.reload(cx),
             Action::Play { stream, video } => self.play(stream, video, cx),
             Action::ClearSearch => self.search_feed = None,

@@ -161,6 +161,12 @@ pub fn browser_plan(url: &Url) -> Result<LaunchPlan, String> {
     })
 }
 
+/// Opens a web page (an addon's settings page) in the browser. The address can carry an
+/// addon's token, so it is never logged or shown; only http and https are opened.
+pub fn open_link(url: &Url) -> Result<(), String> {
+    run(&browser_plan(url)?)
+}
+
 /// The system's "open this link" program, without a shell.
 fn system_open(link: String) -> (String, Vec<String>) {
     let program = if cfg!(target_os = "macos") {

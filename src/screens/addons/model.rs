@@ -3,7 +3,7 @@
 //! Installing is two steps (spec section 5.1): the manifest is fetched and shown in a
 //! preview, and only an explicit Confirm installs it.
 
-use duckly::model::{ProviderId, ResourceKind};
+use duckly::model::{CatalogRole, ProviderId, ResourceKind, Url};
 use duckly::protocol::{AddonsView, Command, HealthState, InstallPreview, OverlapWarning};
 
 use crate::action::Action;
@@ -31,14 +31,58 @@ pub struct AddonRow {
     pub scopes: Option<Vec<ResourceKind>>,
     /// May receive the video file hash (subtitle matching).
     pub send_video_hash: bool,
+    /// Short description from the manifest.
+    pub description: Option<String>,
+    /// Logo address; the image itself comes from the engine.
+    pub logo: Option<Url>,
+    /// What it serves, in manifest order.
+    pub resources: Vec<ResourceKind>,
+    /// Its catalogs that are rows on Home: `Popular · Movies`.
+    pub home_rows: Vec<String>,
+    /// Its settings page, if it has one.
+    pub configure: Configure,
+}
+
+/// An addon's settings page (a Stremio `/configure` page, opened in the browser).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Configure {
+    /// No settings page.
+    #[default]
+    None,
+    /// Has one; it works without it.
+    Optional(Url),
+    /// Does not work until it is set up there.
+    Required(Url),
 }
 
 impl AddonRow {
+    /// What it serves, as the card writes it: `Catalogs`, `Streams`, …
+    pub fn provides(&self) -> Vec<String> {
+        self.resources.iter().map(resource_label).collect()
+    }
+
+    /// True when it serves `kind`.
+    pub fn serves(&self, kind: &ResourceKind) -> bool {
+        self.resources.contains(kind)
+    }
+
     /// True when the addon may receive requests for `kind`.
     pub fn allows(&self, kind: &ResourceKind) -> bool {
         self.scopes
             .as_ref()
             .is_none_or(|scopes| scopes.contains(kind))
+    }
+}
+
+/// A resource as a card or a pill writes it.
+pub fn resource_label(kind: &ResourceKind) -> String {
+    match kind {
+        ResourceKind::Catalog => "Catalogs".to_owned(),
+        ResourceKind::Meta => "Details".to_owned(),
+        ResourceKind::Stream => "Streams".to_owned(),
+        ResourceKind::Subtitles => "Subtitles".to_owned(),
+        ResourceKind::AddonCatalog => "Addon lists".to_owned(),
+        ResourceKind::Unknown(name) => name.clone(),
     }
 }
 
@@ -130,29 +174,43 @@ pub enum Filter {
     /// Every installed addon.
     #[default]
     All,
-    /// Switched on.
-    On,
+    /// Serves catalogs (Home rows, search).
+    Catalogs,
+    /// Serves streams.
+    Streams,
+    /// Serves subtitles.
+    Subtitles,
     /// Switched off.
     Off,
 }
 
 impl Filter {
-    /// The pills, in order.
-    pub const ALL: [Filter; 3] = [Filter::All, Filter::On, Filter::Off];
+    /// The pills, in order: the design's four, plus the switched-off ones.
+    pub const ALL: [Filter; 5] = [
+        Filter::All,
+        Filter::Catalogs,
+        Filter::Streams,
+        Filter::Subtitles,
+        Filter::Off,
+    ];
 
     /// Pill text.
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::On => "On",
-            Self::Off => "Off",
+            Self::Catalogs => "Catalogs",
+            Self::Streams => "Streams",
+            Self::Subtitles => "Subtitles",
+            Self::Off => "Switched off",
         }
     }
 
     fn keeps(self, row: &AddonRow) -> bool {
         match self {
             Self::All => true,
-            Self::On => row.enabled,
+            Self::Catalogs => row.serves(&ResourceKind::Catalog),
+            Self::Streams => row.serves(&ResourceKind::Stream),
+            Self::Subtitles => row.serves(&ResourceKind::Subtitles),
             Self::Off => !row.enabled,
         }
     }
@@ -195,6 +253,8 @@ pub enum Msg {
     MoveUp(usize),
     /// Give a row a lower priority.
     MoveDown(usize),
+    /// Open a row's settings page in the browser.
+    Configure(usize),
     /// A filter pill was clicked.
     Filter(Filter),
 }
@@ -242,6 +302,33 @@ impl AddonsModel {
                 latency_ms: u64::try_from(addon.health.latency.as_millis()).unwrap_or(u64::MAX),
                 scopes: addon.scopes.clone(),
                 send_video_hash: addon.send_video_hash,
+                description: addon
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned),
+                logo: addon.logo.clone(),
+                resources: addon.resources.clone(),
+                home_rows: addon
+                    .catalogs
+                    .iter()
+                    .filter(|catalog| {
+                        matches!(catalog.role, CatalogRole::Feed | CatalogRole::Searchable)
+                    })
+                    .map(|catalog| {
+                        format!(
+                            "{} · {}",
+                            catalog.name,
+                            crate::screens::home::type_label(catalog.content_type.as_str())
+                        )
+                    })
+                    .collect(),
+                configure: match (&addon.configure_url, addon.configuration_required) {
+                    (Some(url), true) => Configure::Required(url.clone()),
+                    (Some(url), false) => Configure::Optional(url.clone()),
+                    (None, _) => Configure::None,
+                },
             })
             .collect();
         let still_there = |id: &ProviderId| self.rows.iter().any(|row| &row.id == id);
@@ -398,6 +485,12 @@ impl AddonsModel {
                 self.expanded = if self.expanded == id { None } else { id };
                 Action::None
             }
+            Msg::Configure(index) => match self.rows.get(index).map(|row| &row.configure) {
+                Some(Configure::Optional(url) | Configure::Required(url)) => {
+                    Action::OpenLink(url.clone())
+                }
+                _ => Action::None,
+            },
             Msg::Refresh(index) => self.rows.get(index).map_or(Action::None, |row| {
                 Action::Dispatch(Command::RefreshAddon(row.id.clone()))
             }),
@@ -469,6 +562,7 @@ fn web_address(url: &str, local: bool) -> String {
 mod tests {
     use std::time::Duration;
 
+    use duckly::model::{CatalogDescriptor, ContentType, ExtraDef};
     use duckly::protocol::{AddonView, HealthView};
 
     use super::*;
@@ -502,20 +596,58 @@ mod tests {
 
     #[test]
     fn the_filter_keeps_indexes_into_all_rows() {
+        let mut streams = addon("B", true);
+        streams.resources = vec![ResourceKind::Stream];
+        let mut catalogs = addon("C", false);
+        catalogs.resources = vec![ResourceKind::Catalog, ResourceKind::Meta];
         let mut model = AddonsModel::default();
-        model.apply(&view(vec![addon("A", true), addon("B", false), addon("C", true)]));
+        model.apply(&view(vec![addon("A", true), streams, catalogs]));
         assert_eq!(model.shown().len(), 3);
+        let names = |model: &AddonsModel| -> Vec<(usize, String)> {
+            model
+                .shown()
+                .into_iter()
+                .map(|(index, row)| (index, row.name.clone()))
+                .collect()
+        };
+        model.update(Msg::Filter(Filter::Streams));
+        assert_eq!(names(&model), [(1, "B".to_owned())]);
+        model.update(Msg::Filter(Filter::Catalogs));
+        assert_eq!(names(&model), [(2, "C".to_owned())]);
         model.update(Msg::Filter(Filter::Off));
-        let shown: Vec<(usize, &str)> = model
-            .shown()
-            .into_iter()
-            .map(|(index, row)| (index, row.name.as_str()))
-            .collect();
-        assert_eq!(shown, [(1, "B")]);
-        model.update(Msg::Filter(Filter::On));
-        assert_eq!(model.shown().len(), 2);
-        assert_eq!(model.filter(), Filter::On);
-        assert_eq!(Filter::ALL.map(Filter::label), ["All", "On", "Off"]);
+        assert_eq!(names(&model), [(2, "C".to_owned())]);
+        assert_eq!(model.filter(), Filter::Off);
+        assert_eq!(Filter::ALL.map(Filter::label)[3], "Subtitles");
+    }
+
+    #[test]
+    fn details_come_from_the_manifest() {
+        let mut full = addon("A", true);
+        full.description = Some("  Movies and series  ".to_owned());
+        full.resources = vec![ResourceKind::Catalog, ResourceKind::Stream];
+        full.catalogs = vec![
+            CatalogDescriptor::new("top", ContentType::movie(), "Popular", Vec::new()),
+            CatalogDescriptor::new(
+                "find",
+                ContentType::series(),
+                "Search",
+                vec![ExtraDef::mandatory("search")],
+            ),
+        ];
+        full.configurable = true;
+        full.configuration_required = true;
+        full.configure_url = Url::parse("https://addon.invalid/configure").ok();
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![full, addon("B", true)]));
+        let row = &model.rows()[0];
+        assert_eq!(row.description.as_deref(), Some("Movies and series"));
+        assert_eq!(row.provides(), ["Catalogs", "Streams"]);
+        assert_eq!(row.home_rows, ["Popular · Movies"]);
+        assert!(matches!(row.configure, Configure::Required(_)));
+        assert_eq!(model.rows()[1].configure, Configure::None);
+        let page = Url::parse("https://addon.invalid/configure").unwrap();
+        assert_eq!(model.update(Msg::Configure(0)), Action::OpenLink(page));
+        assert_eq!(model.update(Msg::Configure(1)), Action::None);
     }
 
     fn view(addons: Vec<AddonView>) -> AddonsView {

@@ -302,7 +302,7 @@ fn render_group(
         .flex()
         .items_center()
         .gap_3()
-        .child(poster::logo_block(group.addon, 28.))
+        .child(poster::logo_block(group.addon, 28., None))
         .child(
             div()
                 .text_size(px(18.))

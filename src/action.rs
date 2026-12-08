@@ -1,6 +1,6 @@
 //! What a screen asks the root to do. The Command pattern, one level above the engine's own.
 
-use duckly::model::{StreamId, VideoRef};
+use duckly::model::{StreamId, Url, VideoRef};
 use duckly::protocol::{Command, InstallPreview};
 
 use crate::navigator::Route;
@@ -43,6 +43,9 @@ pub enum Action {
         /// The video it plays.
         video: VideoRef,
     },
+    /// Open a web page in the browser (an addon's settings page). The address may carry
+    /// an addon's token: it is never logged or shown.
+    OpenLink(Url),
     /// Ask again: drop the current screen's query and start a new one.
     Reload,
     /// Ask again for the streams in the detail's panel; the details stay.

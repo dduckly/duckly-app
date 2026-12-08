@@ -207,31 +207,39 @@ fn system_open(link: String) -> (String, Vec<String>) {
     (program.to_owned(), vec![link])
 }
 
+/// The link a player opens for a playback target, and the headers it must send.
+///
+/// A torrent (or another byte source) served by the engine's loopback gateway is an
+/// ordinary http link for the player, without headers. Its address holds the session's
+/// secret token, so like every stream address it is never logged (spec 10).
+pub fn target_link(target: &PlayTarget) -> Result<(&Url, &[(String, String)]), String> {
+    match target {
+        PlayTarget::Direct { url, headers } => Ok((url, headers.as_slice())),
+        PlayTarget::Gateway { url, .. } => Ok((url, &[])),
+        _ => Err("this kind of stream is not supported in this build".to_owned()),
+    }
+}
+
 /// Hands what the engine prepared to a player or the browser: where it went, and for mpv
 /// the control socket to follow its progress.
 pub fn start(playback: &Playback) -> Result<Started, String> {
     let mut progress = None;
     let launch = match playback {
-        Playback::Play(handle) => match &handle.target {
-            PlayTarget::Direct { url, headers } => {
-                let player = choose(&detect(), !headers.is_empty());
-                // Only mpv tells where it is; IINA and others play without progress.
-                if matches!(player, Player::Mpv(_)) {
-                    progress = socket_path();
-                }
-                let extras = Extras {
-                    title: (!handle.title.is_empty()).then(|| handle.title.clone()),
-                    subtitles: handle.subtitles.iter().map(|sub| sub.url.clone()).collect(),
-                    start_at: handle.start_at,
-                    ipc: progress.clone(),
-                };
-                plan(&player, url, headers, &extras)?
+        Playback::Play(handle) => {
+            let (url, headers) = target_link(&handle.target)?;
+            let player = choose(&detect(), !headers.is_empty());
+            // Only mpv tells where it is; IINA and others play without progress.
+            if matches!(player, Player::Mpv(_)) {
+                progress = socket_path();
             }
-            PlayTarget::Gateway { .. } => {
-                return Err("this stream needs a streaming gateway, not in this build".to_owned());
-            }
-            _ => return Err("this kind of stream is not supported in this build".to_owned()),
-        },
+            let extras = Extras {
+                title: (!handle.title.is_empty()).then(|| handle.title.clone()),
+                subtitles: handle.subtitles.iter().map(|sub| sub.url.clone()).collect(),
+                start_at: handle.start_at,
+                ipc: progress.clone(),
+            };
+            plan(&player, url, headers, &extras)?
+        }
         Playback::External(url) => browser_plan(url)?,
     };
     run(&launch)?;
@@ -416,6 +424,22 @@ mod tests {
             ]
         );
         assert_eq!(plan.subtitles, 1);
+    }
+
+    #[test]
+    fn a_gateway_link_plays_like_a_direct_one_without_headers() {
+        let gateway = PlayTarget::Gateway {
+            url: url("http://127.0.0.1:41000/s/gw-1/token"),
+            session: "gw-1".to_owned(),
+        };
+        let (link, headers) = target_link(&gateway).unwrap();
+        assert_eq!(link.as_str(), "http://127.0.0.1:41000/s/gw-1/token");
+        assert!(headers.is_empty());
+        let direct = PlayTarget::Direct {
+            url: url("https://a.test/v.mp4"),
+            headers: vec![("Referer".to_owned(), "https://site.test/".to_owned())],
+        };
+        assert_eq!(target_link(&direct).unwrap().1.len(), 1);
     }
 
     #[test]

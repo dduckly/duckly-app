@@ -35,6 +35,9 @@ pub struct Options {
     pub max_size: (u32, u32),
     /// Starting volume, 0 to 100; `None` keeps mpv's own.
     pub volume: Option<f64>,
+    /// A file for mpv's own detailed log (`log-file`), to find out why audio or video
+    /// fails. `None` writes none.
+    pub log_file: Option<String>,
 }
 
 impl Default for Options {
@@ -50,6 +53,7 @@ impl Default for Options {
             subtitle_langs: Vec::new(),
             max_size: (1920, 1080),
             volume: None,
+            log_file: None,
         }
     }
 }
@@ -96,6 +100,9 @@ pub(crate) fn startup(options: &Options) -> Vec<(&'static str, String)> {
     }
     if let Some(volume) = options.volume.filter(|volume| volume.is_finite()) {
         list.push(("volume", format!("{:.0}", volume.clamp(0.0, 100.0))));
+    }
+    if let Some(path) = options.log_file.as_ref().filter(|path| !path.is_empty()) {
+        list.push(("log-file", path.clone()));
     }
     let langs = |tags: &[String]| -> Option<String> {
         let clean: Vec<String> = tags
@@ -171,6 +178,16 @@ mod tests {
         assert_eq!(value(&list, "volume"), Some("100"));
         assert_eq!(value(&list, "alang"), Some("sr,en"));
         assert_eq!(value(&list, "slang"), Some("enrm-rf"));
+    }
+
+    #[test]
+    fn a_log_file_is_written_only_when_asked() {
+        assert_eq!(value(&startup(&Options::default()), "log-file"), None);
+        let options = Options {
+            log_file: Some("/tmp/mpv.log".to_owned()),
+            ..Options::default()
+        };
+        assert_eq!(value(&startup(&options), "log-file"), Some("/tmp/mpv.log"));
     }
 
     #[test]

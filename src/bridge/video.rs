@@ -185,7 +185,20 @@ fn options(
         subtitle_langs: langs.subtitles,
         max_size: MAX_FRAME,
         volume: None,
+        log_file: mpv_log_file(),
     }
+}
+
+/// `DUCKLY_MPV_LOG=/path/file.log`: mpv's detailed log, for finding out why audio or
+/// video fails. Debug builds only: the log names the stream's address, which release
+/// builds never write down.
+fn mpv_log_file() -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var("DUCKLY_MPV_LOG")
+        .ok()
+        .filter(|path| !path.trim().is_empty())
 }
 
 /// A video playing in the built-in player. Dropping it stops playback; mpv is shut down

@@ -2,13 +2,17 @@
 //! with progress, speed and peers, Keep, Share and Delete, and a button that shows the
 //! folder in the file manager.
 
-use duckly::model::DownloadInfo;
+use std::sync::Arc;
+
+use duckly::model::{DownloadInfo, MediaRef, Url};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div, prelude::*,
-    px, relative,
+    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, Stateful,
+    Subscription, Window, div, prelude::*, px, relative,
 };
 
-use super::model::{DownloadRow, DownloadsModel, Msg, Tone};
+use super::model::{DownloadRow, DownloadsModel, Msg, Tone, poster_for};
+use crate::posters::Posters;
+use crate::widgets::poster;
 use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
@@ -18,18 +22,66 @@ use crate::widgets::notice::notice;
 use crate::widgets::skeleton;
 
 /// The Downloads screen entity.
-#[derive(Default)]
 pub struct DownloadsScreen {
     model: DownloadsModel,
     /// Where the files are, as text.
     folder: Option<String>,
     /// No engine (demo mode, or it failed to start): nothing will arrive.
     offline: bool,
+    /// Poster images, shared by the screens.
+    posters: Entity<Posters>,
+    /// Posters of titles the app knows, from Continue watching and from the Library: a
+    /// download shows the one of the title it was played as.
+    continue_posters: Vec<(MediaRef, Url)>,
+    library_posters: Vec<(MediaRef, Url)>,
+    _posters_changed: Subscription,
 }
 
 impl EventEmitter<Action> for DownloadsScreen {}
 
 impl DownloadsScreen {
+    /// An empty screen drawing its posters from `posters`.
+    pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
+        let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
+        Self {
+            model: DownloadsModel::default(),
+            folder: None,
+            offline: false,
+            posters,
+            continue_posters: Vec::new(),
+            library_posters: Vec::new(),
+            _posters_changed: posters_changed,
+        }
+    }
+
+    /// Posters of the titles in Continue watching.
+    pub fn set_continue_posters(&mut self, known: Vec<(MediaRef, Url)>, cx: &mut Context<Self>) {
+        if known != self.continue_posters {
+            self.continue_posters = known;
+            cx.notify();
+        }
+    }
+
+    /// Posters of the saved titles.
+    pub fn set_library_posters(&mut self, known: Vec<(MediaRef, Url)>, cx: &mut Context<Self>) {
+        if known != self.library_posters {
+            self.library_posters = known;
+            cx.notify();
+        }
+    }
+
+    /// The poster image of a download, asking for it when it is not loaded yet.
+    fn poster(&self, row: &DownloadRow, cx: &mut Context<Self>) -> Option<Arc<Image>> {
+        let url = poster_for(row.video.as_ref(), &self.continue_posters)
+            .or_else(|| poster_for(row.video.as_ref(), &self.library_posters))?;
+        let image = self.posters.read(cx).get(&url);
+        if image.is_none() {
+            self.posters
+                .update(cx, |posters, cx| posters.want(vec![url], cx));
+        }
+        image
+    }
+
     /// A fresh list from the engine. Redraws only when something visible changed.
     pub fn apply(&mut self, list: &[DownloadInfo], cx: &mut Context<Self>) {
         let before = self.model.rows().to_vec();
@@ -193,9 +245,11 @@ impl Render for DownloadsScreen {
         }
         let removing = self.model.removing().map(str::to_owned);
         let mut list = div().flex().flex_col().gap_3();
-        for (index, row) in self.model.rows().iter().enumerate() {
+        let rows = self.model.rows().to_vec();
+        for (index, row) in rows.iter().enumerate() {
             let asking = removing.as_deref() == Some(row.id.as_str());
-            list = list.child(download_row(index, row, asking, cx));
+            let image = self.poster(row, cx);
+            list = list.child(download_row(index, row, asking, image, cx));
         }
         page.child(list).child(
             div()
@@ -277,6 +331,7 @@ fn download_row(
     index: usize,
     row: &DownloadRow,
     asking: bool,
+    image: Option<Arc<Image>>,
     cx: &mut Context<DownloadsScreen>,
 ) -> Div {
     let color = match row.tone {
@@ -405,16 +460,7 @@ fn download_row(
         } else {
             theme::white(0.08)
         })
-        .child(
-            div()
-                .w(px(64.))
-                .h(px(96.))
-                .flex_none()
-                .rounded(px(8.))
-                .bg(theme::placeholder())
-                .border_1()
-                .border_color(theme::white(0.06)),
-        )
+        .child(div().w(px(64.)).flex_none().child(poster::cover(&row.title, image)))
         .child(
             div()
                 .flex()

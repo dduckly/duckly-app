@@ -171,7 +171,7 @@ impl Root {
             .subscribe(&library, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
-        let downloads = cx.new(|_| DownloadsScreen::default());
+        let downloads = cx.new(|cx| DownloadsScreen::new(posters.clone(), cx));
         let downloads_subscription = cx.subscribe(
             &downloads,
             |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
@@ -1457,6 +1457,9 @@ fn apply_library(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     };
     root.library_titles = items.items.iter().map(|item| item.media.clone()).collect();
     let cards = library::saved(items);
+    let known = known_posters(cards.iter().map(|card| (&card.media, &card.poster)));
+    root.downloads
+        .update(cx, |screen, cx| screen.set_library_posters(known, cx));
     root.library
         .update(cx, |screen, cx| screen.set_saved(cards, cx));
     if let Some(slot) = &root.detail {
@@ -1490,9 +1493,21 @@ fn apply_player_subtitles(root: &mut Root, view: &View, _cx: &mut Context<Root>)
     }
 }
 
+/// Titles with a poster, for the Downloads screen to show.
+fn known_posters<'a>(
+    titles: impl Iterator<Item = (&'a MediaRef, &'a Option<Url>)>,
+) -> Vec<(MediaRef, Url)> {
+    titles
+        .filter_map(|(media, poster)| Some((media.clone(), poster.clone()?)))
+        .collect()
+}
+
 fn apply_continue(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let View::Continue(items) = view {
         let cards = library::cards(items);
+        let known = known_posters(cards.iter().map(|card| (&card.media, &card.poster)));
+        root.downloads
+            .update(cx, |screen, cx| screen.set_continue_posters(known, cx));
         root.home
             .update(cx, |screen, cx| screen.set_continue(cards.clone(), cx));
         root.library

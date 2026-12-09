@@ -2,7 +2,7 @@
 //! (torrents it fetched to play them) and answers inputs.
 
 use duckly::human_bytes;
-use duckly::model::{DownloadInfo, VideoRef};
+use duckly::model::{DownloadInfo, MediaRef, Url, VideoRef};
 
 use crate::action::{Action, DownloadAction};
 
@@ -274,9 +274,28 @@ fn status(item: &DownloadInfo) -> (String, Tone) {
     ("Done".to_owned(), Tone::Good)
 }
 
+/// The poster of the title a download was played as, from titles the app already knows
+/// (Continue watching and the Library): the one whose id is the video's, or the series
+/// whose id the episode's starts with (`tt1` for `tt1:2:5`). The engine does not keep a
+/// poster with a download.
+pub fn poster_for(video: Option<&VideoRef>, known: &[(MediaRef, Url)]) -> Option<Url> {
+    let video = video?;
+    known
+        .iter()
+        .find(|(media, _)| {
+            media.content_type == video.content_type
+                && (media.id == video.id
+                    || video
+                        .id
+                        .strip_prefix(media.id.as_str())
+                        .is_some_and(|rest| rest.starts_with(':')))
+        })
+        .map(|(_, poster)| poster.clone())
+}
+
 #[cfg(test)]
 mod tests {
-    use duckly::model::DownloadActivity;
+    use duckly::model::{ContentType, DownloadActivity};
 
     use super::*;
 
@@ -421,5 +440,22 @@ mod tests {
         let model = loaded(list);
         assert_eq!(model.summary(), "1 kept · 1.0 KiB on disk");
         assert_eq!(permille(5, 0), 1000);
+    }
+
+    #[test]
+    fn a_download_finds_the_poster_of_its_title() {
+        let poster = |name: &str| Url::parse(&format!("https://img.test/{name}.jpg")).unwrap();
+        let known = vec![
+            (MediaRef::new(ContentType::movie(), "tt9"), poster("movie")),
+            (MediaRef::new(ContentType::series(), "tt1"), poster("show")),
+        ];
+        let episode = VideoRef::new(ContentType::series(), "tt1:2:5");
+        assert_eq!(poster_for(Some(&episode), &known), Some(poster("show")));
+        let movie = VideoRef::new(ContentType::movie(), "tt9");
+        assert_eq!(poster_for(Some(&movie), &known), Some(poster("movie")));
+        // `tt10` only starts with `tt1`; it is another title.
+        let other = VideoRef::new(ContentType::series(), "tt10:1:1");
+        assert_eq!(poster_for(Some(&other), &known), None);
+        assert_eq!(poster_for(None, &known), None);
     }
 }

@@ -10,6 +10,8 @@
 use duckly::protocol::PlayerReport;
 
 /// Asks mpv for the properties this module follows, one command per line.
+// Only `follow` on Unix sends these; Windows has no control socket yet (decision 008).
+#[cfg_attr(not(unix), allow(dead_code))]
 pub const OBSERVE: [&str; 3] = [
     "{\"command\":[\"observe_property\",1,\"time-pos\"]}\n",
     "{\"command\":[\"observe_property\",2,\"duration\"]}\n",
@@ -35,6 +37,7 @@ pub enum MpvEvent {
 
 /// The value of `key` in a flat JSON object line: a string without its quotes, or the
 /// literal up to the next `,` or `}`.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let needle = format!("\"{key}\":");
     let start = line.find(&needle)?.saturating_add(needle.len());
@@ -48,6 +51,7 @@ fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// One line from mpv's socket, if it is something this module follows.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn parse(line: &str) -> Option<MpvEvent> {
     match field(line, "event")? {
         "property-change" => {

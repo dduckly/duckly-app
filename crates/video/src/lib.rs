@@ -70,6 +70,10 @@ pub enum Event {
     Pause(bool),
     /// Waiting for the network (`true`) or playing on.
     Buffering(bool),
+    /// Looking for a new position after a seek (`true`), or done.
+    Seeking(bool),
+    /// While buffering: how full the cache is that playback waits for, 0 to 100.
+    CacheFill(u8),
     /// Volume, 0 to 100.
     Volume(f64),
     /// Muted or not.

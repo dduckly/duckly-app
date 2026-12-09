@@ -548,7 +548,9 @@ impl Render for PlayerScreen {
                 };
                 this.send(msg, cx);
             }));
-        let waiting = self.model.waiting().then(|| {
+        // What the player waits for, in a small box in the middle: loading, seeking or
+        // buffering (with how full the cache is).
+        let waiting = self.model.waiting_text().map(|text| {
             div()
                 .absolute()
                 .top_0()
@@ -557,7 +559,25 @@ impl Render for PlayerScreen {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(spinner("player-waiting", 44., theme::text()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_5()
+                        .py_3()
+                        .rounded(px(12.))
+                        .bg(theme::bg_alpha(0.8))
+                        .border_1()
+                        .border_color(theme::border_card())
+                        .child(spinner("player-waiting", 20., theme::accent()))
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(text),
+                        ),
+                )
         });
         let top = controls.then(|| self.top(fullscreen, cx));
         let bottom = (controls && failed.is_none()).then(|| self.bottom(fullscreen, cx));

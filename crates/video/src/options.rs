@@ -73,6 +73,11 @@ pub(crate) fn startup(options: &Options) -> Vec<(&'static str, String)> {
         ("hwdec-image-format", "nv12".to_owned()),
         ("sws-scaler", "bilinear".to_owned()),
         ("sws-fast", "yes".to_owned()),
+        // Start sooner on slow sources (a torrent that is still finding pieces): read
+        // at most 2 MB and 1 s of the file to learn its streams, instead of FFmpeg's 5 MB
+        // and 5 s.
+        ("demuxer-lavf-probesize", "2000000".to_owned()),
+        ("demuxer-lavf-analyzeduration", "1".to_owned()),
     ];
     if let Some(title) = &options.title {
         list.push(("force-media-title", title.clone()));

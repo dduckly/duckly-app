@@ -61,6 +61,10 @@ pub enum Msg {
     Paused(bool),
     /// Waiting for the network.
     Buffering(bool),
+    /// Looking for a new position after a seek.
+    Seeking(bool),
+    /// While buffering: how full the cache is, 0 to 100.
+    CacheFill(u8),
     /// Volume, 0 to 100.
     Volume(f64),
     /// Muted or not.
@@ -132,6 +136,8 @@ pub struct PlayerModel {
     duration: Option<f64>,
     paused: bool,
     buffering: bool,
+    seeking: bool,
+    cache_fill: Option<u8>,
     started: bool,
     volume: f64,
     muted: bool,
@@ -151,6 +157,8 @@ impl PlayerModel {
             duration: None,
             paused: false,
             buffering: false,
+            seeking: false,
+            cache_fill: None,
             started: false,
             volume: 100.0,
             muted: false,
@@ -179,7 +187,14 @@ impl PlayerModel {
                     self.controls = true;
                 }
             }
-            Msg::Buffering(waiting) => self.buffering = waiting,
+            Msg::Buffering(waiting) => {
+                self.buffering = waiting;
+                if !waiting {
+                    self.cache_fill = None;
+                }
+            }
+            Msg::Seeking(seeking) => self.seeking = seeking,
+            Msg::CacheFill(percent) => self.cache_fill = Some(percent.min(100)),
             Msg::Volume(volume) => {
                 if volume.is_finite() {
                     self.volume = volume.clamp(0.0, 100.0);
@@ -287,9 +302,21 @@ impl PlayerModel {
         self.paused
     }
 
-    /// Show the spinner: nothing on screen yet, or waiting for the network.
-    pub fn waiting(&self) -> bool {
-        self.ending.is_none() && (self.buffering || !self.started)
+    /// What the box in the middle says while the player waits; `None` while it plays.
+    pub fn waiting_text(&self) -> Option<String> {
+        if self.ending.is_some() {
+            return None;
+        }
+        if !self.started {
+            return Some("Loading…".to_owned());
+        }
+        if self.buffering {
+            return Some(match self.cache_fill {
+                Some(percent) => format!("Buffering… {percent}%"),
+                None => "Buffering…".to_owned(),
+            });
+        }
+        self.seeking.then(|| "Seeking…".to_owned())
     }
 
     /// Show the controls.
@@ -573,7 +600,33 @@ mod tests {
         let mut fresh = PlayerModel::new("Film".to_owned());
         fresh.update(Msg::Idle);
         assert!(fresh.controls_visible());
-        assert!(fresh.waiting());
+        assert!(fresh.waiting_text().is_some());
+    }
+
+    #[test]
+    fn the_box_says_what_the_player_waits_for() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        assert_eq!(model.waiting_text().as_deref(), Some("Loading…"));
+        model.update(Msg::FirstFrame);
+        assert_eq!(model.waiting_text(), None);
+        model.update(Msg::Duration(100.0));
+        model.update(Msg::SeekBy(SEEK_STEP));
+        // Only the player says when it is seeking: a quick seek may never show.
+        assert_eq!(model.waiting_text(), None);
+        model.update(Msg::Seeking(true));
+        assert_eq!(model.waiting_text().as_deref(), Some("Seeking…"));
+        model.update(Msg::Seeking(false));
+        assert_eq!(model.waiting_text(), None);
+        model.update(Msg::Buffering(true));
+        assert_eq!(model.waiting_text().as_deref(), Some("Buffering…"));
+        model.update(Msg::CacheFill(42));
+        assert_eq!(model.waiting_text().as_deref(), Some("Buffering… 42%"));
+        model.update(Msg::Buffering(false));
+        assert_eq!(model.waiting_text(), None);
+        // A failure is shown instead.
+        model.update(Msg::Buffering(true));
+        model.update(Msg::Ended(Ending::Failed("x".to_owned())));
+        assert_eq!(model.waiting_text(), None);
     }
 
     #[test]
@@ -584,7 +637,7 @@ mod tests {
         let failed = Ending::Failed("loading failed".to_owned());
         assert_eq!(model.update(Msg::Ended(failed.clone())), Action::None);
         assert_eq!(model.ending(), Some(&failed));
-        assert!(!model.waiting());
+        assert_eq!(model.waiting_text(), None);
         assert_eq!(model.update(Msg::TogglePause), Action::None);
         assert_eq!(model.update(Msg::Close), Action::Back);
     }

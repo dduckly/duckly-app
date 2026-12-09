@@ -949,6 +949,7 @@ mod tests {
             Action::Play {
                 stream: StreamId::new("b"),
                 video: video(),
+                subtitle: None,
             }
         );
     }

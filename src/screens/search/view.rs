@@ -244,7 +244,7 @@ impl SearchScreen {
                 .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx))),
             );
             for (index, kind) in kinds.iter().enumerate() {
-                let count = self.model.kind_count(Some(kind));
+                let count = self.model.kind_count(Some(*kind));
                 let kind = (*kind).to_owned();
                 let chosen = selected == Some(kind.as_str());
                 pills = pills.child(count_pill(("kind", index), kind.clone(), count, chosen).on_click(

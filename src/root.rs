@@ -1415,7 +1415,8 @@ impl Render for Root {
         }
         if self.focus_player {
             self.focus_player = false;
-            self.fullscreen_before.get_or_insert(crate::fullscreen::is_on(window));
+            self.fullscreen_before
+                .get_or_insert(crate::fullscreen::is_on(window));
             // The player's keys arrive through the root's key handler.
             self.focus.focus(window, cx);
         }

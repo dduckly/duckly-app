@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Context, Corners, Div, EventEmitter, FontWeight, IntoElement, KeyDownEvent,
+    Bounds, ClickEvent, Context, Corners, Div, EventEmitter, FontWeight, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage,
     Stateful, Task, Window, WindowControlArea, canvas, div, linear_color_stop, linear_gradient,
     point, prelude::*, px, relative, rgb, size,
@@ -74,6 +74,9 @@ pub struct PlayerScreen {
     drag: Option<Drag>,
     /// Hides the controls after `HIDE_AFTER`; replaced (so cancelled) by every move.
     hide: Option<Task<()>>,
+    /// The last single click on the picture played or paused, so a double click (full
+    /// screen) undoes that, as other players do.
+    click_paused: bool,
 }
 
 impl EventEmitter<Action> for PlayerScreen {}
@@ -89,6 +92,7 @@ impl PlayerScreen {
             volume_bar: Rc::default(),
             drag: None,
             hide: None,
+            click_paused: false,
         };
         screen.poke(cx);
         screen
@@ -210,7 +214,9 @@ impl PlayerScreen {
             .occlude()
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             // Dragging moves the window, but not one that fills the screen.
-            .when(!fullscreen, |bar| bar.window_control_area(WindowControlArea::Drag))
+            .when(!fullscreen, |bar| {
+                bar.window_control_area(WindowControlArea::Drag)
+            })
             .child(
                 round("player-back", Icon::Back, 20., false).on_click(cx.listener(
                     |this, _event, window, cx| {
@@ -349,9 +355,9 @@ impl PlayerScreen {
                             20.,
                             false,
                         )
-                        .on_click(
-                            cx.listener(|_this, _event, window, _cx| crate::fullscreen::toggle(window)),
-                        ),
+                        .on_click(cx.listener(
+                            |_this, _event, window, _cx| crate::fullscreen::toggle(window),
+                        )),
                     ),
             );
         // Room for the panel on the right while it is open, as in the design.
@@ -655,13 +661,28 @@ impl Render for PlayerScreen {
             .top_0()
             .left_0()
             .size_full()
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                let msg = if this.model.panel_open() {
-                    Msg::TogglePanel
-                } else {
-                    Msg::TogglePause
-                };
-                this.send(msg, cx);
+            // One click plays or pauses (or closes the panel); a double click enters or
+            // leaves full screen and takes back the pause of its first click.
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                match event.click_count() {
+                    1 => {
+                        this.click_paused = !this.model.panel_open();
+                        let msg = if this.click_paused {
+                            Msg::TogglePause
+                        } else {
+                            Msg::TogglePanel
+                        };
+                        this.send(msg, cx);
+                    }
+                    2 => {
+                        if std::mem::take(&mut this.click_paused) {
+                            this.send(Msg::TogglePause, cx);
+                        }
+                        crate::fullscreen::toggle(window);
+                        cx.notify();
+                    }
+                    _ => {}
+                }
             }));
         // What the player waits for, in a small box in the middle: loading, seeking or
         // buffering (with how full the cache is).

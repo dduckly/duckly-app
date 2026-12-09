@@ -33,11 +33,13 @@ fetch() {
     return
   fi
   step "fetch $name $tag"
+  # Line endings exactly as upstream: Git for Windows would turn them into CRLF, and the
+  # patches (and some build scripts) expect LF.
   if [ -n "$submodules" ]; then
-    git clone --depth 1 --branch "$tag" --recurse-submodules --shallow-submodules \
-      "$repo" "$SRC/$name"
+    git -c core.autocrlf=false clone --depth 1 --branch "$tag" \
+      --recurse-submodules --shallow-submodules "$repo" "$SRC/$name"
   else
-    git clone --depth 1 --branch "$tag" "$repo" "$SRC/$name"
+    git -c core.autocrlf=false clone --depth 1 --branch "$tag" "$repo" "$SRC/$name"
   fi
 }
 

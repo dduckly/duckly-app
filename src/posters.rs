@@ -9,8 +9,10 @@ use gpui::{Context, EventEmitter, Image, ImageFormat, ImageSource};
 
 use crate::image_cache::{ImageCache, ImageKind, sniff};
 
-/// Posters kept in memory; the engine keeps its own byte cache as well.
-const CAPACITY: usize = 600;
+/// Posters kept in memory; the engine keeps its own byte cache as well. GPUI holds a
+/// decoded copy of each (about 2 MB for a usual poster), so this is enough for a full
+/// home screen and the pages around it, not for everything seen in a session.
+const CAPACITY: usize = 240;
 
 /// New URLs to fetch.
 #[derive(Debug, Clone)]

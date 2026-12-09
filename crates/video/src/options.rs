@@ -82,6 +82,12 @@ pub(crate) fn startup(options: &Options) -> Vec<(&'static str, String)> {
         // and 5 s.
         ("demuxer-lavf-probesize", "2000000".to_owned()),
         ("demuxer-lavf-analyzeduration", "1".to_owned()),
+        // mpv keeps up to 150 MiB ahead and 50 MiB behind in memory for network streams.
+        // Torrents come from the local gateway, already on disk, and direct links play
+        // fine with less, so the cache stays small: it was most of the memory that grew
+        // while watching.
+        ("demuxer-max-bytes", "48MiB".to_owned()),
+        ("demuxer-max-back-bytes", "16MiB".to_owned()),
     ];
     if let Some(title) = &options.title {
         list.push(("force-media-title", title.clone()));

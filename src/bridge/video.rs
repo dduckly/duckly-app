@@ -7,9 +7,11 @@
 //! screen. Progress goes the way of mpv's (decision 008): the same `Tracker` turns it
 //! into `PlayerReport`s on the engine's runtime.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use duckly::EngineHandle;
+use duckly::model::{ProviderId, SubtitleCandidate};
 use duckly::protocol::PlayHandle;
 use duckly_video::{End, Event, Options, Player, Subtitle};
 use tokio::runtime::Handle;
@@ -112,33 +114,52 @@ fn track(track: duckly_video::Track) -> Track {
     }
 }
 
+/// The user's languages, best first.
+#[derive(Debug, Clone, Default)]
+pub struct Langs {
+    /// Audio languages.
+    pub audio: Vec<String>,
+    /// Subtitle languages.
+    pub subtitles: Vec<String>,
+}
+
+/// Subtitles as the player takes them, named after the addon they come from. Only http
+/// and https files are handed over.
+fn subtitles(found: &[SubtitleCandidate], names: &BTreeMap<ProviderId, String>) -> Vec<Subtitle> {
+    found
+        .iter()
+        .filter(|sub| check_scheme(&sub.url).is_ok())
+        .map(|sub| Subtitle {
+            url: sub.url.as_str().to_owned(),
+            title: sub
+                .provider
+                .as_ref()
+                .and_then(|provider| names.get(provider))
+                .cloned()
+                .unwrap_or_default(),
+            lang: sub.lang.as_str().to_owned(),
+        })
+        .collect()
+}
+
 /// The options for one playback: the engine's handle plus the app's settings and the
-/// user's languages. Subtitles that are not http or https are left out.
+/// user's languages.
 fn options(
     handle: &PlayHandle,
     settings: &AppSettings,
-    audio_langs: Vec<String>,
-    subtitle_langs: Vec<String>,
+    langs: Langs,
+    names: &BTreeMap<ProviderId, String>,
     headers: Vec<(String, String)>,
 ) -> Options {
     let scale = f64::from(settings.subtitle_size.scale());
     Options {
         title: (!handle.title.is_empty()).then(|| handle.title.clone()),
         headers,
-        subtitles: handle
-            .subtitles
-            .iter()
-            .filter(|sub| check_scheme(&sub.url).is_ok())
-            .map(|sub| Subtitle {
-                url: sub.url.as_str().to_owned(),
-                title: String::new(),
-                lang: sub.lang.as_str().to_owned(),
-            })
-            .collect(),
+        subtitles: subtitles(&handle.subtitles, names),
         start: handle.start_at.map(|start| start.as_secs_f64()),
         sub_scale: ((scale - 1.0).abs() > 1e-6).then_some(scale),
-        audio_langs,
-        subtitle_langs,
+        audio_langs: langs.audio,
+        subtitle_langs: langs.subtitles,
         max_size: MAX_FRAME,
         volume: None,
     }
@@ -169,18 +190,12 @@ pub fn open(
     engine: EngineHandle,
     handle: &PlayHandle,
     settings: &AppSettings,
-    audio_langs: Vec<String>,
-    subtitle_langs: Vec<String>,
+    langs: Langs,
+    names: &BTreeMap<ProviderId, String>,
 ) -> Result<(VideoSession, VideoFeed), String> {
     let (url, headers) = target_link(&handle.target)?;
     check_scheme(url)?;
-    let options = options(
-        handle,
-        settings,
-        audio_langs,
-        subtitle_langs,
-        headers.to_vec(),
-    );
+    let options = options(handle, settings, langs, names, headers.to_vec());
     let inbox = Arc::new(Mutex::new(Inbox::default()));
     let (notify, rx) = watch::channel(0_u64);
     let (reports, events) = mpsc::unbounded_channel();
@@ -249,6 +264,14 @@ impl VideoSession {
         }
         let frame = if frame { player.take_frame() } else { None };
         (msgs, frame)
+    }
+
+    /// Adds subtitles the addons found while the video plays. Ones already added (by
+    /// address) are skipped by the player.
+    pub fn add_subtitles(&self, found: &[SubtitleCandidate], names: &BTreeMap<ProviderId, String>) {
+        if let Some(player) = &self.player {
+            player.add_subtitles(subtitles(found, names));
+        }
     }
 
     /// Carries out what the player screen asked for.

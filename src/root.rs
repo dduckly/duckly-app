@@ -76,6 +76,8 @@ struct PlayerSlot {
     session: VideoSession,
     screen: Entity<PlayerScreen>,
     _feed: Task<()>,
+    /// The addons' subtitles for the video; dropping it cancels the engine query.
+    _subtitles: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -642,9 +644,9 @@ impl Root {
                 let pending = bridge.set_all_paused(false);
                 self.after_download(pending, cx);
             }
-            DownloadAction::Play(id) => {
+            DownloadAction::Play { id, video } => {
                 let pending = bridge.play_download(id);
-                self.play_prepared(pending, cx);
+                self.play_prepared(pending, video, cx);
             }
             DownloadAction::Remove(id) => {
                 let pending = bridge.remove_download(id);
@@ -658,12 +660,13 @@ impl Root {
     fn play_prepared(
         &mut self,
         pending: impl std::future::Future<Output = Result<Playback, String>> + 'static,
+        video: Option<VideoRef>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let playback = pending.await;
             let _ = this.update(cx, |root, cx| {
-                match playback.and_then(|playback| root.hand_over(&playback, cx)) {
+                match playback.and_then(|playback| root.hand_over(&playback, video, cx)) {
                     // The player screen is the answer; nothing to say.
                     Ok(None) => {}
                     Ok(Some(text)) => root.toast(Toast::new(Severity::Info, text), cx),
@@ -677,15 +680,16 @@ impl Root {
     /// Plays what the engine prepared: in the built-in player when it is chosen (or
     /// Automatic) and libmpv is installed, otherwise in IINA, mpv or the system player,
     /// following mpv for progress. Returns the text for the user; `None` when the player
-    /// screen opened.
+    /// screen opened. `video` lets the built-in player ask the addons for subtitles.
     fn hand_over(
         &mut self,
         playback: &Playback,
+        video: Option<VideoRef>,
         cx: &mut Context<Self>,
     ) -> Result<Option<String>, String> {
         let (builtin, note) = player::wants_builtin(self.app_settings.player, video::available());
         if builtin && let Playback::Play(handle) = playback {
-            self.open_video(handle, cx)?;
+            self.open_video(handle, video, cx)?;
             return Ok(None);
         }
         let started = player::start(playback, &self.app_settings)?;
@@ -698,8 +702,15 @@ impl Root {
         }))
     }
 
-    /// Opens the built-in player on a prepared stream, over the whole window.
-    fn open_video(&mut self, handle: &PlayHandle, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Opens the built-in player on a prepared stream, over the whole window. With the
+    /// video known, the subtitle addons are asked too, and what they find is added to the
+    /// playing video as it arrives.
+    fn open_video(
+        &mut self,
+        handle: &PlayHandle,
+        video: Option<VideoRef>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let Some(bridge) = &self.bridge else {
             return Err("The engine is not running.".to_owned());
         };
@@ -709,7 +720,8 @@ impl Root {
             .map(|prefs| (tags(&prefs.audio_langs), tags(&prefs.subtitle_langs)))
             .unwrap_or_default();
         let (session, mut feed) =
-            bridge.open_video(handle, &self.app_settings, audio, subtitles)?;
+            bridge.open_video(handle, &self.app_settings, audio, subtitles, &self.names)?;
+        let subtitles = video.map(|video| pump(bridge.subtitles(video), cx, apply_subtitles));
         let retired = self.retired_frames.clone();
         let title = handle.title.clone();
         let screen = cx.new(|cx| PlayerScreen::new(title, retired, cx));
@@ -717,7 +729,7 @@ impl Root {
             .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {
                 this.handle(action.clone(), cx)
             });
-        let pump = cx.spawn(async move |this, cx| {
+        let news = cx.spawn(async move |this, cx| {
             while feed.next().await {
                 if this.update(cx, |root, cx| root.video_tick(cx)).is_err() {
                     break;
@@ -728,7 +740,8 @@ impl Root {
         self.player = Some(PlayerSlot {
             session,
             screen,
-            _feed: pump,
+            _feed: news,
+            _subtitles: subtitles,
             _subscription: subscription,
         });
         if self.nav.current() != &Route::Player {
@@ -897,7 +910,7 @@ impl Root {
             let _ = screen.update(cx, |screen, cx| screen.played(Err(text.to_owned()), cx));
             return;
         };
-        let pending = bridge.prepare(stream, video);
+        let pending = bridge.prepare(stream, video.clone());
         let ask_external = self.app_settings.ask_external;
         cx.spawn(async move |this, cx| {
             let playback = pending.await;
@@ -911,7 +924,7 @@ impl Root {
             }
             let result = match playback {
                 Ok(playback) => this
-                    .update(cx, |root, cx| root.hand_over(&playback, cx))
+                    .update(cx, |root, cx| root.hand_over(&playback, Some(video), cx))
                     .unwrap_or_else(|_| Err("The window is closed.".to_owned())),
                 Err(error) => Err(error),
             };
@@ -1355,6 +1368,13 @@ fn apply_preferences(root: &mut Root, view: &View, cx: &mut Context<Root>) {
         root.preferences = Some(prefs.clone());
         root.settings
             .update(cx, |screen, cx| screen.preferences_arrived(prefs, cx));
+    }
+}
+
+/// Subtitles the addons found for the playing video: added to it as they come.
+fn apply_subtitles(root: &mut Root, view: &View, _cx: &mut Context<Root>) {
+    if let (View::Subtitles(subtitles), Some(slot)) = (view, &root.player) {
+        slot.session.add_subtitles(&subtitles.items, &root.names);
     }
 }
 

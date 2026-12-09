@@ -107,8 +107,13 @@ pub enum DownloadAction {
     ResumeAll,
     /// Delete a download and its files.
     Remove(String),
-    /// Play a download through the engine, finished or not; carries its id.
-    Play(String),
+    /// Play a download through the engine, finished or not.
+    Play {
+        /// Download id.
+        id: String,
+        /// The video it was played as, for subtitles; `None` for old downloads.
+        video: Option<VideoRef>,
+    },
     /// Show the downloads folder in the file manager.
     OpenFolder,
 }

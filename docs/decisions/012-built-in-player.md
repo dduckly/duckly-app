@@ -44,8 +44,12 @@
        players.
      - Request headers: sent through `http-header-fields`. A header that contains a line
        break is refused.
-     - Subtitles from addons: http and https only, added once the file is open. The first
-       one in the preferred language is shown if mpv picked none from the file. The user's
+     - Subtitles from addons: http and https only. The engine's `PlayHandle` carries only
+       the subtitles of queries that are already live, so the player opens a subtitles query
+       for the video while it plays (`Bridge::subtitles`) and adds each new file as it arrives,
+       named after its addon. Files open before the video are added once it is open. A file in
+       the preferred language is shown if no subtitle shows yet and the user has not picked one
+       (Off counts as a pick). Downloads pass their `video` (engine decision 049) for this. The user's
        audio and subtitle languages go to mpv as `alang` and `slang`.
      - Logging: the stream address is never logged.
   5. **Progress:** the same `Tracker` as decision 008 turns the player's position, pause

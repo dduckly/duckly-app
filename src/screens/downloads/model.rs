@@ -2,7 +2,7 @@
 //! (torrents it fetched to play them) and answers inputs.
 
 use duckly::human_bytes;
-use duckly::model::DownloadInfo;
+use duckly::model::{DownloadInfo, VideoRef};
 
 use crate::action::{Action, DownloadAction};
 
@@ -40,6 +40,8 @@ pub struct DownloadRow {
     pub watching: bool,
     /// Stopped: the button says "Continue"; otherwise it says "Pause".
     pub paused: bool,
+    /// The video it was played as (engine decision 049), for subtitles in the player.
+    pub video: Option<VideoRef>,
 }
 
 /// User input and answers on the Downloads screen.
@@ -145,7 +147,10 @@ impl DownloadsModel {
             Msg::PauseAll => Action::Download(DownloadAction::PauseAll),
             Msg::ResumeAll => Action::Download(DownloadAction::ResumeAll),
             Msg::Play(index) => self.rows.get(index).map_or(Action::None, |row| {
-                Action::Download(DownloadAction::Play(row.id.clone()))
+                Action::Download(DownloadAction::Play {
+                    id: row.id.clone(),
+                    video: row.video.clone(),
+                })
             }),
             Msg::AskRemove(index) => {
                 self.removing = self.rows.get(index).map(|row| row.id.clone());
@@ -199,6 +204,7 @@ fn row(item: &DownloadInfo) -> DownloadRow {
         kept: item.kept,
         watching: item.watching,
         paused: item.paused && !moving(item),
+        video: item.video.clone(),
     }
 }
 
@@ -382,7 +388,10 @@ mod tests {
         let mut model = loaded(vec![item("a", 1000, true), item("b", 10, false)]);
         assert_eq!(
             model.update(Msg::Play(1)),
-            Action::Download(DownloadAction::Play("b".to_owned()))
+            Action::Download(DownloadAction::Play {
+                id: "b".to_owned(),
+                video: None,
+            })
         );
         assert_eq!(model.update(Msg::Play(5)), Action::None);
     }

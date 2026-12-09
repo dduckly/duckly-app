@@ -1,6 +1,7 @@
 //! One playback in libmpv: an mpv instance, a thread that renders its frames into memory
 //! and a thread that reads its events.
 
+use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -63,6 +64,19 @@ enum Value {
     Double(f64),
 }
 
+/// Subtitle files of the playback. They can arrive before the file is open (from the
+/// engine's handle) or any time after (from the addons); mpv takes them only once it is
+/// open.
+#[derive(Default)]
+struct Subtitles {
+    /// The file is open: add new ones at once.
+    loaded: bool,
+    /// Waiting for the file to open.
+    pending: Vec<Subtitle>,
+    /// Addresses already handed over, so none is added twice.
+    seen: HashSet<String>,
+}
+
 /// State shared by the player and its two threads.
 struct Shared {
     api: &'static Api,
@@ -77,8 +91,10 @@ struct Shared {
     /// The video's display size, `width << 32 | height`; 0 while unknown.
     video_size: AtomicU64,
     max_size: (u32, u32),
-    subtitles: Vec<Subtitle>,
+    subtitles: Mutex<Subtitles>,
     subtitle_lang: Option<String>,
+    /// The user picked a subtitle track (or Off): new files no longer switch it.
+    chose_subtitles: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,6 +138,60 @@ impl Shared {
 
     fn command(&self, args: &[&str]) -> Result<(), Error> {
         command(self.api, self.handle, args)
+    }
+
+    /// Hands subtitle files over now, or once the file is open. Known addresses are
+    /// skipped.
+    fn queue_subtitles(&self, list: Vec<Subtitle>) {
+        let ready: Vec<Subtitle> = {
+            let mut state = lock(&self.subtitles);
+            let fresh: Vec<Subtitle> = list
+                .into_iter()
+                .filter(|sub| state.seen.insert(sub.url.clone()))
+                .collect();
+            if state.loaded {
+                fresh
+            } else {
+                state.pending.extend(fresh);
+                Vec::new()
+            }
+        };
+        for subtitle in &ready {
+            self.add_subtitle(subtitle);
+        }
+    }
+
+    /// The file is open: adds the subtitles that waited for it.
+    fn file_loaded(&self) {
+        let waiting = {
+            let mut state = lock(&self.subtitles);
+            state.loaded = true;
+            std::mem::take(&mut state.pending)
+        };
+        for subtitle in &waiting {
+            self.add_subtitle(subtitle);
+        }
+    }
+
+    /// Adds one subtitle file. It is shown when it is in the preferred language, no
+    /// subtitle shows yet and the user has not picked one.
+    fn add_subtitle(&self, subtitle: &Subtitle) {
+        let preferred = self
+            .subtitle_lang
+            .as_deref()
+            .is_some_and(|lang| tracks::same_language(lang, &subtitle.lang));
+        let show = preferred
+            && !self.chose_subtitles.load(Ordering::Relaxed)
+            && self.get_string("sid").as_deref() == Some("no");
+        let flag = if show { "select" } else { "auto" };
+        // A subtitle mpv refuses is skipped; the video plays on.
+        let _ = self.command(&[
+            "sub-add",
+            &subtitle.url,
+            flag,
+            &subtitle.title,
+            &subtitle.lang,
+        ]);
     }
 
     fn get_string(&self, name: &str) -> Option<String> {
@@ -257,9 +327,11 @@ impl Player {
             frame: Mutex::new(None),
             video_size: AtomicU64::new(0),
             max_size: options.max_size,
-            subtitles: options.subtitles.clone(),
+            subtitles: Mutex::default(),
             subtitle_lang: options.subtitle_langs.first().cloned(),
+            chose_subtitles: AtomicBool::new(false),
         });
+        shared.queue_subtitles(options.subtitles.clone());
         // SAFETY: the context is alive; the callback only touches `Shared`, which the
         // render thread keeps alive until it frees the context (`render_loop`).
         unsafe {
@@ -341,8 +413,18 @@ impl Player {
             .set_string("mute", if muted { "yes" } else { "no" })
     }
 
+    /// Adds subtitle files while the video plays (or before it is open). Files already
+    /// added are skipped; one in the preferred language is shown if none shows yet and
+    /// the user has not picked one.
+    pub fn add_subtitles(&self, subtitles: Vec<Subtitle>) {
+        self.shared.queue_subtitles(subtitles);
+    }
+
     /// Plays (or shows) track `id` of `kind`; `None` turns that kind off.
     pub fn select(&self, kind: TrackKind, id: Option<i64>) -> Result<(), Error> {
+        if kind == TrackKind::Subtitle {
+            self.shared.chose_subtitles.store(true, Ordering::Relaxed);
+        }
         let value = id.map_or_else(|| "no".to_owned(), |id| id.to_string());
         self.shared.set_string(kind.property(), &value)
     }
@@ -527,7 +609,7 @@ fn event_loop(shared: &Shared) {
                 }
             }
             ffi::EVENT_FILE_LOADED => {
-                add_subtitles(shared);
+                shared.file_loaded();
                 (shared.listener)(Event::Loaded);
             }
             ffi::EVENT_END_FILE => {
@@ -587,32 +669,6 @@ fn ended(api: &Api, reason: c_int, error: c_int) -> Option<End> {
         ffi::END_FILE_ERROR => Some(End::Failed(api.error_text(error))),
         ffi::END_FILE_REDIRECT => None,
         _ => Some(End::Stopped),
-    }
-}
-
-/// Adds the app's subtitle files once the video is open. The first one in the preferred
-/// language is shown when mpv chose none from the file itself.
-fn add_subtitles(shared: &Shared) {
-    let mut show = shared.get_string("sid").as_deref() == Some("no");
-    for subtitle in &shared.subtitles {
-        let preferred = shared
-            .subtitle_lang
-            .as_deref()
-            .is_some_and(|lang| tracks::same_language(lang, &subtitle.lang));
-        let flag = if show && preferred {
-            show = false;
-            "select"
-        } else {
-            "auto"
-        };
-        // A subtitle mpv refuses is skipped; the video plays on.
-        let _ = shared.command(&[
-            "sub-add",
-            &subtitle.url,
-            flag,
-            &subtitle.title,
-            &subtitle.lang,
-        ]);
     }
 }
 

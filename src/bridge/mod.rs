@@ -8,13 +8,16 @@ pub mod mpv;
 pub mod player;
 pub mod video;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::{DownloadInfo, MediaRef, QueryId, StreamId, Url, VideoRef};
+use duckly::model::{
+    DownloadInfo, MediaRef, ProviderId, QueryId, StreamId, SubtitleHints, Url, VideoRef,
+};
 use duckly::protocol::{Command, Event, InstallPreview, PlayHandle, View};
 use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
@@ -136,22 +139,33 @@ impl Bridge {
 
     /// Plays a prepared stream in the built-in player (decision 012) and reports its
     /// progress to the engine. `audio_langs` and `subtitle_langs` are the user's
-    /// preferences, best first.
+    /// preferences, best first; `names` name the addons subtitles come from.
     pub fn open_video(
         &self,
         handle: &PlayHandle,
         settings: &AppSettings,
         audio_langs: Vec<String>,
         subtitle_langs: Vec<String>,
+        names: &BTreeMap<ProviderId, String>,
     ) -> Result<(video::VideoSession, video::VideoFeed), String> {
+        let langs = video::Langs {
+            audio: audio_langs,
+            subtitles: subtitle_langs,
+        };
         video::open(
             self.runtime.handle(),
             self.handle.clone(),
             handle,
             settings,
-            audio_langs,
-            subtitle_langs,
+            langs,
+            names,
         )
+    }
+
+    /// Subtitles the installed addons have for one video, best first. The engine only
+    /// asks them while this feed lives; a playback hands over only what is known already.
+    pub fn subtitles(&self, video: VideoRef) -> ViewFeed {
+        self.watch(move |handle| handle.subtitles(video, SubtitleHints::default()))
     }
 
     /// Details of one title.

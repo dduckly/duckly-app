@@ -3,7 +3,7 @@
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use crate::theme;
-use crate::widgets::icon::spinner;
+use crate::widgets::icon::{Icon, icon, spinner};
 
 /// Look of a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,23 @@ fn shell(id: impl Into<ElementId>, kind: Kind) -> Stateful<Div> {
             .text_color(theme::muted())
             .opacity(0.6),
     }
+}
+
+/// A pill button with an icon before its label. The caller adds `.on_click(..)`.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    label: impl Into<SharedString>,
+    kind: Kind,
+) -> Stateful<Div> {
+    let color = match kind {
+        Kind::Primary => theme::ink(),
+        Kind::Ghost => theme::text(),
+        Kind::Disabled => theme::muted(),
+    };
+    shell(id, kind)
+        .child(icon(glyph, 16., color))
+        .child(label.into())
 }
 
 /// A pill button with a label. The caller adds `.on_click(..)`.

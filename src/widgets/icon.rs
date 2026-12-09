@@ -35,6 +35,10 @@ pub enum Icon {
     Fullscreen,
     /// Four corners pointing in.
     ExitFullscreen,
+    /// A check mark ("In library").
+    Check,
+    /// A bin (delete a download).
+    Trash,
     /// A circular arrow to the left (back 10 s).
     Rewind,
     /// A circular arrow to the right (forward 10 s).
@@ -58,6 +62,8 @@ impl Icon {
             Self::Muted => "icons/muted.svg",
             Self::Fullscreen => "icons/fullscreen.svg",
             Self::ExitFullscreen => "icons/exit-fullscreen.svg",
+            Self::Check => "icons/check.svg",
+            Self::Trash => "icons/trash.svg",
             Self::Rewind => "icons/rewind.svg",
             Self::Forward => "icons/forward.svg",
             Self::Refresh => "icons/refresh.svg",

@@ -339,18 +339,16 @@ fn download_row(
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap_2()
-                    .h(px(36.))
-                    .px(px(18.))
-                    .rounded(px(18.))
+                    .justify_center()
+                    .size(px(36.))
+                    .rounded_full()
                     .bg(theme::accent())
                     .text_color(theme::ink())
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .hover(|style| style.bg(theme::accent_hi()))
-                    .child(icon(Icon::Play, 11., theme::ink()))
-                    .child("Play")
+                    .child(icon(Icon::Play, 14., theme::ink()))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.send(Msg::Play(index), cx)
                     })),
@@ -373,7 +371,7 @@ fn download_row(
                     .rounded_full()
                     .cursor_pointer()
                     .hover(|style| style.bg(theme::white(0.08)))
-                    .child(icon(Icon::Close, 14., theme::secondary()))
+                    .child(icon(Icon::Trash, 16., theme::secondary()))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.send(Msg::AskRemove(index), cx)
                     })),

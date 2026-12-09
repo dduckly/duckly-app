@@ -17,7 +17,7 @@ use super::model::{DetailModel, Details, Episode, Msg, State};
 use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
-use crate::widgets::button::{Kind, button, pill, tag};
+use crate::widgets::button::{Kind, button, icon_button, pill, tag};
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
@@ -259,16 +259,11 @@ fn hero(
 ) -> impl IntoElement {
     let library = match in_library {
         None => button("library", "+ Add to library", Kind::Disabled),
-        Some(saved) => button(
-            "library",
-            if saved {
-                "✓ In library"
-            } else {
-                "+ Add to library"
-            },
-            Kind::Ghost,
-        )
-        .on_click(cx.listener(|this, _event, _window, cx| this.toggle_library(cx))),
+        // An icon, not "✓": some fonts draw that character as an emoji.
+        Some(true) => icon_button("library", Icon::Check, "In library", Kind::Ghost)
+            .on_click(cx.listener(|this, _event, _window, cx| this.toggle_library(cx))),
+        Some(false) => button("library", "+ Add to library", Kind::Ghost)
+            .on_click(cx.listener(|this, _event, _window, cx| this.toggle_library(cx))),
     };
     let mut facts = div()
         .flex()

@@ -88,13 +88,18 @@ jobs:
             macos-*) library=libmpv.2.dylib ;;
             *) library=libmpv-2.dll ;;
           esac
-          check="$RUNNER_TEMP/libmpv-check"
+          # On Windows this is Git Bash: its tar reads "D:\..." as a remote host, so the
+          # shell works with /d/... paths and cargo gets Windows ones.
+          native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
+          temp=$RUNNER_TEMP
+          if command -v cygpath >/dev/null; then temp=$(cygpath -u "$RUNNER_TEMP"); fi
+          check="$temp/libmpv-check"
           mkdir -p "$check/lib"
           tar -xzf "target/libmpv/libmpv-${{ matrix.platform }}.tar.gz" -C "$check/lib"
           cp -R crates/video "$check/video"
           printf '\n[workspace]\n' >> "$check/video/Cargo.toml"
-          export DUCKLY_LIBMPV="$check/lib/$library"
-          cargo test --manifest-path "$check/video/Cargo.toml" -- --ignored --nocapture
+          export DUCKLY_LIBMPV="$(native "$check/lib/$library")"
+          cargo test --manifest-path "$(native "$check/video/Cargo.toml")" -- --ignored --nocapture
 
       - uses: actions/upload-artifact@v7
         with:

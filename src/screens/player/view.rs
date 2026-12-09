@@ -43,6 +43,19 @@ struct Picture {
     image: Arc<RenderImage>,
     width: f32,
     height: f32,
+    /// It was drawn, so GPUI's atlas holds a copy that must be freed when it goes. A frame
+    /// never drawn (the window was hidden, or frames came faster than redraws) is simply
+    /// dropped, so a hidden window does not pile frames up.
+    painted: Rc<Cell<bool>>,
+}
+
+impl Picture {
+    /// Hands the frame to `retired` when the atlas holds it; drops it otherwise.
+    fn retire(self, retired: &Retired) {
+        if self.painted.get() {
+            retired.borrow_mut().push(self.image);
+        }
+    }
 }
 
 /// Where a bar was drawn last, to turn a mouse position into a fraction of it.
@@ -90,9 +103,10 @@ impl PlayerScreen {
             image,
             width: width as f32,
             height: height as f32,
+            painted: Rc::default(),
         };
         match self.picture.replace(picture) {
-            Some(old) => self.retired.borrow_mut().push(old.image),
+            Some(old) => old.retire(&self.retired),
             // The first frame: the controls may hide from now on, so their timer starts
             // again (it may have run out while the stream was still opening).
             None => {
@@ -473,7 +487,7 @@ impl Drop for PlayerScreen {
     fn drop(&mut self) {
         // The last frame leaves the atlas too.
         if let Some(picture) = self.picture.take() {
-            self.retired.borrow_mut().push(picture.image);
+            picture.retire(&self.retired);
         }
     }
 }
@@ -486,15 +500,19 @@ impl Render for PlayerScreen {
             _ => None,
         };
         let controls = self.model.controls_visible() || failed.is_some();
-        let picture = self
-            .picture
-            .as_ref()
-            .map(|picture| (picture.image.clone(), picture.width, picture.height));
+        let picture = self.picture.as_ref().map(|picture| {
+            (
+                picture.image.clone(),
+                picture.width,
+                picture.height,
+                picture.painted.clone(),
+            )
+        });
         // The frame, whole and centred, black around it.
         let video = canvas(
             |_bounds, _window, _cx| {},
             move |bounds, (), window, _cx| {
-                let Some((image, width, height)) = picture else {
+                let Some((image, width, height, painted)) = picture else {
                     return;
                 };
                 let (x, y, w, h) = model::contain(
@@ -506,7 +524,9 @@ impl Render for PlayerScreen {
                     size: size(px(w), px(h)),
                 };
                 // A frame that cannot be drawn is skipped; the next one comes shortly.
+                // Either way it may sit in the atlas now, so it is freed when it goes.
                 let _ = window.paint_image(bounds, target, Corners::all(px(0.)), image, 0, false);
+                painted.set(true);
             },
         )
         .absolute()

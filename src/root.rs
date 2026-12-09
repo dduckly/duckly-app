@@ -1103,7 +1103,13 @@ impl Root {
                         theme::bg_clear()
                     }),
             )
-            .on_click(cx.listener(move |this, _event, _window, cx| this.go(route.clone(), cx)))
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                // Addons in the top bar also leaves an addon's page for the grid.
+                if route == Route::Addons {
+                    this.addons.update(cx, |addons, cx| addons.show_grid(cx));
+                }
+                this.go(route.clone(), cx)
+            }))
     }
 
     /// A round icon button of the top bar (Downloads, Settings), lit when it is where the
@@ -1337,7 +1343,12 @@ impl Render for Root {
                 if this.nav.current() == &Route::Player && window.is_fullscreen() {
                     window.toggle_fullscreen();
                 } else {
-                    this.back(cx);
+                    // On an addon's page Esc goes back to the grid first.
+                    let left_page = this.nav.current() == &Route::Addons
+                        && this.addons.update(cx, |addons, cx| addons.show_grid(cx));
+                    if !left_page {
+                        this.back(cx);
+                    }
                 }
             }))
             .on_key_down(cx.listener(Self::player_key))

@@ -1,4 +1,5 @@
-//! Presentation model of the addons screen. Pure.
+//! Presentation model of the addons screen: the grid of installed addons and the page
+//! of one addon (design screens 03 and 04). Pure.
 //!
 //! Installing is two steps (spec section 5.1): the manifest is fetched and shown in a
 //! preview, and only an explicit Confirm installs it.
@@ -37,6 +38,8 @@ pub struct AddonRow {
     pub logo: Option<Url>,
     /// What it serves, in manifest order.
     pub resources: Vec<ResourceKind>,
+    /// Content types it handles, as people say them: `Movies`, `Series`.
+    pub types: Vec<String>,
     /// Its catalogs that are rows on Home: `Popular · Movies`.
     pub home_rows: Vec<String>,
     /// Its settings page, if it has one.
@@ -55,7 +58,27 @@ pub enum Configure {
     Required(Url),
 }
 
+/// Longest description a card shows; the page shows all of it.
+const CARD_DESCRIPTION: usize = 140;
+
 impl AddonRow {
+    /// The description for a card: at most [`CARD_DESCRIPTION`] characters, cut at a
+    /// word with "…", so every card in the grid has the same height.
+    pub fn short_description(&self) -> Option<String> {
+        let text = self.description.as_deref()?;
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.chars().count() <= CARD_DESCRIPTION {
+            return Some(text);
+        }
+        let cut: String = text.chars().take(CARD_DESCRIPTION).collect();
+        let cut = match cut.rfind(' ') {
+            Some(space) if space > CARD_DESCRIPTION / 2 => &cut[..space],
+            _ => cut.as_str(),
+        };
+        let cut = cut.trim_end_matches([',', '.', ';', ':', '-', ' ']);
+        Some(format!("{cut}…"))
+    }
+
     /// What it serves, as the card writes it: `Catalogs`, `Streams`, …
     pub fn provides(&self) -> Vec<String> {
         self.resources.iter().map(resource_label).collect()
@@ -201,7 +224,7 @@ impl Filter {
             Self::Catalogs => "Catalogs",
             Self::Streams => "Streams",
             Self::Subtitles => "Subtitles",
-            Self::Off => "Switched off",
+            Self::Off => "Off",
         }
     }
 
@@ -241,8 +264,10 @@ pub enum Msg {
     ConfirmRemove,
     /// The user kept the addon.
     CancelRemove,
-    /// Open or close the settings of a row.
-    ToggleSettings(usize),
+    /// A card was clicked: open that addon's page.
+    Open(usize),
+    /// Back to the grid ("← Addons", Esc).
+    Close,
     /// Fetch the manifest of a row again.
     Refresh(usize),
     /// Allow or block one resource for a row.
@@ -310,6 +335,11 @@ impl AddonsModel {
                     .map(str::to_owned),
                 logo: addon.logo.clone(),
                 resources: addon.resources.clone(),
+                types: addon
+                    .types
+                    .iter()
+                    .map(|kind| crate::screens::home::type_label(kind.as_str()))
+                    .collect(),
                 home_rows: addon
                     .catalogs
                     .iter()
@@ -404,9 +434,15 @@ impl AddonsModel {
         &self.overlap
     }
 
-    /// The addon whose settings are open.
-    pub fn expanded(&self) -> Option<&ProviderId> {
-        self.expanded.as_ref()
+    /// The addon whose page is open, with its index in `rows`.
+    pub fn opened(&self) -> Option<(usize, &AddonRow)> {
+        let id = self.expanded.as_ref()?;
+        self.rows.iter().enumerate().find(|(_, row)| &row.id == id)
+    }
+
+    /// How many addons a filter pill keeps.
+    pub fn count(&self, filter: Filter) -> usize {
+        self.rows.iter().filter(|row| filter.keeps(row)).count()
     }
 
     /// True while the engine works on an install; the form is locked.
@@ -480,9 +516,16 @@ impl AddonsModel {
                 self.removing = None;
                 Action::None
             }
-            Msg::ToggleSettings(index) => {
-                let id = self.rows.get(index).map(|row| row.id.clone());
-                self.expanded = if self.expanded == id { None } else { id };
+            Msg::Open(index) => {
+                if let Some(row) = self.rows.get(index) {
+                    self.expanded = Some(row.id.clone());
+                    self.removing = None;
+                }
+                Action::None
+            }
+            Msg::Close => {
+                self.expanded = None;
+                self.removing = None;
                 Action::None
             }
             Msg::Configure(index) => match self.rows.get(index).map(|row| &row.configure) {
@@ -864,13 +907,50 @@ mod tests {
     }
 
     #[test]
-    fn settings_open_and_close() {
+    fn a_card_opens_its_page_and_back_closes_it() {
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("one", true), addon("two", false)]));
+        model.update(Msg::Open(1));
+        let (index, row) = model.opened().unwrap();
+        assert_eq!((index, row.name.as_str()), (1, "two"));
+        model.update(Msg::Close);
+        assert!(model.opened().is_none());
+        model.update(Msg::Open(9));
+        assert!(model.opened().is_none());
+    }
+
+    #[test]
+    fn the_page_closes_when_its_addon_is_removed() {
         let mut model = AddonsModel::default();
         model.apply(&view(vec![addon("one", true)]));
-        model.update(Msg::ToggleSettings(0));
-        assert_eq!(model.expanded(), Some(&ProviderId::new("id:one")));
-        model.update(Msg::ToggleSettings(0));
-        assert_eq!(model.expanded(), None);
+        model.update(Msg::Open(0));
+        model.apply(&view(Vec::new()));
+        assert!(model.opened().is_none());
+    }
+
+    #[test]
+    fn cards_cut_long_descriptions_at_a_word() {
+        let mut long = addon("A", true);
+        long.description = Some(format!("Streams   from {}", "torrent sites, ".repeat(20)));
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![long, addon("B", true)]));
+        let short = model.rows()[0].short_description().unwrap();
+        assert!(short.starts_with("Streams from torrent"));
+        assert!(short.ends_with("sites…"), "{short}");
+        assert!(short.chars().count() <= CARD_DESCRIPTION + 1);
+        assert_eq!(model.rows()[1].short_description(), None);
+    }
+
+    #[test]
+    fn pills_count_what_they_keep() {
+        let mut streams = addon("B", true);
+        streams.resources = vec![ResourceKind::Stream];
+        let mut model = AddonsModel::default();
+        model.apply(&view(vec![addon("A", false), streams]));
+        assert_eq!(model.count(Filter::All), 2);
+        assert_eq!(model.count(Filter::Streams), 1);
+        assert_eq!(model.count(Filter::Off), 1);
+        assert_eq!(model.count(Filter::Subtitles), 0);
     }
 
     #[test]

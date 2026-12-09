@@ -1,6 +1,6 @@
-//! GPUI view of the built-in player (decision 012, design 06): the video over the whole window, the
-//! title and Back on top, the seek bar and buttons below, and a side panel for audio and
-//! subtitle tracks. The controls fade away while the video plays and come back when the
+//! GPUI view of the built-in player (decision 012, design 06): the video over the whole
+//! window, the title and Back on top, the seek bar and buttons in a glass card below, and a
+//! glass panel for subtitle and audio tracks. The controls fade away while the video plays and come back when the
 //! mouse moves.
 //!
 //! Frames arrive as images built from the player's pixels (never from a URL). Each new

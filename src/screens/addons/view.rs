@@ -148,7 +148,8 @@ impl AddonsScreen {
 
     fn want_logos(&self, urls: Vec<Url>, cx: &mut Context<Self>) {
         if !urls.is_empty() {
-            self.posters.update(cx, |posters, cx| posters.want(urls, cx));
+            self.posters
+                .update(cx, |posters, cx| posters.want(urls, cx));
         }
     }
 
@@ -197,7 +198,12 @@ impl AddonsScreen {
     }
 
     /// Design screen 04.
-    fn detail_page(&mut self, index: usize, row: &AddonRow, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn detail_page(
+        &mut self,
+        index: usize,
+        row: &AddonRow,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let logo = self.logo(row, cx);
         self.want_logos(row.logo.iter().cloned().collect(), cx);
         let removing = self.model.removing() == Some(&row.id);
@@ -215,9 +221,9 @@ impl AddonsScreen {
             .pt_8()
             .pb_12()
             .child(
-                div().flex().child(
-                    link("addon-back", "← Addons").on_click(Self::on(Msg::Close, cx)),
-                ),
+                div()
+                    .flex()
+                    .child(link("addon-back", "← Addons").on_click(Self::on(Msg::Close, cx))),
             )
             .child(detail_hero(index, row, logo, removing, cx))
             .child(
@@ -742,12 +748,7 @@ fn detail_facts(row: &AddonRow) -> Div {
                     .when(position > 0, |line| {
                         line.border_t_1().border_color(theme::border_card())
                     })
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .truncate()
-                            .child(title.to_owned()),
-                    )
+                    .child(div().text_size(px(14.)).truncate().child(title.to_owned()))
                     .child(
                         div()
                             .flex_none()
@@ -769,14 +770,12 @@ fn detail_facts(row: &AddonRow) -> Div {
         .child(label_line("PROVIDES"))
         .child(pills)
         .when(!row.types.is_empty(), |column| {
-            column
-                .child(label_line("HANDLES"))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .text_color(theme::secondary())
-                        .child(row.types.join(" · ")),
-                )
+            column.child(label_line("HANDLES")).child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(theme::secondary())
+                    .child(row.types.join(" · ")),
+            )
         })
         .child(label_line("ADDS TO HOME"))
         .child(rows)

@@ -44,7 +44,7 @@ fn poster() -> Div {
             div()
                 .w_full()
                 .aspect_ratio(POSTER_RATIO)
-                .rounded(px(8.))
+                .rounded(px(12.))
                 .bg(theme::surface_hi()),
         )
         .child(block(110., 14.))

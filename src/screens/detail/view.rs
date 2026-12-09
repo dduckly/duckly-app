@@ -338,7 +338,7 @@ fn hero(
                 .pt_1p5()
                 .child(library.h(px(44.)))
                 .children(details.trailer.clone().map(|url| {
-                    button("trailer", "▶ Trailer", Kind::Ghost)
+                    button("trailer", "Trailer", Kind::Ghost)
                         .h(px(44.))
                         .on_click(cx.listener(move |_this, _event, _window, cx| {
                             cx.emit(Action::OpenLink(url.clone()))

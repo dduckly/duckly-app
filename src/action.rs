@@ -71,16 +71,20 @@ pub enum DownloadAction {
         /// Keep it.
         keep: bool,
     },
-    /// Share a kept download with other peers, or stop.
-    Seed {
+    /// Stop or go on downloading (or sharing) one download; the keep choice stays.
+    Pause {
         /// Download id.
         id: String,
-        /// Share it.
-        on: bool,
+        /// Stop it.
+        paused: bool,
     },
+    /// Stop every download.
+    PauseAll,
+    /// Let every download go on.
+    ResumeAll,
     /// Delete a download and its files.
     Remove(String),
-    /// Play the video of a finished download; carries the torrent's name.
+    /// Play a download through the engine, finished or not; carries its id.
     Play(String),
     /// Show the downloads folder in the file manager.
     OpenFolder,

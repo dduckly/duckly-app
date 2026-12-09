@@ -36,18 +36,10 @@ pub struct DownloadRow {
     pub tone: Tone,
     /// Kept after watching (not part of the cache).
     pub kept: bool,
-    /// Shared with other peers now.
-    pub seeding: bool,
-    /// Can be shared: kept and complete.
-    pub can_seed: bool,
     /// A player reads it right now.
     pub watching: bool,
-    /// Stopped before the end: "Continue download" can finish it.
-    pub can_resume: bool,
-    /// Finished, with a name to find its file by: "Play" opens it.
-    pub can_play: bool,
-    /// The torrent's name: its file or folder in the download folder.
-    name: Option<String>,
+    /// Stopped: the button says "Continue"; otherwise it says "Pause".
+    pub paused: bool,
 }
 
 /// User input and answers on the Downloads screen.
@@ -57,12 +49,14 @@ pub enum Msg {
     Loaded(Vec<DownloadInfo>),
     /// "Keep" / "Don't keep" of a row.
     ToggleKeep(usize),
-    /// "Continue download" of a stopped row: keep it and finish it in the background.
-    Resume(usize),
-    /// "Play" of a finished row.
+    /// "Pause" / "Continue" of a row.
+    TogglePause(usize),
+    /// "Pause all" at the top.
+    PauseAll,
+    /// "Continue all" at the top.
+    ResumeAll,
+    /// "Play" of a row.
     Play(usize),
-    /// "Share" / "Stop sharing" of a row.
-    ToggleSeed(usize),
     /// "Delete" of a row: asks first.
     AskRemove(usize),
     /// "Keep it" in the question.
@@ -105,6 +99,16 @@ impl DownloadsModel {
         &self.summary
     }
 
+    /// Some download is running: "Pause all" has something to do.
+    pub fn any_running(&self) -> bool {
+        self.rows.iter().any(|row| !row.paused)
+    }
+
+    /// Some download is paused: "Continue all" has something to do.
+    pub fn any_paused(&self) -> bool {
+        self.rows.iter().any(|row| row.paused)
+    }
+
     /// Answers a user input or a fresh list.
     pub fn update(&mut self, msg: Msg) -> Action {
         match msg {
@@ -131,28 +135,18 @@ impl DownloadsModel {
                     keep: !row.kept,
                 })
             }),
-            // The engine finishes a download in the background when it is kept (engine
-            // decision 040); a cached one would be deleted again, so continuing keeps it.
-            Msg::Resume(index) => match self.rows.get(index) {
-                Some(row) if row.can_resume => Action::Download(DownloadAction::Keep {
+            // Pausing and continuing leave the keep choice alone (engine decision 049).
+            Msg::TogglePause(index) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Download(DownloadAction::Pause {
                     id: row.id.clone(),
-                    keep: true,
-                }),
-                _ => Action::None,
-            },
-            Msg::Play(index) => match self.rows.get(index) {
-                Some(row) if row.can_play => row.name.clone().map_or(Action::None, |name| {
-                    Action::Download(DownloadAction::Play(name))
-                }),
-                _ => Action::None,
-            },
-            Msg::ToggleSeed(index) => match self.rows.get(index) {
-                Some(row) if row.can_seed => Action::Download(DownloadAction::Seed {
-                    id: row.id.clone(),
-                    on: !row.seeding,
-                }),
-                _ => Action::None,
-            },
+                    paused: !row.paused,
+                })
+            }),
+            Msg::PauseAll => Action::Download(DownloadAction::PauseAll),
+            Msg::ResumeAll => Action::Download(DownloadAction::ResumeAll),
+            Msg::Play(index) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Download(DownloadAction::Play(row.id.clone()))
+            }),
             Msg::AskRemove(index) => {
                 self.removing = self.rows.get(index).map(|row| row.id.clone());
                 Action::None
@@ -203,14 +197,8 @@ fn row(item: &DownloadInfo) -> DownloadRow {
         status,
         tone,
         kept: item.kept,
-        seeding: item.seeding,
-        can_seed: item.kept && item.complete,
         watching: item.watching,
-        can_play: item.complete && name.is_some(),
-        name: name.map(str::to_owned),
-        can_resume: !item.complete
-            && !moving(item)
-            && (item.paused || item.activity.error.is_some()),
+        paused: item.paused && !moving(item),
     }
 }
 
@@ -299,6 +287,7 @@ mod tests {
             seeding: false,
             paused: false,
             watching: false,
+            video: None,
             activity: DownloadActivity {
                 peers: 3,
                 down_rate: 2048,
@@ -323,7 +312,7 @@ mod tests {
         assert_eq!(row.size, "250 B of 1000 B");
         assert_eq!(row.status, "Downloading · 2.0 KiB/s · 3 peers");
         assert_eq!(row.tone, Tone::Good);
-        assert!(!row.can_seed);
+        assert!(!row.paused);
     }
 
     #[test]
@@ -340,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn keep_and_share_send_the_opposite_state() {
+    fn keep_and_pause_send_the_opposite_state() {
         let mut kept = item("a", 1000, true);
         kept.kept = true;
         let mut model = loaded(vec![kept, item("b", 10, false)]);
@@ -352,19 +341,18 @@ mod tests {
             })
         );
         assert_eq!(
-            model.update(Msg::ToggleSeed(0)),
-            Action::Download(DownloadAction::Seed {
-                id: "a".to_owned(),
-                on: true,
+            model.update(Msg::TogglePause(1)),
+            Action::Download(DownloadAction::Pause {
+                id: "b".to_owned(),
+                paused: true,
             })
         );
-        // Only kept, complete downloads can be shared.
-        assert_eq!(model.update(Msg::ToggleSeed(1)), Action::None);
         assert_eq!(model.update(Msg::ToggleKeep(9)), Action::None);
+        assert_eq!(model.update(Msg::TogglePause(9)), Action::None);
     }
 
     #[test]
-    fn a_stopped_download_can_continue_and_a_moving_one_is_not_paused() {
+    fn a_paused_download_continues_and_a_moving_one_is_not_paused() {
         let mut stopped = item("a", 400, false);
         stopped.paused = true;
         stopped.activity.down_rate = 0;
@@ -372,28 +360,31 @@ mod tests {
         moving.paused = true;
         let mut model = loaded(vec![stopped, moving]);
         assert_eq!(model.rows()[0].status, "Paused");
-        assert!(model.rows()[0].can_resume);
+        assert!(model.rows()[0].paused);
         assert_eq!(model.rows()[1].status, "Downloading · 2.0 KiB/s · 3 peers");
-        assert!(!model.rows()[1].can_resume);
+        assert!(!model.rows()[1].paused);
+        assert!(model.any_paused() && model.any_running());
         assert_eq!(
-            model.update(Msg::Resume(0)),
-            Action::Download(DownloadAction::Keep {
+            model.update(Msg::TogglePause(0)),
+            Action::Download(DownloadAction::Pause {
                 id: "a".to_owned(),
-                keep: true,
+                paused: false,
             })
         );
-        assert_eq!(model.update(Msg::Resume(1)), Action::None);
+        assert_eq!(
+            model.update(Msg::ResumeAll),
+            Action::Download(DownloadAction::ResumeAll)
+        );
     }
 
     #[test]
-    fn a_finished_download_plays_by_its_name() {
+    fn any_download_plays_by_its_id() {
         let mut model = loaded(vec![item("a", 1000, true), item("b", 10, false)]);
         assert_eq!(
-            model.update(Msg::Play(0)),
-            Action::Download(DownloadAction::Play("Film.2020.1080p.mkv".to_owned()))
+            model.update(Msg::Play(1)),
+            Action::Download(DownloadAction::Play("b".to_owned()))
         );
-        assert!(!model.rows()[1].can_play);
-        assert_eq!(model.update(Msg::Play(1)), Action::None);
+        assert_eq!(model.update(Msg::Play(5)), Action::None);
     }
 
     #[test]

@@ -8,7 +8,7 @@ pub mod player;
 
 use std::fmt;
 use std::future::Future;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -284,26 +284,6 @@ impl Bridge {
             .map_err(|error| format!("could not save the settings: {error}"))
     }
 
-    /// The video file of a finished download, found by the torrent's `name` inside the
-    /// engine's download folder (decision 011): the file itself, or the largest video in
-    /// its folder. The name must be one plain path part, so nothing outside the download
-    /// folder can be reached.
-    pub fn download_file(&self, name: &str) -> Result<PathBuf, String> {
-        let folder = self
-            .downloads_dir()
-            .ok_or_else(|| "This build downloads nothing.".to_owned())?;
-        let part = Path::new(name);
-        let plain = part.components().count() == 1
-            && matches!(part.components().next(), Some(Component::Normal(_)));
-        if !plain {
-            return Err("This download has an unusual name and cannot be opened.".to_owned());
-        }
-        let root = folder.join(part);
-        let mut files = Vec::new();
-        collect_files(&root, 0, &mut files);
-        pick_video(&files).ok_or_else(|| "No video file was found in this download.".to_owned())
-    }
-
     /// Keeps a download after watching, or gives it back to the cache.
     pub fn set_keep(
         &self,
@@ -319,16 +299,47 @@ impl Bridge {
         })
     }
 
-    /// Shares a kept download with other peers, or stops sharing it.
-    pub fn set_seeding(
+    /// Stops or lets go on one download; the keep choice stays (engine decision 049).
+    pub fn set_paused(
         &self,
         id: String,
-        on: bool,
+        paused: bool,
     ) -> impl Future<Output = Result<(), String>> + 'static {
         let handle = self.handle.clone();
         self.run(async move {
             handle
-                .set_seeding(&id, on)
+                .set_paused(&id, paused)
+                .await
+                .map_err(|error| error.message)
+        })
+    }
+
+    /// Stops every download, or lets every one go on.
+    pub fn set_all_paused(
+        &self,
+        paused: bool,
+    ) -> impl Future<Output = Result<(), String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            let done = if paused {
+                handle.pause_all().await
+            } else {
+                handle.resume_all().await
+            };
+            done.map_err(|error| error.message)
+        })
+    }
+
+    /// Prepares a download for the player through the gateway, finished or not; progress
+    /// counts for Continue watching (engine decision 049).
+    pub fn play_download(
+        &self,
+        id: String,
+    ) -> impl Future<Output = Result<Playback, String>> + 'static {
+        let handle = self.handle.clone();
+        self.run(async move {
+            handle
+                .play_download(&id)
                 .await
                 .map_err(|error| error.message)
         })
@@ -456,42 +467,6 @@ impl Explainer {
     }
 }
 
-/// Video file endings a player opens.
-const VIDEO_ENDINGS: [&str; 11] = [
-    "mkv", "mp4", "m4v", "avi", "mov", "webm", "wmv", "flv", "ts", "mpg", "mpeg",
-];
-
-/// Files under `path` (or `path` itself) with their sizes, at most three folders deep.
-fn collect_files(path: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return;
-    };
-    // Links are not followed: they could lead out of the download folder.
-    if meta.is_file() {
-        out.push((path.to_path_buf(), meta.len()));
-    } else if meta.is_dir() && depth < 3 {
-        let Ok(entries) = std::fs::read_dir(path) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            collect_files(&entry.path(), depth + 1, out);
-        }
-    }
-}
-
-/// The largest file with a video ending.
-fn pick_video(files: &[(PathBuf, u64)]) -> Option<PathBuf> {
-    files
-        .iter()
-        .filter(|(path, _)| {
-            path.extension()
-                .and_then(|ending| ending.to_str())
-                .is_some_and(|ending| VIDEO_ENDINGS.contains(&ending.to_lowercase().as_str()))
-        })
-        .max_by_key(|(_, size)| *size)
-        .map(|(path, _)| path.clone())
-}
-
 /// Snapshots of the downloads list for the UI. Dropping it stops the polling.
 pub struct DownloadsFeed {
     rx: watch::Receiver<Option<Arc<Vec<DownloadInfo>>>>,
@@ -562,18 +537,6 @@ mod tests {
             .runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(seconds), work).await })
             .expect("an answer in time")
-    }
-
-    #[test]
-    fn the_largest_video_of_a_download_is_played() {
-        let files = vec![
-            (PathBuf::from("a/sample.mkv"), 10),
-            (PathBuf::from("a/film.MKV"), 900),
-            (PathBuf::from("a/film.nfo"), 5_000),
-            (PathBuf::from("a/subs.srt"), 3),
-        ];
-        assert_eq!(pick_video(&files), Some(PathBuf::from("a/film.MKV")));
-        assert_eq!(pick_video(&[(PathBuf::from("x.txt"), 1)]), None);
     }
 
     #[test]

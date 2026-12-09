@@ -585,24 +585,52 @@ impl Root {
                 let pending = bridge.set_keep(id, keep);
                 self.after_download(pending, cx);
             }
-            DownloadAction::Seed { id, on } => {
-                let pending = bridge.set_seeding(id, on);
+            DownloadAction::Pause { id, paused } => {
+                let pending = bridge.set_paused(id, paused);
                 self.after_download(pending, cx);
             }
-            DownloadAction::Play(name) => {
-                match bridge
-                    .download_file(&name)
-                    .and_then(|file| player::play_file(&file, &self.app_settings))
-                {
-                    Ok(text) => self.toast(Toast::new(Severity::Info, text), cx),
-                    Err(error) => self.toast(Toast::new(Severity::Error, error), cx),
-                }
+            DownloadAction::PauseAll => {
+                let pending = bridge.set_all_paused(true);
+                self.after_download(pending, cx);
+            }
+            DownloadAction::ResumeAll => {
+                let pending = bridge.set_all_paused(false);
+                self.after_download(pending, cx);
+            }
+            DownloadAction::Play(id) => {
+                let pending = bridge.play_download(id);
+                self.play_prepared(pending, cx);
             }
             DownloadAction::Remove(id) => {
                 let pending = bridge.remove_download(id);
                 self.after_download(pending, cx);
             }
         }
+    }
+
+    /// Hands a playback the engine prepares (a download, engine decision 049) to the
+    /// player from Settings, follows mpv for progress, and says where it went.
+    fn play_prepared(
+        &mut self,
+        pending: impl std::future::Future<Output = Result<Playback, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = self.app_settings.clone();
+        cx.spawn(async move |this, cx| {
+            let started = pending
+                .await
+                .and_then(|playback| player::start(&playback, &settings));
+            let _ = this.update(cx, |root, cx| match started {
+                Ok(started) => {
+                    if let (Some(socket), Some(bridge)) = (started.progress, &root.bridge) {
+                        bridge.follow_player(socket);
+                    }
+                    root.toast(Toast::new(Severity::Info, started.text), cx);
+                }
+                Err(error) => root.toast(Toast::new(Severity::Error, error), cx),
+            });
+        })
+        .detach();
     }
 
     /// Waits for a downloads command, shows its error, and asks for a fresh list at once.

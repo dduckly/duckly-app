@@ -58,6 +58,31 @@ impl DownloadsScreen {
     }
 }
 
+impl DownloadsScreen {
+    /// "Pause all" and "Continue all" when they have something to do, and the folder.
+    fn header_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let loaded = self.model.is_loaded() && !self.offline;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .when(loaded && self.model.any_running(), |row| {
+                row.child(button("pause-all", "Pause all", Kind::Ghost).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::PauseAll, cx)),
+                ))
+            })
+            .when(loaded && self.model.any_paused(), |row| {
+                row.child(button("resume-all", "Continue all", Kind::Ghost).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::ResumeAll, cx)),
+                ))
+            })
+            .child(button("open-folder", folder_label(), Kind::Ghost).on_click(
+                cx.listener(|this, _event, _window, cx| this.send(Msg::OpenFolder, cx)),
+            ))
+    }
+}
+
 /// "Show in Finder" in the words of each platform.
 fn folder_label() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -104,9 +129,7 @@ impl Render for DownloadsScreen {
                                 .child(folder)
                         })),
                 )
-                .child(button("open-folder", folder_label(), Kind::Ghost).on_click(
-                    cx.listener(|this, _event, _window, cx| this.send(Msg::OpenFolder, cx)),
-                ));
+                .child(self.header_buttons(cx));
         let page = div()
             .id("downloads")
             .flex_1()
@@ -224,39 +247,33 @@ fn download_row(
             )
     } else {
         let keep_label = if row.kept { "Kept" } else { "Keep" };
-        let mut actions = div().flex().items_center().gap_4();
-        if row.can_play {
-            actions = actions.child(
+        let pause_label = if row.paused { "Continue" } else { "Pause" };
+        div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
                 button(("play", index), "Play", Kind::Primary)
                     .h(px(28.))
                     .text_size(px(12.))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.send(Msg::Play(index), cx)
                     })),
-            );
-        }
-        if row.can_resume {
-            actions = actions.child(
-                button(("resume", index), "Continue download", Kind::Primary)
+            )
+            .child(
+                button(("pause", index), pause_label, Kind::Ghost)
                     .h(px(28.))
                     .text_size(px(12.))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::Resume(index), cx)
+                        this.send(Msg::TogglePause(index), cx)
                     })),
-            );
-        }
-        actions = actions.child(pill(("keep", index), keep_label, row.kept, true).on_click(
-            cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
-        ));
-        if row.can_seed {
-            let label = if row.seeding { "Sharing" } else { "Share" };
-            actions = actions.child(pill(("seed", index), label, row.seeding, true).on_click(
-                cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleSeed(index), cx)),
-            ));
-        }
-        actions.child(link(("delete", index), "Delete").on_click(
-            cx.listener(move |this, _event, _window, cx| this.send(Msg::AskRemove(index), cx)),
-        ))
+            )
+            .child(pill(("keep", index), keep_label, row.kept, true).on_click(
+                cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
+            ))
+            .child(link(("delete", index), "Delete").on_click(
+                cx.listener(move |this, _event, _window, cx| this.send(Msg::AskRemove(index), cx)),
+            ))
     };
     let note = if row.kept {
         "Kept after watching"

@@ -1,9 +1,9 @@
-# 011: Playing a finished download
+# 011: Playing, pausing and continuing downloads
 
-- **Status:** accepted
-- **Context:** The Downloads screen lists torrents the engine downloaded. The user wants to play one from there. The engine has no "play this download" command; it plays only streams of a live streams query.
+- **Status:** accepted; the first version (playing a finished file from disk) is replaced by engine decision 049.
+- **Context:** The Downloads screen lists torrents the engine downloaded. The user wants to play one, and to pause and continue downloading, without that changing whether the file is kept.
 - **Decision:**
-  - A finished download gets "Play". The bridge finds its file in the engine's download folder (`download_folder()`) by the torrent's name, which must be one plain path part (no `..`, no separators), so nothing outside that folder is reached. A single file is played as it is; for a folder the largest file with a video ending is played, at most three folders deep, without following links.
-  - The player is the one Settings pick (decision 010); the path is exactly one argument, after `--` for mpv, like a link. This extends spec 7 ("http and https only"), which is about addresses from addons: a file the engine itself downloaded into its folder is not one of them.
-  - Not followed for progress: the engine applies `PlayerReport`s only to a playback it prepared.
-- **Consequences:** Unfinished downloads cannot be played from here; "Continue download" finishes them. An engine command that prepares a playback for a download (through the gateway, with progress) would replace this and also play unfinished ones.
+  - Every download has "Play": the app sends `play_download(id)` and hands the `Playback` to the player from Settings like any stream (the gateway serves it, finished or not). mpv is followed, so progress counts for Continue watching. The app no longer looks for files on disk itself.
+  - "Pause" / "Continue" per download (`set_paused`), "Pause all" / "Continue all" at the top (`pause_all`, `resume_all`). The keep choice stays as it is. For a kept file, pausing is the same as stopping sharing, so the separate Share pill is gone.
+  - The paused flag is trusted unless bytes are moving (a download that moves bytes is shown as running).
+- **Consequences:** Downloads from before engine decision 049 play without progress, and a multi-file one of those cannot be played (the engine does not know which file); the error is shown.

@@ -189,13 +189,21 @@ pub fn api() -> Result<&'static Api, Missing> {
 fn load() -> Result<Api, Missing> {
     let mut unusable = None;
     for path in os::candidates() {
-        let Ok(library) = Library::open(&path) else {
-            continue;
+        let library = match Library::open(&path) {
+            Ok(library) => library,
+            Err(reason) => {
+                // A file that is there but does not load is worth saying; one that is not
+                // there is just the next place to look.
+                if std::path::Path::new(&path).exists() && unusable.is_none() {
+                    unusable = Some(format!("{}: {reason}", path.to_string_lossy()));
+                }
+                continue;
+            }
         };
         match Api::from_library(library) {
             Ok(api) => return Ok(api),
             // Keep looking: an older copy may sit before a newer one.
-            Err(reason) => unusable = Some(reason),
+            Err(reason) => unusable = Some(format!("{}: {reason}", path.to_string_lossy())),
         }
     }
     Err(unusable.map_or(Missing::NotFound, Missing::Unusable))

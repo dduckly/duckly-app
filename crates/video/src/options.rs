@@ -67,6 +67,12 @@ pub(crate) fn startup(options: &Options) -> Vec<(&'static str, String)> {
         ("input-default-bindings", "no".to_owned()),
         ("osd-level", "0".to_owned()),
         ("audio-client-name", "Duckly".to_owned()),
+        // Frames are converted to BGRA on the CPU. Hardware decoders hand over 8-bit
+        // NV12, which the converter has fast code for (10-bit P010 runs in plain C), and
+        // the cheaper scaler is plenty for at most 1080p.
+        ("hwdec-image-format", "nv12".to_owned()),
+        ("sws-scaler", "bilinear".to_owned()),
+        ("sws-fast", "yes".to_owned()),
     ];
     if let Some(title) = &options.title {
         list.push(("force-media-title", title.clone()));
@@ -138,6 +144,7 @@ mod tests {
         assert_eq!(value(&list, "vo"), Some("libmpv"));
         assert_eq!(value(&list, "ytdl"), Some("no"));
         assert_eq!(value(&list, "load-scripts"), Some("no"));
+        assert_eq!(value(&list, "hwdec-image-format"), Some("nv12"));
         assert_eq!(value(&list, "start"), None);
     }
 

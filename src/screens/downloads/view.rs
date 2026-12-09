@@ -11,7 +11,8 @@ use gpui::{
 use super::model::{DownloadRow, DownloadsModel, Msg, Tone};
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, pill};
+use crate::widgets::button::{Kind, button};
+use crate::widgets::icon::{Icon, icon};
 use crate::widgets::layout::heading;
 use crate::widgets::notice::notice;
 use crate::widgets::skeleton;
@@ -68,17 +69,17 @@ impl DownloadsScreen {
             .items_center()
             .gap_2()
             .when(loaded && self.model.any_running(), |row| {
-                row.child(button("pause-all", "Pause all", Kind::Ghost).on_click(
+                row.child(outline("pause-all", "Pause all").on_click(
                     cx.listener(|this, _event, _window, cx| this.send(Msg::PauseAll, cx)),
                 ))
             })
             .when(loaded && self.model.any_paused(), |row| {
-                row.child(button("resume-all", "Continue all", Kind::Ghost).on_click(
+                row.child(outline("resume-all", "Continue all").on_click(
                     cx.listener(|this, _event, _window, cx| this.send(Msg::ResumeAll, cx)),
                 ))
             })
             .child(
-                button("open-folder", folder_label(), Kind::Ghost).on_click(
+                outline("open-folder", folder_label()).on_click(
                     cx.listener(|this, _event, _window, cx| this.send(Msg::OpenFolder, cx)),
                 ),
             )
@@ -103,6 +104,10 @@ impl Render for DownloadsScreen {
         } else {
             "Torrents Duckly downloaded to play them.".to_owned()
         };
+        let count = self
+            .model
+            .is_loaded()
+            .then(|| self.model.rows().len().to_string());
         let header = div()
             .flex()
             .items_end()
@@ -112,23 +117,54 @@ impl Render for DownloadsScreen {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_3()
                     .min_w_0()
-                    .child(heading("Downloads"))
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .text_color(theme::muted())
-                            .child(line),
+                            .flex()
+                            .items_baseline()
+                            .gap_3()
+                            .child(heading("Downloads"))
+                            .children(count.map(|count| {
+                                div()
+                                    .font_family(theme::MONO)
+                                    .text_size(px(14.))
+                                    .text_color(theme::muted())
+                                    .child(count)
+                            })),
                     )
-                    .children(self.folder.clone().map(|folder| {
+                    .child(
                         div()
-                            .font_family(theme::MONO)
-                            .text_size(px(12.))
-                            .text_color(theme::faint())
-                            .truncate()
-                            .child(folder)
-                    })),
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .min_w_0()
+                            .text_size(px(14.))
+                            .text_color(theme::secondary())
+                            .child(div().flex_none().child(line))
+                            .children(self.folder.clone().map(|folder| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .size(px(3.))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(theme::muted()),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(theme::MONO)
+                                            .text_size(px(12.))
+                                            .text_color(theme::muted())
+                                            .truncate()
+                                            .child(folder),
+                                    )
+                            })),
+                    ),
             )
             .child(self.header_buttons(cx));
         let page = div()
@@ -138,7 +174,7 @@ impl Render for DownloadsScreen {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_8()
+            .gap_7()
             .px_12()
             .pt_10()
             .pb_12()
@@ -150,7 +186,7 @@ impl Render for DownloadsScreen {
             ));
         }
         if !self.model.is_loaded() {
-            return page.child(skeleton::rows("downloads-sk", 3, 96.));
+            return page.child(skeleton::rows("downloads-sk", 3, 128.));
         }
         if self.model.rows().is_empty() {
             return page.child(empty());
@@ -161,7 +197,12 @@ impl Render for DownloadsScreen {
             let asking = removing.as_deref() == Some(row.id.as_str());
             list = list.child(download_row(index, row, asking, cx));
         }
-        page.child(list)
+        page.child(list).child(
+            div()
+                .text_size(px(13.))
+                .text_color(theme::muted())
+                .child("Downloads are removed after you finish watching, unless you keep them."),
+        )
     }
 }
 
@@ -190,17 +231,48 @@ fn empty() -> Div {
         )
 }
 
-/// A quiet text button.
-fn link(id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
+/// The design's 36 px outlined pill. The caller adds `.on_click(..)`.
+fn outline(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>) -> Stateful<Div> {
     div()
         .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(36.))
+        .px_4()
+        .rounded(px(18.))
+        .border_1()
+        .border_color(theme::white(0.14))
         .text_size(px(13.))
-        .text_color(theme::muted())
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(|style| style.text_color(theme::text()))
-        .child(label)
+        .hover(|style| style.bg(theme::white(0.06)))
+        .child(label.into())
 }
 
+/// A small on/off switch, 34 × 20.
+fn small_switch(on: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .when(on, |track| track.justify_end())
+        .w(px(34.))
+        .h(px(20.))
+        .px(px(2.))
+        .rounded(px(10.))
+        .bg(if on {
+            theme::accent()
+        } else {
+            theme::white(0.16)
+        })
+        .child(div().size(px(16.)).rounded_full().bg(theme::text()))
+}
+
+/// One download (design 09): a poster place, the title, file and size, the progress
+/// bar, the status and "Keep after watching"; Play, Pause or Continue, and Delete.
 fn download_row(
     index: usize,
     row: &DownloadRow,
@@ -208,22 +280,31 @@ fn download_row(
     cx: &mut Context<DownloadsScreen>,
 ) -> Div {
     let color = match row.tone {
-        Tone::Good => theme::secondary(),
-        Tone::Neutral => theme::muted(),
+        Tone::Good => theme::accent(),
+        Tone::Neutral => theme::secondary(),
         Tone::Bad => theme::danger(),
     };
+    // "Downloading · 2.1 MiB/s · 34 peers": the state in colour, the rest quiet.
+    let (state, rest) = row
+        .status
+        .split_once(" · ")
+        .map_or((row.status.as_str(), ""), |(state, rest)| (state, rest));
     let share = f32::from(row.progress) / 1000.0;
     let bar = div()
         .h(px(4.))
         .w_full()
-        .rounded_full()
-        .bg(theme::raised())
+        .rounded(px(2.))
+        .bg(theme::white(0.1))
         .child(
             div()
                 .h_full()
                 .w(relative(share))
-                .rounded_full()
-                .bg(theme::accent()),
+                .rounded(px(2.))
+                .bg(if row.paused {
+                    theme::muted()
+                } else {
+                    theme::accent()
+                }),
         );
     let actions: Div = if asking {
         div()
@@ -247,117 +328,172 @@ fn download_row(
                 ),
             )
     } else {
-        let keep_label = if row.kept { "Kept" } else { "Keep" };
         let pause_label = if row.paused { "Continue" } else { "Pause" };
         div()
             .flex()
             .items_center()
-            .gap_4()
+            .gap_2()
             .child(
-                button(("play", index), "Play", Kind::Primary)
-                    .h(px(28.))
-                    .text_size(px(12.))
+                div()
+                    .id(("play", index))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .h(px(36.))
+                    .px(px(18.))
+                    .rounded(px(18.))
+                    .bg(theme::accent())
+                    .text_color(theme::ink())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::accent_hi()))
+                    .child(icon(Icon::Play, 11., theme::ink()))
+                    .child("Play")
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.send(Msg::Play(index), cx)
                     })),
             )
             .child(
-                button(("pause", index), pause_label, Kind::Ghost)
-                    .h(px(28.))
-                    .text_size(px(12.))
+                outline(("pause", index), pause_label)
+                    .min_w(px(96.))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.send(Msg::TogglePause(index), cx)
                     })),
             )
-            .child(pill(("keep", index), keep_label, row.kept, true).on_click(
-                cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
-            ))
-            .child(link(("delete", index), "Delete").on_click(
-                cx.listener(move |this, _event, _window, cx| this.send(Msg::AskRemove(index), cx)),
-            ))
+            .child(
+                div()
+                    .id(("delete", index))
+                    .size(px(36.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::white(0.08)))
+                    .child(icon(Icon::Close, 14., theme::secondary()))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.send(Msg::AskRemove(index), cx)
+                    })),
+            )
     };
-    let note = if row.kept {
-        "Kept after watching"
-    } else {
-        "Removed after watching"
-    };
+    let keep = div()
+        .id(("keep", index))
+        .ml_auto()
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .cursor_pointer()
+        .text_color(theme::secondary())
+        .child("Keep after watching")
+        .child(small_switch(row.kept))
+        .on_click(cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)));
     div()
         .flex()
-        .flex_col()
-        .gap_3()
-        .p(px(20.))
-        .rounded(px(12.))
-        .bg(theme::surface())
+        .items_center()
+        .gap_5()
+        .pl_4()
+        .pr_5()
+        .py_4()
+        .rounded(px(16.))
+        .bg(theme::white(0.035))
         .border_1()
         .border_color(if row.watching {
             theme::accent_line()
         } else {
-            theme::border_card()
+            theme::white(0.08)
         })
         .child(
             div()
+                .w(px(64.))
+                .h(px(96.))
+                .flex_none()
+                .rounded(px(8.))
+                .bg(theme::placeholder())
+                .border_1()
+                .border_color(theme::white(0.06)),
+        )
+        .child(
+            div()
                 .flex()
-                .items_start()
-                .justify_between()
-                .gap_4()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_2p5()
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap_1()
+                        .items_baseline()
+                        .gap_2p5()
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(16.))
+                                .min_w_0()
+                                .text_size(px(17.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(row.title.clone()),
                         )
-                        .children(row.file.clone().map(|file| {
+                        .children(row.watching.then(|| {
                             div()
-                                .font_family(theme::MONO)
-                                .text_size(px(11.))
+                                .flex_none()
+                                .text_size(px(13.))
                                 .text_color(theme::muted())
-                                .truncate()
-                                .child(file)
-                        })),
+                                .child("Playing now")
+                        }))
+                        .child(
+                            div()
+                                .ml_auto()
+                                .flex_none()
+                                .font_family(theme::MONO)
+                                .text_size(px(12.))
+                                .text_color(theme::text_soft())
+                                .child(row.size.clone()),
+                        ),
                 )
-                .child(
+                .children(row.file.clone().map(|file| {
                     div()
-                        .flex_none()
                         .font_family(theme::MONO)
-                        .text_size(px(12.))
-                        .text_color(theme::secondary())
-                        .child(row.size.clone()),
-                ),
-        )
-        .child(bar)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
+                        .text_size(px(11.))
+                        .text_color(theme::muted())
+                        .truncate()
+                        .child(file)
+                }))
+                .child(bar)
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap_1()
+                        .items_center()
+                        .gap_4()
                         .min_w_0()
+                        .text_size(px(13.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .flex_none()
                                 .text_color(color)
-                                .truncate()
-                                .child(row.status.clone()),
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(state.to_owned()),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .text_color(theme::faint())
-                                .child(note),
-                        ),
-                )
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme::muted())
+                                .child(rest.to_owned()),
+                        )
+                        .child(keep),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .pl_3()
+                .border_l_1()
+                .border_color(theme::white(0.07))
                 .child(actions),
         )
 }

@@ -9,7 +9,7 @@ change.
 Duckly plays video in its own window with **libmpv** (mpv) and **FFmpeg**. Nikola
 Nedeljkovic builds them for Duckly and distributes them under the **GNU Lesser General
 Public License**. FFmpeg is unmodified. mpv carries one small build fix, shipped in
-`licenses/patches` and kept in `packaging/libmpv/patches` of the Duckly repository.
+`licenses/patches` and kept in `packaging/libmpv/patches/<platform>` of the Duckly repository.
 
 - **mpv** (https://mpv.io) is built with `-Dgpl=false`. This makes it available under the
   LGPL version 2.1 or later.

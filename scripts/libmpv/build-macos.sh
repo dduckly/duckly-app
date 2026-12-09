@@ -83,7 +83,7 @@ fi
 if ! done_before mpv; then
   step "build libmpv (LGPL)"
   rm -rf "$WORK/build-mpv"
-  apply_patches mpv
+  apply_patches mpv macos
   # Our libraries exist only as static ones, so their own dependencies must be named too:
   # pkg-config answers with --static. (Meson's prefer_static would do that, but it also
   # asks for a static iconv, which macOS does not have.)

@@ -68,18 +68,21 @@ meson_build() {
   mark_done "$name"
 }
 
-# apply_patches PROJECT: applies packaging/libmpv/patches/PROJECT-*.patch to its sources,
-# once. A patch that neither applies nor is applied already stops the build (the sources
-# changed under it). The patches ship with the build (licenses/patches), as the LGPL asks.
+# apply_patches PROJECT PLATFORM: applies packaging/libmpv/patches/PLATFORM/PROJECT-*.patch
+# to its sources, once. A patch that neither applies nor is applied already stops the
+# build (the sources changed under it). The applied patches ship with the build
+# (licenses/patches), as the LGPL asks. Patches are applied whatever their line endings
+# (a Windows checkout may turn them into CRLF).
 apply_patches() {
-  local project=$1
-  for patch in "$ROOT"/packaging/libmpv/patches/"$project"-*.patch; do
+  local project=$1 platform=$2
+  mkdir -p "$WORK/applied-patches"
+  for patch in "$ROOT"/packaging/libmpv/patches/"$platform"/"$project"-*.patch; do
     [ -e "$patch" ] || continue
-    if git -C "$SRC/$project" apply --reverse --check "$patch" 2>/dev/null; then
-      continue
+    if ! git -C "$SRC/$project" apply --ignore-whitespace --reverse --check "$patch" 2>/dev/null; then
+      step "patch $project: $(basename "$patch")"
+      git -C "$SRC/$project" apply --ignore-whitespace "$patch"
     fi
-    step "patch $project: $(basename "$patch")"
-    git -C "$SRC/$project" apply "$patch"
+    cp "$patch" "$WORK/applied-patches/"
   done
 }
 
@@ -128,8 +131,10 @@ licenses() {
   copy_license "$out" mpv LICENSE.LGPL Copyright
   copy_license "$out" ffmpeg COPYING.LGPLv2.1 LICENSE.md
   cp "$ROOT/THIRD-PARTY-NOTICES.md" "$out/licenses/"
-  mkdir -p "$out/licenses/patches"
-  cp "$ROOT"/packaging/libmpv/patches/* "$out/licenses/patches/"
+  if [ -n "$(ls -A "$WORK/applied-patches" 2>/dev/null)" ]; then
+    mkdir -p "$out/licenses/patches"
+    cp "$WORK"/applied-patches/* "$out/licenses/patches/"
+  fi
 }
 
 # build_info OUT: what was built from what, for the notices and for debugging.

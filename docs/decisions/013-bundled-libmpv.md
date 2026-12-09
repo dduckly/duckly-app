@@ -27,7 +27,7 @@
      - Signed ad hoc.
      - mpv is built without Cocoa (which would need Swift). mpv 0.40 then leaves out
        `osdep/utils-mac.c`, which its CoreAudio output needs. One small patch
-       (`packaging/libmpv/patches/`) adds that file back. The patch ships with the build,
+       (`packaging/libmpv/patches/macos/`) adds that file back. The patch ships with the build,
        as the LGPL asks.
      - The script loads the finished library once (`ctypes`, resolving every symbol),
        because mpv links with undefined symbols allowed.
@@ -68,7 +68,7 @@
     `libmpv2-sys` are only bindings.
 - **Consequences:**
   - **Order of a first release with the player inside:**
-    1. Push the tag `libmpv-0.40.0-2`.
+    1. Push the tag `libmpv-0.40.0-3`.
     2. Wait for the libmpv release.
     3. Tag the app.
   - **Size:** the app archive grows by roughly 30–60 MB (Windows more, because of the

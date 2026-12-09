@@ -369,16 +369,33 @@ impl PlayerModel {
         }
     }
 
-    /// `12:34 / 1:45:00`, or just the position while the length is unknown.
-    pub fn time_text(&self) -> String {
-        let position = match (self.scrub, self.duration) {
+    /// Where the bar is, in seconds: the dragged spot while scrubbing.
+    fn shown_position(&self) -> f64 {
+        match (self.scrub, self.duration) {
             (Some(fraction), Some(duration)) => fraction * duration,
             _ => self.position,
-        };
-        match self.duration {
-            Some(duration) => format!("{} / {}", clock(position), clock(duration)),
-            None => clock(position),
         }
+    }
+
+    /// The time left of the seek bar: `51:07`.
+    pub fn elapsed_text(&self) -> String {
+        clock(self.shown_position())
+    }
+
+    /// The time right of the seek bar, what is left: `−1:23:15`; nothing while the length
+    /// is unknown.
+    pub fn remaining_text(&self) -> Option<String> {
+        let duration = self.duration?;
+        let left = (duration - self.shown_position()).max(0.0);
+        Some(format!("\u{2212}{}", clock(left)))
+    }
+
+    /// The shown subtitle for the CC button: its label, or `Off`.
+    pub fn subtitle_label(&self) -> String {
+        self.tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Subtitle && track.selected)
+            .map_or_else(|| "Off".to_owned(), track_label)
     }
 
     /// The tracks of one kind, in the player's order.
@@ -541,7 +558,8 @@ mod tests {
         assert_eq!(model.update(Msg::ScrubStart(0.5)), Action::None);
         assert_eq!(model.update(Msg::ScrubMove(0.25)), Action::None);
         assert!((model.progress() - 0.25).abs() < 1e-6);
-        assert_eq!(model.time_text(), "0:25 / 1:40");
+        assert_eq!(model.elapsed_text(), "0:25");
+        assert_eq!(model.remaining_text().as_deref(), Some("\u{2212}1:15"));
         // The player keeps reporting the old position while dragging; the bar stays put.
         model.update(Msg::Position(41.0));
         assert!((model.progress() - 0.25).abs() < 1e-6);
@@ -558,7 +576,8 @@ mod tests {
         model.update(Msg::ScrubStart(0.5));
         assert_eq!(model.update(Msg::ScrubEnd), Action::None);
         model.update(Msg::Position(75.0));
-        assert_eq!(model.time_text(), "1:15");
+        assert_eq!(model.elapsed_text(), "1:15");
+        assert_eq!(model.remaining_text(), None);
     }
 
     #[test]
@@ -602,8 +621,10 @@ mod tests {
         assert!(subs[0].selected && !subs[1].selected);
         // The audio track is untouched.
         assert!(model.tracks(TrackKind::Audio)[0].selected);
+        assert_ne!(model.subtitle_label(), "Off");
         model.update(Msg::Select(TrackKind::Subtitle, None));
         assert!(model.subtitles_off());
+        assert_eq!(model.subtitle_label(), "Off");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! user's input returns `Action`s for the root to carry out.
 
 use crate::action::{Action, VideoAction};
-use crate::screens::settings::language_name;
+use crate::languages::language;
 
 /// Arrow keys and the ±10 buttons move this far (seconds).
 pub const SEEK_STEP: f64 = 10.0;
@@ -372,58 +372,6 @@ pub fn clock(seconds: f64) -> String {
     } else {
         format!("{minutes}:{secs:02}")
     }
-}
-
-/// Three-letter language tags (ISO 639-2, as files carry them) of the languages the app
-/// names, with their two-letter tags.
-const THREE_LETTER: [(&str, &str); 36] = [
-    ("eng", "en"),
-    ("srp", "sr"),
-    ("scc", "sr"),
-    ("hrv", "hr"),
-    ("scr", "hr"),
-    ("bos", "bs"),
-    ("slv", "sl"),
-    ("mkd", "mk"),
-    ("mac", "mk"),
-    ("bul", "bg"),
-    ("ger", "de"),
-    ("deu", "de"),
-    ("fre", "fr"),
-    ("fra", "fr"),
-    ("spa", "es"),
-    ("ita", "it"),
-    ("por", "pt"),
-    ("rus", "ru"),
-    ("pol", "pl"),
-    ("cze", "cs"),
-    ("ces", "cs"),
-    ("dut", "nl"),
-    ("nld", "nl"),
-    ("swe", "sv"),
-    ("tur", "tr"),
-    ("gre", "el"),
-    ("ell", "el"),
-    ("rum", "ro"),
-    ("ron", "ro"),
-    ("hun", "hu"),
-    ("ara", "ar"),
-    ("jpn", "ja"),
-    ("kor", "ko"),
-    ("chi", "zh"),
-    ("zho", "zh"),
-    ("und", ""),
-];
-
-/// A language's name from a tag such as `eng`, `en` or `en-US`; `None` when unknown.
-fn language(tag: &str) -> Option<String> {
-    let tag = tag.trim().to_lowercase();
-    let base = tag.split(['-', '_']).next().unwrap_or_default();
-    let two = THREE_LETTER
-        .iter()
-        .find(|(three, _)| *three == base)
-        .map_or(base, |(_, two)| *two);
-    (!two.is_empty()).then(|| language_name(two))
 }
 
 /// What the panel calls a track: its title, else its language, else its number.

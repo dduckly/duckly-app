@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::mpv::{MpvEvent, Tracker};
 use super::player::{check_scheme, target_link};
-use crate::action::VideoAction;
+use crate::action::{PickedSubtitle, VideoAction};
 use crate::screens::player::{Ending, Msg, Track, TrackKind};
 use crate::settings::AppSettings;
 
@@ -150,12 +150,26 @@ fn options(
     langs: Langs,
     names: &BTreeMap<ProviderId, String>,
     headers: Vec<(String, String)>,
+    picked: Option<PickedSubtitle>,
 ) -> Options {
     let scale = f64::from(settings.subtitle_size.scale());
+    // The picked file goes first, so it is there even when the handle does not list it.
+    let picked = picked.filter(|sub| check_scheme(&sub.url).is_ok());
+    let chosen_subtitle = picked.as_ref().map(|sub| sub.url.as_str().to_owned());
+    let mut files: Vec<Subtitle> = picked
+        .into_iter()
+        .map(|sub| Subtitle {
+            url: sub.url.as_str().to_owned(),
+            title: sub.title,
+            lang: sub.lang,
+        })
+        .collect();
+    files.extend(subtitles(&handle.subtitles, names));
     Options {
         title: (!handle.title.is_empty()).then(|| handle.title.clone()),
         headers,
-        subtitles: subtitles(&handle.subtitles, names),
+        subtitles: files,
+        chosen_subtitle,
         start: handle.start_at.map(|start| start.as_secs_f64()),
         sub_scale: ((scale - 1.0).abs() > 1e-6).then_some(scale),
         audio_langs: langs.audio,
@@ -192,10 +206,11 @@ pub fn open(
     settings: &AppSettings,
     langs: Langs,
     names: &BTreeMap<ProviderId, String>,
+    picked: Option<PickedSubtitle>,
 ) -> Result<(VideoSession, VideoFeed), String> {
     let (url, headers) = target_link(&handle.target)?;
     check_scheme(url)?;
-    let options = options(handle, settings, langs, names, headers.to_vec());
+    let options = options(handle, settings, langs, names, headers.to_vec(), picked);
     let inbox = Arc::new(Mutex::new(Inbox::default()));
     let (notify, rx) = watch::channel(0_u64);
     let (reports, events) = mpsc::unbounded_channel();

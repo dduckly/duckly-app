@@ -11,7 +11,7 @@ use duckly::model::{
 use duckly::protocol::{
     AddonOutcome, AddonView, AddonsView, ApiError, ErrorCode, HealthState, HealthView, HomeView,
     Loadable, MetaView, RankedStream, ScoreReason, SearchHit, SearchView, ShelfView, StreamsView,
-    TargetOutcome,
+    SubtitlesView, TargetOutcome,
 };
 
 const MOVIES: [&str; 12] = [
@@ -214,6 +214,15 @@ fn demo_attrs(
         source_kind: Some(kind),
         size_bytes: Some(size),
         ..StreamAttrs::default()
+    }
+}
+
+/// No subtitles: the demo has no subtitle addon.
+pub fn subtitles() -> SubtitlesView {
+    SubtitlesView {
+        items: Vec::new(),
+        outcomes: Vec::new(),
+        complete: true,
     }
 }
 

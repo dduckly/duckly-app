@@ -14,6 +14,7 @@ mod bridge;
 mod demo;
 mod image_cache;
 mod keys;
+mod languages;
 mod navigator;
 mod outcomes;
 mod posters;

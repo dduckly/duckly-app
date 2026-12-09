@@ -106,7 +106,12 @@ fn models_and_pure_modules_know_neither_gpui_nor_io() -> Result<()> {
             file_name(p) == "model.rs"
                 || matches!(
                     file_name(p),
-                    "navigator.rs" | "action.rs" | "text_buffer.rs" | "outcomes.rs" | "toasts.rs"
+                    "navigator.rs"
+                        | "action.rs"
+                        | "text_buffer.rs"
+                        | "outcomes.rs"
+                        | "toasts.rs"
+                        | "languages.rs"
                 )
         })
         .collect();

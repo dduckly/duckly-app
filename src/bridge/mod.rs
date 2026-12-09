@@ -24,6 +24,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::action::PickedSubtitle;
 use crate::settings::AppSettings;
 
 /// How long closing the app waits for the engine to stop.
@@ -139,7 +140,8 @@ impl Bridge {
 
     /// Plays a prepared stream in the built-in player (decision 012) and reports its
     /// progress to the engine. `audio_langs` and `subtitle_langs` are the user's
-    /// preferences, best first; `names` name the addons subtitles come from.
+    /// preferences, best first; `names` name the addons subtitles come from; `picked` is
+    /// the subtitle chosen in the streams panel, shown from the start.
     pub fn open_video(
         &self,
         handle: &PlayHandle,
@@ -147,6 +149,7 @@ impl Bridge {
         audio_langs: Vec<String>,
         subtitle_langs: Vec<String>,
         names: &BTreeMap<ProviderId, String>,
+        picked: Option<PickedSubtitle>,
     ) -> Result<(video::VideoSession, video::VideoFeed), String> {
         let langs = video::Langs {
             audio: audio_langs,
@@ -159,6 +162,7 @@ impl Bridge {
             settings,
             langs,
             names,
+            picked,
         )
     }
 

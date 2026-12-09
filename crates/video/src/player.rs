@@ -93,6 +93,8 @@ struct Shared {
     max_size: (u32, u32),
     subtitles: Mutex<Subtitles>,
     subtitle_lang: Option<String>,
+    /// The file the user picked before playing; shown as soon as it is added.
+    chosen_subtitle: Option<String>,
     /// The user picked a subtitle track (or Off): new files no longer switch it.
     chose_subtitles: AtomicBool,
 }
@@ -173,16 +175,20 @@ impl Shared {
         }
     }
 
-    /// Adds one subtitle file. It is shown when it is in the preferred language, no
-    /// subtitle shows yet and the user has not picked one.
+    /// Adds one subtitle file. The file picked before playing is shown at once. Without a
+    /// pick, a file in the preferred language is shown when no subtitle shows yet and the
+    /// user has not chosen one in the player.
     fn add_subtitle(&self, subtitle: &Subtitle) {
+        let picked = self.chosen_subtitle.as_deref() == Some(subtitle.url.as_str());
         let preferred = self
             .subtitle_lang
             .as_deref()
             .is_some_and(|lang| tracks::same_language(lang, &subtitle.lang));
-        let show = preferred
-            && !self.chose_subtitles.load(Ordering::Relaxed)
-            && self.get_string("sid").as_deref() == Some("no");
+        let show = picked
+            || (self.chosen_subtitle.is_none()
+                && preferred
+                && !self.chose_subtitles.load(Ordering::Relaxed)
+                && self.get_string("sid").as_deref() == Some("no"));
         let flag = if show { "select" } else { "auto" };
         // A subtitle mpv refuses is skipped; the video plays on.
         let _ = self.command(&[
@@ -329,6 +335,7 @@ impl Player {
             max_size: options.max_size,
             subtitles: Mutex::default(),
             subtitle_lang: options.subtitle_langs.first().cloned(),
+            chosen_subtitle: options.chosen_subtitle.clone(),
             chose_subtitles: AtomicBool::new(false),
         });
         shared.queue_subtitles(options.subtitles.clone());

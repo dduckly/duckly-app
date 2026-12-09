@@ -44,6 +44,8 @@ pub enum Action {
         stream: StreamId,
         /// The video it plays.
         video: VideoRef,
+        /// The subtitle picked in the panel, shown from the start in the built-in player.
+        subtitle: Option<PickedSubtitle>,
     },
     /// Keep the app's own settings (and use them from now on).
     SaveSettings(AppSettings),
@@ -60,8 +62,23 @@ pub enum Action {
     ReloadStreams,
     /// Explain the live streams query ("Why?").
     Explain,
+    /// Explain the live subtitles query of the panel ("Why?" on its Subtitles tab).
+    ExplainSubtitles,
+    /// Ask the subtitle addons again for the panel's video.
+    ReloadSubtitles,
     /// Send a command to the engine.
     Dispatch(Command),
+}
+
+/// A subtitle file the user picked in the streams panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedSubtitle {
+    /// Where the file is (http or https).
+    pub url: Url,
+    /// Its language tag.
+    pub lang: String,
+    /// The addon it came from, as the player's track list names it.
+    pub title: String,
 }
 
 /// What the built-in player screen asks of the playing video (decision 012).

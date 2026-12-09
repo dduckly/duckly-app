@@ -15,7 +15,7 @@ use gpui::{
     Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
 };
 
-use crate::action::{Action, DownloadAction};
+use crate::action::{Action, DownloadAction, PickedSubtitle};
 use crate::bridge::player;
 use crate::bridge::video::{self, VideoFrame, VideoSession};
 use crate::bridge::{Bridge, Explainer, ViewFeed};
@@ -68,6 +68,10 @@ struct StreamsSlot {
     screen: Entity<StreamsScreen>,
     explainer: Option<Explainer>,
     _feed: Option<Task<()>>,
+    /// The panel's Subtitles tab: the subtitle addons' answers for the video. Live while
+    /// the panel is, so a playback started here already carries them.
+    subtitles_explainer: Option<Explainer>,
+    _subtitles: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -366,6 +370,17 @@ impl Root {
                 self.search(text, cx);
             }
             Action::Explain => self.explain(cx),
+            Action::ExplainSubtitles => self.explain_subtitles(cx),
+            Action::ReloadSubtitles => {
+                let video = self.streams.as_ref().map(|slot| slot.video.clone());
+                if let Some(video) = video {
+                    let (explainer, feed) = self.subtitles_feed(video, cx);
+                    if let Some(slot) = &mut self.streams {
+                        slot.subtitles_explainer = explainer;
+                        slot._subtitles = feed;
+                    }
+                }
+            }
             Action::Download(action) => self.download_action(action, cx),
             Action::Video(action) => {
                 let failed = self
@@ -393,7 +408,11 @@ impl Root {
                 }
             }
             Action::Reload => self.reload(cx),
-            Action::Play { stream, video } => self.play(stream, video, cx),
+            Action::Play {
+                stream,
+                video,
+                subtitle,
+            } => self.play(stream, video, subtitle, cx),
             Action::ClearSearch => self.search_feed = None,
             Action::LoadMoreRow(row) => {
                 if let Some(id) = self.home_query {
@@ -666,7 +685,7 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let playback = pending.await;
             let _ = this.update(cx, |root, cx| {
-                match playback.and_then(|playback| root.hand_over(&playback, video, cx)) {
+                match playback.and_then(|playback| root.hand_over(&playback, video, None, cx)) {
                     // The player screen is the answer; nothing to say.
                     Ok(None) => {}
                     Ok(Some(text)) => root.toast(Toast::new(Severity::Info, text), cx),
@@ -680,16 +699,18 @@ impl Root {
     /// Plays what the engine prepared: in the built-in player when it is chosen (or
     /// Automatic) and libmpv is installed, otherwise in IINA, mpv or the system player,
     /// following mpv for progress. Returns the text for the user; `None` when the player
-    /// screen opened. `video` lets the built-in player ask the addons for subtitles.
+    /// screen opened. `video` lets the built-in player ask the addons for subtitles;
+    /// `subtitle` is the one picked in the panel, shown from the start.
     fn hand_over(
         &mut self,
         playback: &Playback,
         video: Option<VideoRef>,
+        subtitle: Option<PickedSubtitle>,
         cx: &mut Context<Self>,
     ) -> Result<Option<String>, String> {
         let (builtin, note) = player::wants_builtin(self.app_settings.player, video::available());
         if builtin && let Playback::Play(handle) = playback {
-            self.open_video(handle, video, cx)?;
+            self.open_video(handle, video, subtitle, cx)?;
             return Ok(None);
         }
         let started = player::start(playback, &self.app_settings)?;
@@ -709,6 +730,7 @@ impl Root {
         &mut self,
         handle: &PlayHandle,
         video: Option<VideoRef>,
+        subtitle: Option<PickedSubtitle>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let Some(bridge) = &self.bridge else {
@@ -719,9 +741,16 @@ impl Root {
             .as_ref()
             .map(|prefs| (tags(&prefs.audio_langs), tags(&prefs.subtitle_langs)))
             .unwrap_or_default();
-        let (session, mut feed) =
-            bridge.open_video(handle, &self.app_settings, audio, subtitles, &self.names)?;
-        let subtitles = video.map(|video| pump(bridge.subtitles(video), cx, apply_subtitles));
+        let (session, mut feed) = bridge.open_video(
+            handle,
+            &self.app_settings,
+            audio,
+            subtitles,
+            &self.names,
+            subtitle,
+        )?;
+        let subtitles =
+            video.map(|video| pump(bridge.subtitles(video), cx, apply_player_subtitles));
         let retired = self.retired_frames.clone();
         let title = handle.title.clone();
         let screen = cx.new(|cx| PlayerScreen::new(title, retired, cx));
@@ -885,19 +914,70 @@ impl Root {
             }
             None => (None, None),
         };
+        if self.demo {
+            let view = demo::subtitles();
+            screen.update(cx, |screen, cx| screen.apply_subtitles(&view, cx));
+        }
+        let (subtitles_explainer, subtitles) = self.subtitles_feed(video.clone(), cx);
         self.streams = Some(StreamsSlot {
             video,
             title,
             screen,
             explainer,
             _feed: feed,
+            subtitles_explainer,
+            _subtitles: subtitles,
             _subscription: subscription,
         });
     }
 
+    /// A fresh subtitles query for the panel's Subtitles tab; nothing without an engine.
+    fn subtitles_feed(
+        &self,
+        video: VideoRef,
+        cx: &mut Context<Self>,
+    ) -> (Option<Explainer>, Option<Task<()>>) {
+        match &self.bridge {
+            Some(bridge) => {
+                let feed = bridge.subtitles(video);
+                (
+                    Some(feed.explainer()),
+                    Some(pump(feed, cx, apply_panel_subtitles)),
+                )
+            }
+            None => (None, None),
+        }
+    }
+
+    /// "Why?" on the Subtitles tab: the engine's explanation of the subtitles query.
+    fn explain_subtitles(&mut self, cx: &mut Context<Self>) {
+        let Some(slot) = &self.streams else {
+            return;
+        };
+        let Some(explainer) = &slot.subtitles_explainer else {
+            let text = "Demo data: no subtitle addon is installed in demo mode.".to_owned();
+            slot.screen
+                .update(cx, |screen, cx| screen.subtitles_why_arrived(text, cx));
+            return;
+        };
+        let pending = explainer.explain();
+        let screen = slot.screen.downgrade();
+        cx.spawn(async move |_this, cx| {
+            let text = pending.await;
+            let _ = screen.update(cx, |screen, cx| screen.subtitles_why_arrived(text, cx));
+        })
+        .detach();
+    }
+
     /// Play: the engine prepares the stream, then the bridge hands it to IINA, mpv or the
     /// system default (or the browser for external links). The result shows on the screen.
-    fn play(&mut self, stream: StreamId, video: VideoRef, cx: &mut Context<Self>) {
+    fn play(
+        &mut self,
+        stream: StreamId,
+        video: VideoRef,
+        subtitle: Option<PickedSubtitle>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(screen) = self.streams.as_ref().map(|slot| slot.screen.downgrade()) else {
             return;
         };
@@ -924,7 +1004,9 @@ impl Root {
             }
             let result = match playback {
                 Ok(playback) => this
-                    .update(cx, |root, cx| root.hand_over(&playback, Some(video), cx))
+                    .update(cx, |root, cx| {
+                        root.hand_over(&playback, Some(video), subtitle, cx)
+                    })
                     .unwrap_or_else(|_| Err("The window is closed.".to_owned())),
                 Err(error) => Err(error),
             };
@@ -1371,8 +1453,16 @@ fn apply_preferences(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     }
 }
 
+/// Subtitles the addons found for the panel's video: its Subtitles tab.
+fn apply_panel_subtitles(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let (View::Subtitles(subtitles), Some(slot)) = (view, &root.streams) {
+        slot.screen
+            .update(cx, |screen, cx| screen.apply_subtitles(subtitles, cx));
+    }
+}
+
 /// Subtitles the addons found for the playing video: added to it as they come.
-fn apply_subtitles(root: &mut Root, view: &View, _cx: &mut Context<Root>) {
+fn apply_player_subtitles(root: &mut Root, view: &View, _cx: &mut Context<Root>) {
     if let (View::Subtitles(subtitles), Some(slot)) = (view, &root.player) {
         slot.session.add_subtitles(&subtitles.items, &root.names);
     }

@@ -1,20 +1,27 @@
-//! GPUI view of the streams panel on the right of a detail: quality pills, the streams
-//! grouped by addon with a round Play button each, the unsupported ones behind a toggle,
-//! per-addon status and the engine's "Why?" explanation.
+//! GPUI view of the panel on the right of a detail, with two tabs.
+//!
+//! - Streams: quality pills, the streams grouped by addon with a round Play button each,
+//!   the unsupported ones behind a toggle.
+//! - Subtitles: the files the subtitle addons found, by language; one can be picked to
+//!   show when the video starts.
+//!
+//! Both have per-addon status, Refresh and the engine's "Why?" explanation.
 
 use std::collections::BTreeMap;
 
 use duckly::model::{ProviderId, VideoRef};
-use duckly::protocol::StreamsView;
+use duckly::protocol::{StreamsView, SubtitlesView};
 use gpui::{
     Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div, prelude::*,
     px,
 };
 
-use super::model::{Msg, Phase, Play, StreamGroup, StreamRow, StreamsModel, Why};
+use super::model::{
+    Msg, Phase, Play, StreamGroup, StreamRow, StreamsModel, SubMsg, SubtitleRow, Tab, Why,
+};
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, pill};
+use crate::widgets::button::{Kind, button, pill, tag};
 use crate::widgets::icon::{Icon, icon, spinner};
 use crate::widgets::notice::notice;
 use crate::widgets::skeleton;
@@ -22,6 +29,9 @@ use crate::widgets::status_list::status_list;
 
 /// Width of the panel, as in the design.
 pub const PANEL_WIDTH: f32 = 540.0;
+
+/// At most this many language pills; "All" shows the rest.
+const LANGUAGE_PILLS: usize = 6;
 
 /// The streams panel entity for one video.
 pub struct StreamsScreen {
@@ -60,6 +70,18 @@ impl StreamsScreen {
     /// The engine explained the query.
     pub fn why_arrived(&mut self, text: String, cx: &mut Context<Self>) {
         self.send(Msg::WhyArrived(text), cx);
+    }
+
+    /// Shows a new snapshot of the subtitles query.
+    pub fn apply_subtitles(&mut self, view: &SubtitlesView, cx: &mut Context<Self>) {
+        if self.model.apply_subtitles(view) {
+            cx.notify();
+        }
+    }
+
+    /// The engine explained the subtitles query.
+    pub fn subtitles_why_arrived(&mut self, text: String, cx: &mut Context<Self>) {
+        self.send(Msg::Subtitles(SubMsg::WhyArrived(text)), cx);
     }
 
     /// The play request ended: where it went, or why it failed.
@@ -137,16 +159,14 @@ fn title_line(summary: Option<String>) -> Div {
 
 impl Render for StreamsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let summary = match self.model.phase() {
-            Phase::Looking => "Asking your addons…".to_owned(),
-            Phase::NoneFound => "None playable".to_owned(),
-            Phase::Found { count, .. } => {
-                let addons = self.model.addon_count();
-                format!(
-                    "{count} from {addons} {}",
-                    if addons == 1 { "addon" } else { "addons" }
-                )
-            }
+        let tab = self.model.tab();
+        let (summary, complete) = match tab {
+            Tab::Streams => (self.streams_summary(), self.model.complete()),
+            Tab::Subtitles => (self.subtitles_summary(), self.model.subtitles().complete()),
+        };
+        let controls = match tab {
+            Tab::Streams => self.controls(cx),
+            Tab::Subtitles => self.subtitle_controls(cx),
         };
         let header = div()
             .flex()
@@ -157,7 +177,7 @@ impl Render for StreamsScreen {
             .pb(px(18.))
             .border_b_1()
             .border_color(theme::border_card())
-            .child(title_line(Some(summary)))
+            .child(self.tabs(summary, cx))
             .child(
                 div()
                     .flex()
@@ -166,14 +186,100 @@ impl Render for StreamsScreen {
                     .min_w_0()
                     .text_size(px(13.))
                     .text_color(theme::secondary())
-                    .children(
-                        (!self.model.complete())
-                            .then(|| spinner("streams-spin", 14., theme::accent())),
-                    )
+                    .children((!complete).then(|| spinner("streams-spin", 14., theme::accent())))
                     .child(div().truncate().child(self.model.title().to_owned())),
             )
-            .child(self.controls(cx));
+            .child(controls);
+        let body = match tab {
+            Tab::Streams => self.streams_body(cx),
+            Tab::Subtitles => self.subtitles_body(cx),
+        };
+        shell().child(header).child(body)
+    }
+}
 
+impl StreamsScreen {
+    /// "Streams" and "Subtitles" as tabs, the open one bright; the count on the right.
+    fn tabs(&self, summary: String, cx: &mut Context<Self>) -> Div {
+        let open = self.model.tab();
+        let tab = |id: &'static str, label: &'static str, selected: bool| {
+            div()
+                .id(id)
+                .text_size(px(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .text_color(if selected {
+                    theme::text()
+                } else {
+                    theme::muted()
+                })
+                .hover(|style| style.text_color(theme::text()))
+                .child(label)
+        };
+        div()
+            .flex()
+            .items_baseline()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_5()
+                    .child(
+                        tab("tab-streams", "Streams", open == Tab::Streams).on_click(cx.listener(
+                            |this, _event, _window, cx| this.send(Msg::Tab(Tab::Streams), cx),
+                        )),
+                    )
+                    .child(
+                        tab("tab-subtitles", "Subtitles", open == Tab::Subtitles).on_click(
+                            cx.listener(|this, _event, _window, cx| {
+                                this.send(Msg::Tab(Tab::Subtitles), cx)
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme::muted())
+                    .child(summary),
+            )
+    }
+
+    fn streams_summary(&self) -> String {
+        match self.model.phase() {
+            Phase::Looking => "Asking your addons…".to_owned(),
+            Phase::NoneFound => "None playable".to_owned(),
+            Phase::Found { count, .. } => {
+                let addons = self.model.addon_count();
+                format!(
+                    "{count} from {addons} {}",
+                    if addons == 1 { "addon" } else { "addons" }
+                )
+            }
+        }
+    }
+
+    fn subtitles_summary(&self) -> String {
+        let subtitles = self.model.subtitles();
+        let count = subtitles.rows().len();
+        let languages = subtitles.languages().len();
+        match (count, subtitles.complete()) {
+            (0, false) => "Asking your addons…".to_owned(),
+            (0, true) => "None found".to_owned(),
+            (count, _) => format!(
+                "{count} in {languages} {}",
+                if languages == 1 {
+                    "language"
+                } else {
+                    "languages"
+                }
+            ),
+        }
+    }
+
+    fn streams_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut body = div()
             .id("streams")
             .flex_1()
@@ -186,7 +292,12 @@ impl Render for StreamsScreen {
             .pt_2()
             .pb_7()
             .children(play_status(self.model.play(), cx))
-            .children(why_panel(self.model.why(), cx));
+            .children(why_panel(
+                self.model.why(),
+                "WHY THESE STREAMS",
+                Msg::CloseWhy,
+                cx,
+            ));
         if self.model.items().is_empty() && !self.model.complete() {
             body = body.child(div().pt_3p5().child(skeleton::rows("streams-sk", 4, 62.)));
         }
@@ -219,8 +330,103 @@ impl Render for StreamsScreen {
                 body = body.child(rows);
             }
         }
-        body = body.child(status_list(self.model.statuses()));
-        shell().child(header).child(body)
+        body.child(status_list(self.model.statuses()))
+    }
+
+    /// Language pills on the left; Why? and Refresh on the right.
+    fn subtitle_controls(&self, cx: &mut Context<Self>) -> Div {
+        let subtitles = self.model.subtitles();
+        let selected = subtitles.filter();
+        let mut pills = div().flex().flex_wrap().gap_1p5().child(
+            pill("language-all", "All", selected.is_none(), true).on_click(cx.listener(
+                |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Filter(None)), cx),
+            )),
+        );
+        for (index, (language, count)) in subtitles
+            .languages()
+            .into_iter()
+            .take(LANGUAGE_PILLS)
+            .enumerate()
+        {
+            let label = format!("{language} {count}");
+            let chosen = selected == Some(language.as_str());
+            pills = pills.child(pill(("language", index), label, chosen, true).on_click(
+                cx.listener(move |this, _event, _window, cx| {
+                    let msg = SubMsg::Filter(Some(language.clone()));
+                    this.send(Msg::Subtitles(msg), cx)
+                }),
+            ));
+        }
+        let refresh =
+            subtitles.complete().then(|| {
+                small_link("subtitles-refresh", "Refresh").on_click(cx.listener(
+                    |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Retry), cx),
+                ))
+            });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(pills)
+            .child(div().flex().flex_none().gap_3().children(refresh).child(
+                small_link("subtitles-why", "Why?").on_click(cx.listener(
+                    |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Why), cx),
+                )),
+            ))
+    }
+
+    fn subtitles_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let subtitles = self.model.subtitles();
+        let mut body = div()
+            .id("subtitles")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .px_7()
+            .pt_2()
+            .pb_7()
+            .children(why_panel(
+                subtitles.why(),
+                "WHY THESE SUBTITLES",
+                Msg::Subtitles(SubMsg::CloseWhy),
+                cx,
+            ))
+            .child(
+                div()
+                    .pt_3p5()
+                    .text_size(px(13.))
+                    .text_color(theme::muted())
+                    .child(
+                        "Pick one to show it when the video starts in Duckly. Without a pick, \
+                         your preferred language is shown. All of them can be chosen in the \
+                         player too.",
+                    ),
+            );
+        if !subtitles.loaded() || (subtitles.rows().is_empty() && !subtitles.complete()) {
+            body = body.child(skeleton::rows("subtitles-sk", 4, 56.));
+        } else if subtitles.rows().is_empty() {
+            body = body.child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(theme::secondary())
+                    .child(
+                        "No subtitles found for this video. Install a subtitles addon on \
+                            the Addons screen, or try Refresh.",
+                    ),
+            );
+        }
+        let mut list = div().flex().flex_col().gap_2();
+        for (index, row) in subtitles.shown() {
+            let picked = subtitles.is_picked(row);
+            list = list.child(subtitle_row(index, row, picked).on_click(cx.listener(
+                move |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Pick(index)), cx),
+            )));
+        }
+        body.child(list).child(status_list(subtitles.statuses()))
     }
 }
 
@@ -483,7 +689,79 @@ fn play_status(play: &Play, cx: &mut Context<StreamsScreen>) -> Option<Div> {
     }
 }
 
-fn why_panel(why: &Why, cx: &mut Context<StreamsScreen>) -> Option<Div> {
+/// One subtitle file; the picked one in the accent, with "Shows first".
+fn subtitle_row(index: usize, row: &SubtitleRow, picked: bool) -> Stateful<Div> {
+    let mut facts = vec![row.addon.clone()];
+    facts.extend(row.origin.map(str::to_owned));
+    let code: String = row.lang.chars().take(5).collect::<String>().to_uppercase();
+    div()
+        .id(("subtitle", index))
+        .flex()
+        .items_center()
+        .gap_3p5()
+        .py_3()
+        .px_3p5()
+        .rounded(px(10.))
+        .cursor_pointer()
+        .bg(if picked {
+            theme::accent_soft()
+        } else {
+            theme::field()
+        })
+        .border_1()
+        .border_color(if picked {
+            theme::accent_line()
+        } else {
+            theme::field()
+        })
+        .when(!picked, |row| {
+            row.hover(|style| style.bg(theme::surface_hi()))
+        })
+        .child(
+            div()
+                .w(px(52.))
+                .flex_none()
+                .font_family(theme::MONO)
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if picked {
+                    theme::accent()
+                } else {
+                    theme::text()
+                })
+                .child(code),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .truncate()
+                        .child(row.language.clone()),
+                )
+                .child(
+                    div()
+                        .font_family(theme::MONO)
+                        .text_size(px(11.))
+                        .text_color(theme::muted())
+                        .truncate()
+                        .child(facts.join(" · ")),
+                ),
+        )
+        .children(picked.then(|| tag("SHOWS FIRST")))
+}
+
+fn why_panel(
+    why: &Why,
+    heading: &'static str,
+    close: Msg,
+    cx: &mut Context<StreamsScreen>,
+) -> Option<Div> {
     let text = match why {
         Why::Closed => return None,
         Why::Loading => "Asking the engine…".to_owned(),
@@ -510,10 +788,10 @@ fn why_panel(why: &Why, cx: &mut Context<StreamsScreen>) -> Option<Div> {
                             .font_family(theme::MONO)
                             .text_size(px(11.))
                             .text_color(theme::muted())
-                            .child("WHY THESE STREAMS"),
+                            .child(heading),
                     )
                     .child(small_link("close-why", "Close").on_click(
-                        cx.listener(|this, _event, _window, cx| this.send(Msg::CloseWhy, cx)),
+                        cx.listener(move |this, _event, _window, cx| this.send(close.clone(), cx)),
                     )),
             )
             .child(div().text_size(px(13.)).child(text)),

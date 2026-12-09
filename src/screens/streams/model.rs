@@ -1,18 +1,245 @@
-//! Presentation model of the streams panel on a detail. Pure.
+//! Presentation model of the streams panel on a detail, with its Streams and Subtitles
+//! tabs. Pure.
 //!
 //! Ranking, merging and "unsupported" are the engine's (spec 1, non-goals); this model
-//! only turns them into rows and remembers what the user opened.
+//! only turns them into rows and remembers what the user opened and picked.
 
 use std::collections::BTreeMap;
 
 use duckly::model::{
     AudioChannels, AudioFormat, Codec, Hdr, ProviderId, Resolution, SourceKind, StreamId,
-    Unsupported, Url, VideoRef,
+    SubOrigin, SubtitleCandidate, Unsupported, Url, VideoRef,
 };
-use duckly::protocol::{RankedStream, StreamsView};
+use duckly::protocol::{RankedStream, StreamsView, SubtitlesView};
 
-use crate::action::Action;
+use crate::action::{Action, PickedSubtitle};
+use crate::languages::language;
 use crate::outcomes::{self, Status};
+
+/// The panel's two tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    /// Streams to play.
+    #[default]
+    Streams,
+    /// Subtitle files the addons found for the video.
+    Subtitles,
+}
+
+/// One subtitle file, ready to draw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleRow {
+    /// Where the file is.
+    pub url: Url,
+    /// Its language tag as the addon wrote it (`en`, `eng`, `pob`).
+    pub lang: String,
+    /// The language's name, or the tag in capitals when it is not known.
+    pub language: String,
+    /// The addon it came from.
+    pub addon: String,
+    /// Where the addon found it, when that is worth saying.
+    pub origin: Option<&'static str>,
+}
+
+/// News and input for the Subtitles tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubMsg {
+    /// A language pill was clicked; `None` is "All".
+    Filter(Option<String>),
+    /// A row was clicked: pick it to show when the video starts, or drop the pick.
+    Pick(usize),
+    /// "Why?" was clicked.
+    Why,
+    /// The engine explained.
+    WhyArrived(String),
+    /// Close the "Why?" panel.
+    CloseWhy,
+    /// "Refresh" once every addon has answered.
+    Retry,
+}
+
+/// State of the Subtitles tab.
+#[derive(Debug, Default)]
+pub struct SubtitlesPanel {
+    rows: Vec<SubtitleRow>,
+    statuses: Vec<Status>,
+    complete: bool,
+    /// The first snapshot arrived.
+    loaded: bool,
+    filter: Option<String>,
+    picked: Option<Url>,
+    why: Why,
+}
+
+impl SubtitlesPanel {
+    /// Takes a new snapshot from the engine. Returns false when nothing changed.
+    fn apply(&mut self, view: &SubtitlesView, names: &BTreeMap<ProviderId, String>) -> bool {
+        let rows: Vec<SubtitleRow> = view
+            .items
+            .iter()
+            .map(|candidate| subtitle_row(candidate, names))
+            .collect();
+        let statuses = outcomes::statuses(&view.outcomes, names);
+        let same = self.loaded
+            && rows == self.rows
+            && statuses == self.statuses
+            && view.complete == self.complete;
+        if same {
+            return false;
+        }
+        self.rows = rows;
+        self.statuses = statuses;
+        self.complete = view.complete;
+        self.loaded = true;
+        true
+    }
+
+    /// Every addon has answered.
+    pub fn complete(&self) -> bool {
+        self.complete
+    }
+
+    /// The first answer arrived.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// Every file, best first (the engine ranks the preferred languages first).
+    pub fn rows(&self) -> &[SubtitleRow] {
+        &self.rows
+    }
+
+    /// The languages among the files, in the engine's order, with how many each has:
+    /// the filter pills.
+    pub fn languages(&self) -> Vec<(String, usize)> {
+        let mut languages: Vec<(String, usize)> = Vec::new();
+        for row in &self.rows {
+            match languages.iter_mut().find(|(name, _)| *name == row.language) {
+                Some((_, count)) => *count += 1,
+                None => languages.push((row.language.clone(), 1)),
+            }
+        }
+        languages
+    }
+
+    /// The selected language pill; `None` is "All".
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_deref()
+    }
+
+    /// The files of the selected language, each with its index in `rows`.
+    pub fn shown(&self) -> Vec<(usize, &SubtitleRow)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                self.filter
+                    .as_ref()
+                    .is_none_or(|language| *language == row.language)
+            })
+            .collect()
+    }
+
+    /// True when this row is the picked file.
+    pub fn is_picked(&self, row: &SubtitleRow) -> bool {
+        self.picked.as_ref() == Some(&row.url)
+    }
+
+    /// The picked file, for the player.
+    pub fn picked(&self) -> Option<PickedSubtitle> {
+        let url = self.picked.as_ref()?;
+        let row = self.rows.iter().find(|row| &row.url == url)?;
+        Some(PickedSubtitle {
+            url: row.url.clone(),
+            lang: row.lang.clone(),
+            title: row.addon.clone(),
+        })
+    }
+
+    /// One line per addon.
+    pub fn statuses(&self) -> &[Status] {
+        &self.statuses
+    }
+
+    /// The "Why?" panel.
+    pub fn why(&self) -> &Why {
+        &self.why
+    }
+
+    fn update(&mut self, msg: SubMsg) -> Action {
+        match msg {
+            SubMsg::Filter(language) => self.filter = language,
+            SubMsg::Pick(index) => {
+                if let Some(row) = self.rows.get(index) {
+                    self.picked = if self.picked.as_ref() == Some(&row.url) {
+                        None
+                    } else {
+                        Some(row.url.clone())
+                    };
+                }
+            }
+            SubMsg::Why => {
+                if self.why != Why::Loading {
+                    self.why = Why::Loading;
+                    return Action::ExplainSubtitles;
+                }
+            }
+            SubMsg::WhyArrived(text) => {
+                if self.why == Why::Loading {
+                    self.why = Why::Open(text);
+                }
+            }
+            SubMsg::CloseWhy => self.why = Why::Closed,
+            SubMsg::Retry => {
+                if self.complete {
+                    // The pick stays: the same file usually comes back.
+                    self.rows.clear();
+                    self.statuses.clear();
+                    self.complete = false;
+                    self.loaded = false;
+                    self.filter = None;
+                    self.why = Why::Closed;
+                    return Action::ReloadSubtitles;
+                }
+            }
+        }
+        Action::None
+    }
+}
+
+fn subtitle_row(
+    candidate: &SubtitleCandidate,
+    names: &BTreeMap<ProviderId, String>,
+) -> SubtitleRow {
+    let lang = candidate.lang.as_str().to_owned();
+    let addon = candidate
+        .provider
+        .as_ref()
+        .map(|provider| {
+            names
+                .get(provider)
+                .cloned()
+                .unwrap_or_else(|| provider.to_string())
+        })
+        .unwrap_or_else(|| "Unknown addon".to_owned());
+    let origin = match candidate.origin {
+        SubOrigin::EmbeddedInStream => Some("listed with the stream"),
+        _ => None,
+    };
+    SubtitleRow {
+        url: candidate.url.clone(),
+        language: language(&lang).unwrap_or_else(|| {
+            if lang.trim().is_empty() {
+                "Unknown language".to_owned()
+            } else {
+                lang.to_uppercase()
+            }
+        }),
+        lang,
+        addon,
+        origin,
+    }
+}
 
 /// One stream, ready to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +358,10 @@ pub enum Msg {
     CancelExternal,
     /// A quality pill was clicked; `None` is "All".
     Filter(Option<String>),
+    /// A tab was clicked.
+    Tab(Tab),
+    /// Something on the Subtitles tab.
+    Subtitles(SubMsg),
 }
 
 /// State of the streams screen.
@@ -148,6 +379,8 @@ pub struct StreamsModel {
     /// Only streams of this quality are drawn; `None` draws all.
     filter: Option<String>,
     names: BTreeMap<ProviderId, String>,
+    tab: Tab,
+    subtitles: SubtitlesPanel,
 }
 
 impl StreamsModel {
@@ -166,7 +399,24 @@ impl StreamsModel {
             play: Play::Idle,
             filter: None,
             names: BTreeMap::new(),
+            tab: Tab::Streams,
+            subtitles: SubtitlesPanel::default(),
         }
+    }
+
+    /// The open tab.
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    /// The Subtitles tab.
+    pub fn subtitles(&self) -> &SubtitlesPanel {
+        &self.subtitles
+    }
+
+    /// Takes a new snapshot of the subtitles query. Returns false when nothing changed.
+    pub fn apply_subtitles(&mut self, view: &SubtitlesView) -> bool {
+        self.subtitles.apply(view, &self.names)
     }
 
     /// Which addon is called what.
@@ -327,6 +577,7 @@ impl StreamsModel {
                 Action::Play {
                     stream: row.id.clone(),
                     video: self.video.clone(),
+                    subtitle: self.subtitles.picked(),
                 }
             }
             Msg::Retry => {
@@ -345,6 +596,11 @@ impl StreamsModel {
                 self.filter = quality;
                 Action::None
             }
+            Msg::Tab(tab) => {
+                self.tab = tab;
+                Action::None
+            }
+            Msg::Subtitles(msg) => self.subtitles.update(msg),
             Msg::External(url) => {
                 if matches!(self.play, Play::Preparing(_)) {
                     self.play = Play::Ask(url);
@@ -736,12 +992,108 @@ mod tests {
             Action::Play {
                 stream: StreamId::new("a"),
                 video: video(),
+                subtitle: None,
             }
         );
         assert_eq!(model.update(Msg::Play(0)), Action::None);
         model.update(Msg::Played(Ok("Opened in mpv.".to_owned())));
         assert_eq!(model.play(), &Play::Started("Opened in mpv.".to_owned()));
         assert_eq!(model.update(Msg::Play(9)), Action::None);
+    }
+
+    fn subtitle(url: &str, lang: &str, provider: Option<&str>) -> SubtitleCandidate {
+        SubtitleCandidate {
+            url: Url::parse(url).unwrap(),
+            lang: duckly::model::LangTag::new(lang),
+            origin: SubOrigin::Provider,
+            provider: provider.map(ProviderId::new),
+        }
+    }
+
+    fn subtitles_view(items: Vec<SubtitleCandidate>, complete: bool) -> SubtitlesView {
+        SubtitlesView {
+            items,
+            outcomes: Vec::new(),
+            complete,
+        }
+    }
+
+    #[test]
+    fn subtitles_are_named_by_language_and_addon() {
+        let mut model = model_with(&view(Vec::new(), Vec::new(), true));
+        let mut names = BTreeMap::new();
+        names.insert(ProviderId::new("os"), "OpenSubtitles".to_owned());
+        model.set_names(names);
+        assert!(!model.subtitles().loaded());
+        let found = vec![
+            subtitle("https://s.test/1.srt", "eng", Some("os")),
+            subtitle("https://s.test/2.srt", "sr", Some("os")),
+            subtitle("https://s.test/3.srt", "en", None),
+            subtitle("https://s.test/4.srt", "xyz", Some("other")),
+        ];
+        assert!(model.apply_subtitles(&subtitles_view(found.clone(), true)));
+        let rows = model.subtitles().rows();
+        assert_eq!(rows[0].language, "English");
+        assert_eq!(rows[0].addon, "OpenSubtitles");
+        assert_eq!(rows[2].addon, "Unknown addon");
+        assert_eq!(rows[3].language, "XYZ");
+        assert_eq!(rows[3].addon, "other");
+        assert_eq!(
+            model.subtitles().languages(),
+            vec![
+                ("English".to_owned(), 2),
+                ("Serbian".to_owned(), 1),
+                ("XYZ".to_owned(), 1)
+            ]
+        );
+        model.update(Msg::Subtitles(SubMsg::Filter(Some("English".to_owned()))));
+        let shown: Vec<usize> = model.subtitles().shown().iter().map(|(i, _)| *i).collect();
+        assert_eq!(shown, vec![0, 2]);
+        // The same snapshot again asks for no redraw.
+        assert!(!model.apply_subtitles(&subtitles_view(found, true)));
+    }
+
+    #[test]
+    fn a_picked_subtitle_goes_with_play_and_a_second_click_drops_it() {
+        let mut model = model_with(&view(vec![ranked("a", None)], Vec::new(), true));
+        model.apply_subtitles(&subtitles_view(
+            vec![subtitle("https://s.test/1.srt", "eng", Some("os"))],
+            true,
+        ));
+        model.update(Msg::Tab(Tab::Subtitles));
+        assert_eq!(model.tab(), Tab::Subtitles);
+        model.update(Msg::Subtitles(SubMsg::Pick(0)));
+        assert!(model.subtitles().is_picked(&model.subtitles().rows()[0]));
+        let Action::Play { subtitle, .. } = model.update(Msg::Play(0)) else {
+            panic!("play");
+        };
+        let picked = subtitle.unwrap();
+        assert_eq!(picked.url.as_str(), "https://s.test/1.srt");
+        assert_eq!(picked.lang, "eng");
+        model.update(Msg::Subtitles(SubMsg::Pick(0)));
+        assert_eq!(model.subtitles().picked(), None);
+    }
+
+    #[test]
+    fn subtitles_have_their_own_why_and_refresh() {
+        let mut model = model_with(&view(Vec::new(), Vec::new(), true));
+        model.apply_subtitles(&subtitles_view(Vec::new(), false));
+        assert_eq!(model.update(Msg::Subtitles(SubMsg::Retry)), Action::None);
+        model.apply_subtitles(&subtitles_view(Vec::new(), true));
+        assert_eq!(
+            model.update(Msg::Subtitles(SubMsg::Why)),
+            Action::ExplainSubtitles
+        );
+        assert_eq!(model.update(Msg::Subtitles(SubMsg::Why)), Action::None);
+        model.update(Msg::Subtitles(SubMsg::WhyArrived("os: 0".to_owned())));
+        assert_eq!(model.subtitles().why(), &Why::Open("os: 0".to_owned()));
+        assert_eq!(
+            model.update(Msg::Subtitles(SubMsg::Retry)),
+            Action::ReloadSubtitles
+        );
+        assert!(!model.subtitles().loaded());
+        // The streams' Why is separate.
+        assert_eq!(model.why(), &Why::Closed);
     }
 
     #[test]

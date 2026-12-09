@@ -20,6 +20,9 @@ pub struct Options {
     pub headers: Vec<(String, String)>,
     /// Subtitle files to add.
     pub subtitles: Vec<Subtitle>,
+    /// The address of the subtitle file the user picked: shown from the start, before
+    /// the preferred language.
+    pub chosen_subtitle: Option<String>,
     /// Where to start, in seconds.
     pub start: Option<f64>,
     /// Subtitle size; `None` keeps mpv's own.
@@ -40,6 +43,7 @@ impl Default for Options {
             title: None,
             headers: Vec::new(),
             subtitles: Vec::new(),
+            chosen_subtitle: None,
             start: None,
             sub_scale: None,
             audio_langs: Vec::new(),

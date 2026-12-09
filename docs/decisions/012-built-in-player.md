@@ -49,7 +49,10 @@
        for the video while it plays (`Bridge::subtitles`) and adds each new file as it arrives,
        named after its addon. Files open before the video are added once it is open. A file in
        the preferred language is shown if no subtitle shows yet and the user has not picked one
-       (Off counts as a pick). Downloads pass their `video` (engine decision 049) for this. The user's
+       (Off counts as a pick). Downloads pass their `video` (engine decision 049) for this.
+     - The streams panel has a Subtitles tab next to Streams: the same query, by language,
+       with its own Refresh and "Why?". A file picked there goes with Play and is shown from
+       the start; its query being live also puts its files into the `PlayHandle`. The user's
        audio and subtitle languages go to mpv as `alang` and `slang`.
      - Logging: the stream address is never logged.
   5. **Progress:** the same `Tracker` as decision 008 turns the player's position, pause

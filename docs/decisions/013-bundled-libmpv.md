@@ -15,7 +15,7 @@
        `--disable-autodetect`, so only what is named gets in.
      - **Check:** the build stops if FFmpeg's `config.h` or mpv's options say otherwise
        (`check_lgpl`).
-  2. **Pinned sources.** `packaging/libmpv/versions.env` pins the exact tags: mpv 0.40.0,
+  2. **Pinned sources.** `packaging/libmpv/versions.env` pins the exact tags: mpv 0.42.0,
      FFmpeg 7.1.1, libplacebo, libass, FreeType, HarfBuzz, FriBidi and dav1d. It also names
      the release that holds the result (`LIBMPV_RELEASE`). A tag of that name builds all
      three platforms and publishes them as a GitHub release, with a `.sha256` per archive.
@@ -25,7 +25,7 @@
      - Minimum macOS 11. TLS through SecureTransport, hardware decoding through
        VideoToolbox, audio through CoreAudio.
      - Signed ad hoc.
-     - mpv is built without Cocoa (which would need Swift). mpv 0.40 then leaves out
+     - mpv is built without Cocoa (which would need Swift). mpv (0.40 to 0.42) then leaves out
        `osdep/utils-mac.c`, which its CoreAudio output needs. One small patch
        (`packaging/libmpv/patches/macos/`) adds that file back. The patch ships with the build,
        as the LGPL asks.
@@ -68,7 +68,7 @@
     `libmpv2-sys` are only bindings.
 - **Consequences:**
   - **Order of a first release with the player inside:**
-    1. Push the tag `libmpv-0.40.0-6`.
+    1. Push the tag `libmpv-0.42.0-1`.
     2. Wait for the libmpv release.
     3. Tag the app.
   - **Size:** the app archive grows by roughly 30–60 MB (Windows more, because of the
@@ -83,3 +83,15 @@
     - Linux.
     - A local Windows cross-build with libmpv: `build-windows.sh` copies one in when
       `LIBMPV_DIR` is set.
+
+## Update (2026-12-09): mpv 0.42.0
+
+mpv 0.40 played without sound on macOS and crashed when the default output changed
+(AirPods connecting). Its CoreAudio output handed the audio unit a channel *layout* as its
+channel *map* (the system logged an input channel of 6619138, which is the stereo layout
+tag), and when that output failed to start it kept a device listener pointing at freed
+memory, which crashed in `mp_msg_va` on the next device change. mpv 0.42.0 fixes both
+("remove misusage of audio unit channel map API", "register hotplug after successful
+audiounit init", "cleanup ao on init failure", and a reload on device change). The pins
+move to mpv 0.42.0 and libplacebo 7.387.0, which it requires; the macOS patch still
+applies unchanged.

@@ -1,6 +1,6 @@
-//! Page furniture shared by the screens: titles, text tabs and section labels.
+//! Page furniture shared by the screens: titles, counts and section labels.
 
-use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
 
 use crate::theme;
 
@@ -13,31 +13,6 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// A text tab with the accent underline when selected. The caller adds `.on_click(..)`.
-pub fn tab(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .pb_2()
-        .cursor_pointer()
-        .border_b_2()
-        .border_color(if selected {
-            theme::accent()
-        } else {
-            theme::bg_clear()
-        })
-        .text_color(if selected {
-            theme::text()
-        } else {
-            theme::muted()
-        })
-        .hover(|style| style.text_color(theme::text()))
-        .child(label.into())
-}
-
 /// A small uppercase label above a group of settings or a list: `SUBTITLES`.
 pub fn section_label(text: impl Into<SharedString>) -> Div {
     div()
@@ -47,4 +22,46 @@ pub fn section_label(text: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::muted())
         .child(text.into())
+}
+
+/// A screen title with a count in mono after it: `Library 28`.
+pub fn heading_count(text: impl Into<SharedString>, count: Option<usize>) -> Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap_3()
+        .min_w_0()
+        .child(heading(text).truncate())
+        .children(count.map(|count| {
+            div()
+                .flex_none()
+                .font_family(theme::MONO)
+                .text_size(px(14.))
+                .text_color(theme::muted())
+                .child(count.to_string())
+        }))
+}
+
+/// A section title with a count in mono after it: `Continue watching 4`.
+pub fn section_title(text: impl Into<SharedString>, size: f32, count: Option<usize>) -> Div {
+    div()
+        .flex()
+        .items_baseline()
+        .gap_3()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(size))
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(text.into()),
+        )
+        .children(count.map(|count| {
+            div()
+                .flex_none()
+                .font_family(theme::MONO)
+                .text_size(px(13.))
+                .text_color(theme::muted())
+                .child(count.to_string())
+        }))
 }

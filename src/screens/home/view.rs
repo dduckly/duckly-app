@@ -17,6 +17,7 @@ use crate::posters::Posters;
 use crate::screens::library::ContinueCard;
 use crate::theme;
 use crate::widgets::button::{Kind, button, loading_button};
+use crate::widgets::layout::section_title;
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
@@ -112,10 +113,11 @@ impl HomeScreen {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));
         }
+        let count = self.continue_cards.len();
         let mut grid = div()
             .grid()
             .grid_cols(u16::try_from(CONTINUE_COLUMNS).unwrap_or(4))
-            .gap_5();
+            .gap_4();
         for (index, card) in shown.enumerate() {
             let image = card
                 .poster
@@ -126,7 +128,8 @@ impl HomeScreen {
                 poster::frame(
                     ("continue", index),
                     &card.title,
-                    card.caption.as_deref(),
+                    card.episode.as_deref(),
+                    card.left.as_deref(),
                     image,
                     card.fraction(),
                 )
@@ -137,23 +140,18 @@ impl HomeScreen {
         }
         let header = div()
             .flex()
-            .items_center()
-            .gap_3p5()
-            .child(
-                div()
-                    .text_size(px(24.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Continue watching"),
-            )
+            .items_baseline()
+            .gap_3()
+            .child(section_title("Continue watching", 26., Some(count)))
             .child(
                 div()
                     .id("continue-all")
                     .ml_auto()
-                    .text_size(px(14.))
-                    .text_color(theme::muted())
+                    .text_size(px(13.))
+                    .text_color(theme::accent())
                     .cursor_pointer()
-                    .hover(|style| style.text_color(theme::text()))
-                    .child("See all →")
+                    .hover(|style| style.text_color(theme::accent_hi()))
+                    .child("See all")
                     .on_click(cx.listener(|_this, _event, _window, cx| {
                         cx.emit(Action::Navigate(Route::Library))
                     })),
@@ -178,7 +176,7 @@ impl Render for HomeScreen {
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             .flex()
             .flex_col()
-            .gap_12()
+            .gap(px(52.))
             .px_12()
             .pt_10()
             .pb_12()
@@ -235,23 +233,18 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
         )
 }
 
-/// The `from <addon>` pill beside a row title.
-fn source_pill(addon: &str) -> Div {
+/// `from <addon>` beside a row title, the addon brighter.
+fn source_line(addon: &str) -> Div {
     div()
         .flex()
         .flex_none()
-        .items_center()
-        .gap_2()
-        .h(px(28.))
-        .px_3()
-        .rounded_full()
-        .bg(theme::surface())
-        .border_1()
-        .border_color(theme::border_card())
-        .text_size(px(12.))
-        .child(div().text_color(theme::muted()).child("from"))
+        .gap_1()
+        .text_size(px(13.))
+        .text_color(theme::muted())
+        .child("from")
         .child(
             div()
+                .text_color(theme::text_soft())
                 .font_weight(FontWeight::MEDIUM)
                 .child(addon.to_owned()),
         )
@@ -271,26 +264,21 @@ fn render_row(
             div()
                 .id(("see-all", index))
                 .ml_auto()
-                .text_size(px(14.))
-                .text_color(theme::muted())
+                .text_size(px(13.))
+                .text_color(theme::accent())
                 .cursor_pointer()
-                .hover(|style| style.text_color(theme::text()))
-                .child("See all →")
+                .hover(|style| style.text_color(theme::accent_hi()))
+                .child("See all")
                 .on_click(cx.listener(move |this, _event, _window, cx| {
                     this.send(Msg::More { row: index }, cx)
                 }))
         });
     let header = div()
         .flex()
-        .items_center()
-        .gap_3p5()
-        .child(
-            div()
-                .text_size(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(row.title.clone()),
-        )
-        .child(source_pill(&row.source))
+        .items_baseline()
+        .gap_3()
+        .child(section_title(row.title.clone(), 24., None))
+        .child(source_line(&row.source))
         .children(see_all);
     let body = match &row.state {
         RowState::Loading => skeleton::poster_line(("row-sk", index), columns).into_any_element(),
@@ -322,7 +310,7 @@ fn render_row(
     div()
         .flex()
         .flex_col()
-        .gap_5()
+        .gap(px(18.))
         .child(header)
         .child(body)
         .children(footer)
@@ -338,8 +326,7 @@ fn grid(
     let mut grid = div()
         .grid()
         .grid_cols(u16::try_from(columns).unwrap_or(8))
-        .gap_x_4()
-        .gap_y_7();
+        .gap_4();
     for (card_index, card) in row.visible().iter().enumerate() {
         let image = card
             .poster

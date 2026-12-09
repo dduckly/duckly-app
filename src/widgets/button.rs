@@ -132,3 +132,44 @@ pub fn tag(label: impl Into<SharedString>) -> Div {
         .text_color(theme::muted())
         .child(label.into())
 }
+
+/// A 30 px filter pill with its count in mono after the label (the design's Search,
+/// Library and Addons filters): light and filled when selected, outlined otherwise.
+/// The caller adds `.on_click(..)`.
+pub fn count_pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: usize,
+    selected: bool,
+) -> Stateful<Div> {
+    let base = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(30.))
+        .px_3()
+        .rounded(px(15.))
+        .border_1()
+        .text_size(px(13.))
+        .cursor_pointer()
+        .child(label.into())
+        .child(
+            div()
+                .font_family(theme::MONO)
+                .text_size(px(10.))
+                .opacity(0.7)
+                .child(count.to_string()),
+        );
+    if selected {
+        base.bg(theme::text())
+            .border_color(theme::text())
+            .text_color(theme::bg())
+            .font_weight(FontWeight::MEDIUM)
+    } else {
+        base.border_color(theme::white(0.12))
+            .text_color(theme::text_soft())
+            .hover(|style| style.bg(theme::white(0.06)))
+    }
+}

@@ -16,9 +16,9 @@ use crate::action::Action;
 use crate::posters::Posters;
 use crate::screens::home::columns_for;
 use crate::theme;
-use crate::widgets::button::{Kind, button, pill};
+use crate::widgets::button::{Kind, button, count_pill, pill};
 use crate::widgets::icon::spinner;
-use crate::widgets::layout::section_label;
+use crate::widgets::layout::{heading_count, section_label};
 use crate::widgets::poster;
 use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
@@ -144,7 +144,7 @@ impl Render for SearchScreen {
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             .flex()
             .flex_col()
-            .gap_11()
+            .gap_10()
             .px_12()
             .pt_10()
             .pb_12()
@@ -214,19 +214,13 @@ impl SearchScreen {
             Phase::NothingFound(query) => format!("Nothing found for “{query}”."),
         };
         let busy = self.model.busy();
+        let count = matches!(phase, Phase::Results { .. }).then(|| self.model.kind_count(None));
         let text = div()
             .flex()
             .flex_col()
             .gap_2()
             .min_w_0()
-            .child(
-                div()
-                    .text_size(px(40.))
-                    .line_height(px(44.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(title),
-            )
+            .child(heading_count(title, count))
             .child(
                 div()
                     .flex()
@@ -240,15 +234,20 @@ impl SearchScreen {
         let kinds = self.model.kinds();
         let pills = (matches!(phase, Phase::Results { .. }) && kinds.len() > 1).then(|| {
             let selected = self.model.filter();
-            let mut pills = div().flex().flex_none().gap_2().child(
-                pill("kind-all", "All", selected.is_none(), false).on_click(
-                    cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx)),
-                ),
+            let mut pills = div().flex().flex_wrap().gap_1p5().child(
+                count_pill(
+                    "kind-all",
+                    "All",
+                    self.model.kind_count(None),
+                    selected.is_none(),
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx))),
             );
             for (index, kind) in kinds.iter().enumerate() {
+                let count = self.model.kind_count(Some(kind));
                 let kind = (*kind).to_owned();
                 let chosen = selected == Some(kind.as_str());
-                pills = pills.child(pill(("kind", index), kind.clone(), chosen, false).on_click(
+                pills = pills.child(count_pill(("kind", index), kind.clone(), count, chosen).on_click(
                     cx.listener(move |this, _event, _window, cx| {
                         this.send(Msg::Filter(Some(kind.clone())), cx)
                     }),
@@ -256,13 +255,8 @@ impl SearchScreen {
             }
             pills
         });
-        div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .gap_6()
-            .child(text)
-            .children(pills)
+        // The design puts the pills under the title.
+        div().flex().flex_col().gap(px(18.)).child(text).children(pills)
     }
 
     /// Recent searches, before anything is searched.
@@ -301,27 +295,32 @@ fn render_group(
     cx: &mut Context<SearchScreen>,
 ) -> impl IntoElement {
     let count = group.hits.len();
+    // The design: a small logo, the addon, its catalog, a rule, the count.
     let header = div()
         .flex()
         .items_center()
-        .gap_3()
-        .child(poster::logo_block(group.addon, 28., None))
+        .gap_2p5()
+        .child(poster::logo_block(group.addon, 24., None))
         .child(
             div()
-                .text_size(px(18.))
+                .flex_none()
+                .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(group.addon.to_owned()),
         )
         .child(
             div()
-                .text_size(px(15.))
+                .flex_none()
+                .text_size(px(14.))
                 .text_color(theme::muted())
-                .child(format!("· {} · {}", group.catalog, group.kind)),
+                .child(format!("{} · {}", group.catalog, group.kind)),
         )
+        .child(div().flex_1().h(px(1.)).bg(theme::white(0.07)))
         .child(
             div()
-                .ml_auto()
-                .text_size(px(14.))
+                .flex_none()
+                .font_family(theme::MONO)
+                .text_size(px(12.))
                 .text_color(theme::muted())
                 .child(format!("{count} {}", plural(count, "result", "results"))),
         );
@@ -346,10 +345,7 @@ fn render_group(
         .id(("group", number))
         .flex()
         .flex_col()
-        .gap(px(18.))
-        .pt_6()
-        .border_t_1()
-        .border_color(theme::border())
+        .gap_4()
         .child(header)
         .child(grid)
 }

@@ -14,12 +14,12 @@ use crate::navigator::Route;
 use crate::posters::Posters;
 use crate::screens::home::columns_for;
 use crate::theme;
-use crate::widgets::button::{Kind, button};
-use crate::widgets::layout::{heading, tab};
+use crate::widgets::button::{Kind, button, count_pill};
+use crate::widgets::layout::heading_count;
 use crate::widgets::poster;
 
-/// The tabs of the design.
-const TABS: [&str; 3] = ["Continue watching", "Movies", "Series"];
+/// The filter pills (the design's "In progress", "Movies", "Series").
+const TABS: [&str; 3] = ["In progress", "Movies", "Series"];
 
 /// Columns of the continue-watching grid.
 const COLUMNS: u16 = 4;
@@ -131,7 +131,7 @@ impl LibraryScreen {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));
         }
-        let mut grid = div().grid().grid_cols(COLUMNS).gap_x_5().gap_y_8();
+        let mut grid = div().grid().grid_cols(COLUMNS).gap_x_4().gap_y_7();
         for (index, card) in self.cards.iter().enumerate() {
             let image = card
                 .poster
@@ -142,7 +142,8 @@ impl LibraryScreen {
                 poster::frame(
                     ("library-continue", index),
                     &card.title,
-                    card.caption.as_deref(),
+                    card.episode.as_deref(),
+                    card.left.as_deref(),
                     image,
                     card.fraction(),
                 )
@@ -158,8 +159,8 @@ impl LibraryScreen {
         let (headline, text) = if self.tab == 0 {
             (
                 "Nothing started yet",
-                "Titles you start in mpv show up here with how far you got, so you can pick \
-                 them up again.",
+                "Titles you start in Duckly or mpv show up here with how far you got, so you \
+                 can pick them up again.",
             )
         } else {
             (
@@ -196,35 +197,42 @@ impl EventEmitter<Action> for LibraryScreen {}
 
 impl Render for LibraryScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div()
-            .flex()
-            .gap_7()
-            .text_size(px(15.))
-            .font_weight(FontWeight::MEDIUM);
+        let mut tabs = div().flex().flex_wrap().gap_1p5();
         for (index, label) in TABS.iter().enumerate() {
-            let text = format!("{label} · {}", self.count(index));
             tabs = tabs.child(
-                tab(("library-tab", index), text, index == self.tab).on_click(cx.listener(
-                    move |this, _event, _window, cx| {
-                        this.tab = index;
-                        cx.notify();
-                    },
-                )),
+                count_pill(
+                    ("library-tab", index),
+                    *label,
+                    self.count(index),
+                    index == self.tab,
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.tab = index;
+                    cx.notify();
+                })),
             );
         }
+        // The engine keeps one order, most recent first: the sort pill is drawn dim.
         let sort = div()
             .flex()
             .items_center()
             .gap_2()
             .h(px(36.))
-            .px_3p5()
-            .rounded(px(8.))
+            .px_4()
+            .rounded(px(18.))
             .border_1()
-            .border_color(theme::border_pill())
+            .border_color(theme::white(0.14))
             .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
             .opacity(0.5)
-            .child(div().text_color(theme::muted()).child("Sort"))
+            .child(
+                div()
+                    .text_color(theme::muted())
+                    .font_weight(FontWeight::NORMAL)
+                    .child("Sort"),
+            )
             .child("Recently watched ▾");
+        let total = self.cards.len() + self.saved.len();
         let header = div()
             .flex()
             .items_end()
@@ -235,7 +243,7 @@ impl Render for LibraryScreen {
                     .flex()
                     .flex_col()
                     .gap(px(18.))
-                    .child(heading("Library"))
+                    .child(heading_count("Library", Some(total)))
                     .child(tabs),
             )
             .child(sort);
@@ -252,7 +260,7 @@ impl Render for LibraryScreen {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_8()
+            .gap_7()
             .px_12()
             .pt_10()
             .pb_12()

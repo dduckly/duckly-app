@@ -6,16 +6,23 @@ use std::sync::Arc;
 
 use gpui::{
     Div, ElementId, FontWeight, Image, ObjectFit, Stateful, StyledImage, div, img,
-    linear_color_stop, linear_gradient, prelude::*, px, relative, transparent_black,
+    linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 
 use crate::theme;
+use crate::widgets::icon::{Icon, icon};
 
 /// Width over height of a poster.
 pub const POSTER_RATIO: f32 = 2.0 / 3.0;
 
-/// Corner radius of a poster or frame image: the 8 px frame minus its 1 px border.
-const INNER_RADIUS: f32 = 7.0;
+/// Corner radius of a poster (design: 12 px).
+const POSTER_RADIUS: f32 = 12.0;
+
+/// Corner radius of a poster image: the poster's radius minus its 1 px border.
+const INNER_RADIUS: f32 = POSTER_RADIUS - 1.0;
+
+/// Corner radius of a Continue watching frame (design: 14 px).
+const FRAME_RADIUS: f32 = 14.0;
 
 /// Up to two capital letters: the first letters of the first two words.
 pub fn initials(title: &str) -> String {
@@ -43,9 +50,9 @@ pub fn cover(title: &str, image: Option<Arc<Image>>) -> Div {
         .relative()
         .w_full()
         .aspect_ratio(POSTER_RATIO)
-        .rounded(px(8.))
+        .rounded(px(POSTER_RADIUS))
         .border_1()
-        .border_color(transparent_black())
+        .border_color(theme::white(0.06))
         .overflow_hidden();
     match image {
         // Bytes from the engine, never a URL: `img()` gets an `Arc<Image>` only here.
@@ -56,7 +63,7 @@ pub fn cover(title: &str, image: Option<Arc<Image>>) -> Div {
                 .left_0()
                 .size_full()
                 // GPUI does not clip children to a parent's rounded corners: the image
-                // gets its own radius (the frame's 8 px minus its 1 px border).
+                // gets its own radius (the poster's minus its 1 px border).
                 .rounded(px(INNER_RADIUS))
                 .object_fit(ObjectFit::Cover),
         ),
@@ -113,12 +120,15 @@ pub fn card(
         )
 }
 
-/// A 16:9 picture with a progress bar and the title under it, for Continue watching.
-/// `fraction` is how much was watched (0.0 to 1.0). The caller adds `.on_click(..)`.
+/// A 16:9 picture for Continue watching (design 01): a round Play in the middle and the
+/// progress bar inset at the bottom; the title and the episode under it, the time left on
+/// the right. `fraction` is how much was watched (0.0 to 1.0). The caller adds
+/// `.on_click(..)`.
 pub fn frame(
     id: impl Into<ElementId>,
     title: &str,
     caption: Option<&str>,
+    left: Option<&str>,
     image: Option<Arc<Image>>,
     fraction: Option<f32>,
 ) -> Stateful<Div> {
@@ -126,9 +136,9 @@ pub fn frame(
         .relative()
         .w_full()
         .aspect_ratio(16.0 / 9.0)
-        .rounded(px(8.))
+        .rounded(px(FRAME_RADIUS))
         .border_1()
-        .border_color(transparent_black())
+        .border_color(theme::white(0.06))
         .overflow_hidden();
     let picture = match image {
         // Bytes from the engine, never a URL.
@@ -138,32 +148,57 @@ pub fn frame(
                 .top_0()
                 .left_0()
                 .size_full()
-                // GPUI does not clip children to a parent's rounded corners: the image
-                // gets its own radius (the frame's 8 px minus its 1 px border).
-                .rounded(px(INNER_RADIUS))
+                // GPUI does not clip children to a parent's rounded corners.
+                .rounded(px(FRAME_RADIUS - 1.0))
                 .object_fit(ObjectFit::Cover),
         ),
-        None => picture.flex().items_end().p(px(10.)).child(
+        None => picture.child(
             div()
+                .absolute()
+                .left(px(12.))
+                .top(px(10.))
                 .font_family(theme::MONO)
                 .text_size(px(12.))
                 .text_color(theme::muted())
                 .child(initials(title)),
         ),
     };
+    let play = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(48.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme::bg_alpha(0.55))
+                .border_1()
+                .border_color(theme::white(0.14))
+                .child(icon(Icon::Play, 16., theme::text())),
+        );
+    let picture = picture.child(play);
     let picture = match fraction {
         Some(share) => picture.child(
             div()
                 .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
+                .left(px(12.))
+                .right(px(12.))
+                .bottom(px(12.))
                 .h(px(4.))
-                .bg(theme::bg_alpha(0.6))
+                .rounded(px(2.))
+                .bg(theme::white(0.18))
                 .child(
                     div()
                         .h_full()
                         .w(relative(share.clamp(0.0, 1.0)))
+                        .rounded(px(2.))
                         .bg(theme::accent()),
                 ),
         ),
@@ -174,24 +209,47 @@ pub fn frame(
         .group("frame-card")
         .flex()
         .flex_col()
-        .gap_2p5()
+        .gap_3()
         .min_w_0()
         .cursor_pointer()
         .child(picture.group_hover("frame-card", |style| style.border_color(theme::accent())))
         .child(
             div()
-                .truncate()
-                .text_size(px(15.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title.to_owned()),
+                .flex()
+                .justify_between()
+                .gap_3()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title.to_owned()),
+                        )
+                        .children(caption.map(|caption| {
+                            div()
+                                .truncate()
+                                .text_size(px(13.))
+                                .text_color(theme::muted())
+                                .child(caption.to_owned())
+                        })),
+                )
+                .children(left.map(|left| {
+                    div()
+                        .flex_none()
+                        .pt_1()
+                        .font_family(theme::MONO)
+                        .text_size(px(11.))
+                        .text_color(theme::muted())
+                        .child(left.to_owned())
+                })),
         )
-        .children(caption.map(|caption| {
-            div()
-                .truncate()
-                .text_size(px(13.))
-                .text_color(theme::muted())
-                .child(caption.to_owned())
-        }))
 }
 
 /// A background image filling its (relative) parent, cropped to cover it.

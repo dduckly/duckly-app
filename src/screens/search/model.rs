@@ -253,6 +253,14 @@ impl SearchModel {
         kinds
     }
 
+    /// How many results a kind pill keeps; `None` is "All".
+    pub fn kind_count(&self, kind: Option<&str>) -> usize {
+        self.hits
+            .iter()
+            .filter(|hit| kind.is_none_or(|kind| hit.kind == kind))
+            .count()
+    }
+
     /// The selected kind; `None` is "All".
     pub fn filter(&self) -> Option<&str> {
         self.filter.as_deref()
@@ -707,6 +715,8 @@ mod tests {
             true,
         ));
         assert_eq!(model.kinds(), ["Movies", "Series"]);
+        assert_eq!(model.kind_count(None), 2);
+        assert_eq!(model.kind_count(Some("Series")), 1);
         model.update(Msg::Filter(Some("Series".to_owned())));
         assert_eq!(model.visible().len(), 1);
         assert_eq!(

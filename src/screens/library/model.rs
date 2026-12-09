@@ -54,8 +54,10 @@ pub struct ContinueCard {
     pub media: MediaRef,
     /// Display title.
     pub title: String,
-    /// The line under it: the episode and the time left, e.g. `Pilot · 42 min left`.
-    pub caption: Option<String>,
+    /// The episode, under the title: `Pilot`.
+    pub episode: Option<String>,
+    /// The time left, on the right: `42 min left`.
+    pub left: Option<String>,
     /// Poster address; the image itself comes from the engine.
     pub poster: Option<Url>,
     /// How much was watched, in thousandths, when the length is known.
@@ -82,16 +84,11 @@ pub fn cards(view: &ContinueView) -> Vec<ContinueCard> {
                 .as_deref()
                 .map(str::trim)
                 .filter(|title| !title.is_empty());
-            let caption = match (episode, left) {
-                (Some(episode), Some(left)) => Some(format!("{episode} · {left}")),
-                (Some(episode), None) => Some(episode.to_owned()),
-                (None, Some(left)) => Some(left),
-                (None, None) => None,
-            };
             ContinueCard {
                 media: item.media.clone(),
                 title: item.title.clone(),
-                caption,
+                episode: episode.map(str::to_owned),
+                left,
                 poster: item.poster.clone(),
                 progress: item
                     .duration_ms
@@ -145,7 +142,8 @@ mod tests {
             items: vec![item(18 * 60_000, Some(60 * 60_000), Some("Pilot"))],
         };
         let card = &cards(&view)[0];
-        assert_eq!(card.caption.as_deref(), Some("Pilot · 42 min left"));
+        assert_eq!(card.episode.as_deref(), Some("Pilot"));
+        assert_eq!(card.left.as_deref(), Some("42 min left"));
         assert_eq!(card.progress, Some(300));
         assert!(
             card.fraction()
@@ -160,7 +158,8 @@ mod tests {
         };
         let cards = cards(&view);
         assert!(cards.iter().all(|card| card.progress.is_none()));
-        assert!(cards.iter().all(|card| card.caption.is_none()));
+        assert!(cards.iter().all(|card| card.episode.is_none()));
+        assert!(cards.iter().all(|card| card.left.is_none()));
     }
 
     #[test]

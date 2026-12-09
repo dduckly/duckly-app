@@ -663,8 +663,8 @@ impl Render for PlayerScreen {
             .size_full()
             // One click plays or pauses (or closes the panel); a double click enters or
             // leaves full screen and takes back the pause of its first click.
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                match event.click_count() {
+            .on_click(cx.listener(
+                |this, event: &ClickEvent, window, cx| match event.click_count() {
                     1 => {
                         this.click_paused = !this.model.panel_open();
                         let msg = if this.click_paused {
@@ -682,8 +682,8 @@ impl Render for PlayerScreen {
                         cx.notify();
                     }
                     _ => {}
-                }
-            }));
+                },
+            ));
         // What the player waits for, in a small box in the middle: loading, seeking or
         // buffering (with how full the cache is).
         let waiting = self.model.waiting_text().map(|text| {

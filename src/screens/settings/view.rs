@@ -627,6 +627,11 @@ fn about() -> Div {
             .child(line(
                 "Fonts",
                 "Instrument Sans, JetBrains Mono (SIL OFL)".to_owned(),
-            )),
+            ))
+            .child(line(
+                "Player",
+                "libmpv and FFmpeg (LGPL), see THIRD-PARTY-NOTICES".to_owned(),
+            ))
+            .child(line("Copyright", "© 2026 Nikola Nedeljkovic".to_owned())),
     )
 }

@@ -27,6 +27,18 @@ rustup target add "$TARGET"
 echo "==> build"
 cargo build --target "$TARGET"
 
+# The built-in player: an unpacked libmpv build for Windows (decision 013), e.g. from
+# `scripts/fetch-libmpv.sh x86_64-pc-windows-gnu <folder>`, goes next to the exe.
+if [ -n "${LIBMPV_DIR:-}" ]; then
+  cp "$LIBMPV_DIR"/*.dll "target/$TARGET/debug/"
+  echo "==> libmpv copied next to the exe"
+fi
+
 echo
 echo "==> done: target/$TARGET/debug/duckly-app.exe"
-echo "    copy it to a Windows machine and run it; no other files are needed."
+if [ -n "${LIBMPV_DIR:-}" ]; then
+  echo "    copy the exe and the DLLs next to it to a Windows machine."
+else
+  echo "    copy it to a Windows machine and run it. For the built-in player, put"
+  echo "    libmpv-2.dll (and its DLLs) next to it, or set LIBMPV_DIR when building."
+fi

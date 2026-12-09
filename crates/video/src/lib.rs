@@ -137,6 +137,37 @@ mod tests {
         assert!(matches!(opened, Err(Error::Unavailable(_))));
     }
 
+    /// Run by the libmpv workflow against the library it just built (decision 013):
+    /// `DUCKLY_LIBMPV=<path> cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs a libmpv; set DUCKLY_LIBMPV to one"]
+    fn a_libmpv_starts_renders_and_reports_a_failed_address() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        if let Err(error) = available() {
+            panic!("libmpv does not load: {error}");
+        }
+        let (tx, rx) = mpsc::channel();
+        let listener: Listener = Arc::new(move |event| {
+            if let Event::Ended(end) = event {
+                let _ = tx.send(end);
+            }
+        });
+        // Nothing listens on port 9, so the file fails to open quickly.
+        let player = Player::open(
+            "http://127.0.0.1:9/missing.mp4",
+            &Options::default(),
+            listener,
+        )
+        .expect("mpv starts with its software renderer");
+        let end = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("mpv reports the end");
+        assert!(matches!(end, End::Failed(_)), "{end:?}");
+        drop(player);
+    }
+
     #[test]
     fn a_player_can_move_to_another_thread() {
         // The app drops a player on a background thread, so closing never blocks the UI.

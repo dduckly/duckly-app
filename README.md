@@ -15,12 +15,21 @@ cargo run -- --demo    # invented data, every screen state, no network
 
 Needs `rustup` (the toolchain is pinned in `rust-toolchain.toml`).
 
-The built-in player needs libmpv at run time (decision 012), not at build time. Without
-it, videos open in IINA, mpv or the system player as before.
+The built-in player needs libmpv at run time (decision 012), not at build time. Release
+builds carry their own, built under the LGPL by `.github/workflows/libmpv.yml`
+(decision 013). Without one, videos open in IINA, mpv or the system player as before.
 
-- **macOS:** `brew install mpv`.
+For development:
+
+- **macOS:** `brew install mpv`, or build the release's own: `scripts/libmpv/build-macos.sh`.
 - **Windows:** put `libmpv-2.dll` next to `duckly-app.exe`.
-- **Anywhere:** set `DUCKLY_LIBMPV` to the library's full path. On macOS the Metal
+- **Anywhere:** set `DUCKLY_LIBMPV` to the library's full path.
+
+A new libmpv: change `packaging/libmpv/versions.env` (with a new `LIBMPV_RELEASE`) and push
+a tag of that name. App releases bundle the libmpv release named there.
+
+Licence: `LICENSE` (© 2026 Nikola Nedeljkovic); bundled libraries:
+`THIRD-PARTY-NOTICES.md`. On macOS the Metal
 shader compiler comes with Xcode (`xcodebuild -downloadComponent MetalToolchain` if
 `xcrun -f metal` finds nothing).
 
@@ -65,6 +74,8 @@ src/
 tests/layering.rs     dependency and security rules from the spec, checked on the sources
 crates/video/         duckly-video: libmpv loaded at run time, software frames, events;
                       the only crate with `unsafe` (decision 012)
+scripts/libmpv/       builds libmpv under the LGPL for releases (decision 013)
+packaging/libmpv/     the pinned libmpv sources and release name
 ```
 
 Data flows one way: engine view → `bridge` feed → `root` → `screen.apply` → render;

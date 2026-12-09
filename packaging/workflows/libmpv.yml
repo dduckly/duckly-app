@@ -1,0 +1,125 @@
+# Builds libmpv for the built-in player under the LGPL (decision 013): macOS arm64,
+# Windows x64 and Windows arm64. App releases download the result (release.yml), so this
+# runs only when libmpv changes.
+#
+# - Push a tag named like LIBMPV_RELEASE in packaging/libmpv/versions.env (e.g.
+#   `libmpv-0.40.0-1`): builds all three and publishes them as a GitHub release of that
+#   name, with a .sha256 per archive.
+# - Run it by hand (Actions -> libmpv -> Run workflow) to try the build: the archives stay
+#   as workflow artifacts for 7 days and nothing is published.
+name: libmpv
+
+on:
+  push:
+    tags: ["libmpv-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+          - os: windows-latest
+            platform: windows-x64
+            msystem: UCRT64
+            extra: nasm:p
+          - os: windows-11-arm
+            platform: windows-arm64
+            msystem: CLANGARM64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Tag matches versions.env
+        if: startsWith(github.ref, 'refs/tags/libmpv-')
+        shell: bash
+        run: |
+          source packaging/libmpv/versions.env
+          if [ "$LIBMPV_RELEASE" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match LIBMPV_RELEASE=$LIBMPV_RELEASE" >&2
+            exit 1
+          fi
+
+      # Sources and finished dependencies, kept between runs of the same versions.
+      - uses: actions/cache@v4
+        with:
+          path: target/libmpv-build
+          key: libmpv-${{ matrix.platform }}-${{ hashFiles('packaging/libmpv/versions.env', 'scripts/libmpv/*.sh') }}
+
+      - name: Build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install meson ninja nasm pkg-config autoconf automake libtool
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/libmpv/build-macos.sh
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: true
+          install: git make diffutils
+          pacboy: >-
+            toolchain:p meson:p ninja:p pkgconf:p python:p
+            libass:p libplacebo:p dav1d:p zlib:p ${{ matrix.extra }}
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: scripts/libmpv/build-windows.sh
+
+      # Loads the library just built and starts a playback that fails (nothing listens on
+      # the address), which proves libmpv, its render context and its events work. The
+      # video crate is copied out of the app workspace: it needs nothing else.
+      - name: Check that it loads
+        shell: bash
+        run: |
+          case "${{ matrix.platform }}" in
+            macos-*) library=libmpv.2.dylib ;;
+            *) library=libmpv-2.dll ;;
+          esac
+          check="$RUNNER_TEMP/libmpv-check"
+          mkdir -p "$check/lib"
+          tar -xzf "target/libmpv/libmpv-${{ matrix.platform }}.tar.gz" -C "$check/lib"
+          cp -R crates/video "$check/video"
+          printf '\n[workspace]\n' >> "$check/video/Cargo.toml"
+          export DUCKLY_LIBMPV="$check/lib/$library"
+          cargo test --manifest-path "$check/video/Cargo.toml" -- --ignored --nocapture
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libmpv-${{ matrix.platform }}
+          path: target/libmpv/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/libmpv-')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "libmpv for Duckly's built-in player, built under the LGPL. Sources and build scripts: see BUILD-INFO.txt in each archive and scripts/libmpv/ at this tag." \
+            --prerelease

@@ -5,8 +5,9 @@
 #   scripts/bundle-macos.sh [binary] [output.app]
 #   defaults: target/release/duckly-app  target/Duckly.app
 #
-# libmpv for the built-in player is not bundled yet (decision 012); when it is, it goes to
-# Contents/Frameworks, where the app already looks for it.
+# With LIBMPV_DIR set to an unpacked libmpv build (scripts/fetch-libmpv.sh, decision 013),
+# libmpv goes to Contents/Frameworks, where the app looks for it, and its licenses to
+# Contents/Resources/licenses. Without it the app plays in external players.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -52,5 +53,25 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+cp LICENSE THIRD-PARTY-NOTICES.md "$app/Contents/Resources/"
+if [ -n "${LIBMPV_DIR:-}" ]; then
+  mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources/licenses"
+  cp "$LIBMPV_DIR"/*.dylib "$app/Contents/Frameworks/"
+  cp -R "$LIBMPV_DIR/licenses/." "$app/Contents/Resources/licenses/"
+  cp "$LIBMPV_DIR/BUILD-INFO.txt" "$app/Contents/Resources/licenses/libmpv-BUILD-INFO.txt"
+  echo "==> libmpv bundled: $(ls "$app/Contents/Frameworks")"
+else
+  echo "==> no LIBMPV_DIR: the built-in player needs a libmpv on this Mac"
+fi
+
+# Signed ad hoc (no Apple identity yet): Apple silicon runs no unsigned code, and the
+# libraries are signed before the bundle that holds them.
+if command -v codesign >/dev/null 2>&1; then
+  for library in "$app"/Contents/Frameworks/*.dylib; do
+    [ -e "$library" ] && codesign --force --sign - "$library"
+  done
+  codesign --force --sign - "$app"
+fi
 
 echo "==> $app (version $version)"

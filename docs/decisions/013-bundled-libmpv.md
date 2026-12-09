@@ -1,0 +1,79 @@
+# 013: libmpv in the release, built by us under the LGPL
+
+- **Status:** accepted, unverified (written without running the builds; the first runs of
+  the libmpv workflow will show what still needs fixing).
+- **Context:** The built-in player (decision 012) loads libmpv at run time. Until now each
+  user had to install it (`brew install mpv`, or a DLL next to the exe). The developer wants
+  the app to play without that. Common prebuilt libmpv builds (Homebrew's, the usual
+  Windows ones) are GPL, and bundling them would bind the app to the GPL. The developer
+  chose the LGPL.
+- **Decision:**
+  1. **We build libmpv ourselves, under the LGPL**, in a separate workflow
+     (`.github/workflows/libmpv.yml`), only when its version changes.
+     - **mpv:** `-Dgpl=false`.
+     - **FFmpeg:** without `--enable-gpl` or `--enable-nonfree`, and with
+       `--disable-autodetect`, so only what is named gets in.
+     - **Check:** the build stops if FFmpeg's `config.h` or mpv's options say otherwise
+       (`check_lgpl`).
+  2. **Pinned sources.** `packaging/libmpv/versions.env` pins the exact tags: mpv 0.40.0,
+     FFmpeg 7.1.1, libplacebo, libass, FreeType, HarfBuzz, FriBidi and dav1d. It also names
+     the release that holds the result (`LIBMPV_RELEASE`). A tag of that name builds all
+     three platforms and publishes them as a GitHub release, with a `.sha256` per archive.
+  3. **macOS arm64** (`scripts/libmpv/build-macos.sh`):
+     - Every dependency is built from source as a static library and linked into one
+       `libmpv.2.dylib`, which needs only macOS's own libraries (checked with `otool -L`).
+     - Minimum macOS 11. TLS through SecureTransport, hardware decoding through
+       VideoToolbox, audio through CoreAudio.
+     - Signed ad hoc.
+  4. **Windows x64 and arm64** (`scripts/libmpv/build-windows.sh`, in MSYS2 UCRT64 or
+     CLANGARM64):
+     - FFmpeg and mpv are built here, as DLLs.
+     - libass, libplacebo, dav1d and the rest come from MSYS2 as DLLs, collected with
+       `ldd`, with their licenses from the packages.
+     - TLS through Schannel, hardware decoding through D3D11VA/DXVA2, audio through
+       WASAPI.
+     - The build stops if a known GPL or non-free DLL turns up.
+  5. **Check in CI.** The workflow loads each fresh build through the `duckly-video` crate
+     and starts a playback that must fail cleanly (`cargo test -- --ignored`, an ignored
+     test that needs `DUCKLY_LIBMPV`). This proves the library loads, renders and reports.
+  6. **App releases** (`release.yml`) download the build named in `versions.env`
+     (`scripts/fetch-libmpv.sh`, checking its sha256) and put it where the app already
+     looks:
+     - **macOS:** `Duckly.app/Contents/Frameworks` (`scripts/bundle-macos.sh` with
+       `LIBMPV_DIR`).
+     - **Windows:** next to `duckly-app.exe` in the zip.
+
+     The licenses go along: `licenses/`, `BUILD-INFO.txt`, `THIRD-PARTY-NOTICES.md` and
+     `LICENSE`. An app release fails if that libmpv release does not exist yet.
+  7. **The app's own license:** `LICENSE`, © 2026 Nikola Nedeljkovic, all rights reserved.
+     The LGPL libraries keep their own terms (`THIRD-PARTY-NOTICES.md`), which the app
+     meets because:
+     - it loads them at run time, so a user can replace them;
+     - it ships their license texts;
+     - it names the exact sources;
+     - it offers the source on request.
+
+     Settings → About shows the copyright and points to the notices.
+- **Rejected:**
+  - **Homebrew's dylibs:** GPL, dozens of files, and built for the runner's newest macOS.
+  - **Ready-made LGPL builds from other projects:** MPVKit (Swift/Xcode frameworks), and
+    Windows `mpv-dev-lgpl` archives (no stable names to pin, x64 only).
+  - **A Rust crate:** none on crates.io ships or builds libmpv; `libmpv-sys` and
+    `libmpv2-sys` are only bindings.
+- **Consequences:**
+  - **Order of a first release with the player inside:**
+    1. Push the tag `libmpv-0.40.0-1`.
+    2. Wait for the libmpv release.
+    3. Tag the app.
+  - **Size:** the app archive grows by roughly 30–60 MB (Windows more, because of the
+    separate DLLs).
+  - **Cost of a libmpv update:** change the tags and `LIBMPV_RELEASE`, push the new tag.
+    The first build of a version takes long (FFmpeg); runs of the same version reuse
+    `actions/cache`.
+  - **Not done:**
+    - Apple notarization and a Developer ID signature (an unsigned app needs right-click →
+      Open once).
+    - Intel macOS.
+    - Linux.
+    - A local Windows cross-build with libmpv: `build-windows.sh` copies one in when
+      `LIBMPV_DIR` is set.

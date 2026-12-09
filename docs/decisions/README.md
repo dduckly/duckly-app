@@ -15,5 +15,6 @@ Engine decisions live in `engine/docs/decisions/`.
 - [010: The app's own settings](010-app-settings.md)
 - [011: Playing, pausing and continuing downloads](011-play-downloads.md)
 - [012: A built-in player (libmpv)](012-built-in-player.md)
+- [013: libmpv in the release, built by us under the LGPL](013-bundled-libmpv.md)
 
 Review of the app against the spec: [`../review.md`](../review.md).

@@ -1,0 +1,15 @@
+Duckly
+Copyright (c) 2026 Nikola Nedeljkovic. All rights reserved.
+
+This software, its source code and its own assets are the property of Nikola Nedeljkovic.
+They may not be copied, modified or distributed without his written permission.
+
+Parts that come with their own licenses, which this notice does not change:
+
+- The Instrument Sans and JetBrains Mono fonts in assets/fonts: SIL Open Font License 1.1
+  (assets/fonts/OFL-InstrumentSans.txt, assets/fonts/OFL-JetBrainsMono.txt).
+- libmpv, FFmpeg and the libraries they use, shipped with release builds for the built-in
+  player: GNU Lesser General Public License and other free licenses, listed in
+  THIRD-PARTY-NOTICES.md. They are loaded at run time and can be replaced.
+- The duckly engine, GPUI and the other Rust crates the app is built from: their own
+  licenses, as published with them.

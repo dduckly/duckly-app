@@ -241,22 +241,31 @@ impl SearchScreen {
                     self.model.kind_count(None),
                     selected.is_none(),
                 )
-                .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx))),
+                .on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx)),
+                ),
             );
             for (index, kind) in kinds.iter().enumerate() {
                 let count = self.model.kind_count(Some(*kind));
                 let kind = (*kind).to_owned();
                 let chosen = selected == Some(kind.as_str());
-                pills = pills.child(count_pill(("kind", index), kind.clone(), count, chosen).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::Filter(Some(kind.clone())), cx)
-                    }),
-                ));
+                pills = pills.child(
+                    count_pill(("kind", index), kind.clone(), count, chosen).on_click(cx.listener(
+                        move |this, _event, _window, cx| {
+                            this.send(Msg::Filter(Some(kind.clone())), cx)
+                        },
+                    )),
+                );
             }
             pills
         });
         // The design puts the pills under the title.
-        div().flex().flex_col().gap(px(18.)).child(text).children(pills)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(text)
+            .children(pills)
     }
 
     /// Recent searches, before anything is searched.

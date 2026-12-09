@@ -268,7 +268,11 @@ impl SettingsScreen {
         page().child(group(
             "Appearance",
             vec![
-                row("Theme", Some("The design has one theme"), off(fixed(&["Dark"]))),
+                row(
+                    "Theme",
+                    Some("The design has one theme"),
+                    off(fixed(&["Dark"])),
+                ),
                 row(
                     "Interface language",
                     Some("Only English for now"),
@@ -622,9 +626,9 @@ fn addons(cx: &mut Context<SettingsScreen>) -> Div {
                 "Install, order, switch off and remove addons on the Addons screen. Duckly \
                  ships with none and suggests none.",
             ),
-            button("settings-addons", "Manage addons", Kind::Ghost).on_click(cx.listener(
-                |_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Addons)),
-            )),
+            button("settings-addons", "Manage addons", Kind::Ghost).on_click(
+                cx.listener(|_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Addons))),
+            ),
         )],
     ))
 }

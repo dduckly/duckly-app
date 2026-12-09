@@ -389,7 +389,9 @@ fn download_row(
         .text_color(theme::secondary())
         .child("Keep after watching")
         .child(small_switch(row.kept))
-        .on_click(cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)));
+        .on_click(
+            cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
+        );
     div()
         .flex()
         .items_center()

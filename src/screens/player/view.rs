@@ -324,9 +324,11 @@ impl PlayerScreen {
                     |this, _event, _window, cx| this.send(Msg::SeekBy(model::SEEK_STEP), cx),
                 )),
             )
-            .child(round("player-mute", speaker, 20., false).on_click(
-                cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleMute, cx)),
-            ))
+            .child(
+                round("player-mute", speaker, 20., false).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleMute, cx)),
+                ),
+            )
             .child(self.volume(cx))
             .child(
                 div()
@@ -761,7 +763,11 @@ fn round(id: &'static str, glyph: Icon, size: f32, lit: bool) -> Stateful<Div> {
         .child(icon(
             glyph,
             size,
-            if lit { theme::accent() } else { theme::text_soft() },
+            if lit {
+                theme::accent()
+            } else {
+                theme::text_soft()
+            },
         ))
 }
 

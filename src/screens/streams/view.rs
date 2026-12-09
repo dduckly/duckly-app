@@ -266,7 +266,9 @@ impl StreamsScreen {
                     self.model.quality_count(None),
                     selected.is_none(),
                 )
-                .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx))),
+                .on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx)),
+                ),
             );
             for (index, quality) in self.model.qualities().into_iter().enumerate() {
                 pills = pills.child(
@@ -359,9 +361,10 @@ impl StreamsScreen {
                             })),
                     )
                     .child(panel_title("Subtitles", count))
-                    .children((!subtitles.complete()).then(|| {
-                        spinner("subtitles-spin", 14., theme::accent())
-                    }))
+                    .children(
+                        (!subtitles.complete())
+                            .then(|| spinner("subtitles-spin", 14., theme::accent())),
+                    )
                     .child(div().flex_1())
                     .child(
                         div()
@@ -634,7 +637,12 @@ impl StreamsScreen {
                 body = body.child(files);
             }
         }
-        body.child(div().pt_4().px_2p5().child(status_list(subtitles.statuses())))
+        body.child(
+            div()
+                .pt_4()
+                .px_2p5()
+                .child(status_list(subtitles.statuses())),
+        )
     }
 
     /// Which addons found the files; Why? and Refresh.
@@ -646,11 +654,12 @@ impl StreamsScreen {
         } else {
             format!("From {}", sources.join(" · "))
         };
-        let refresh = subtitles.complete().then(|| {
-            outline_small("subtitles-refresh", "Refresh").on_click(cx.listener(
-                |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Retry), cx),
-            ))
-        });
+        let refresh =
+            subtitles.complete().then(|| {
+                outline_small("subtitles-refresh", "Refresh").on_click(cx.listener(
+                    |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Retry), cx),
+                ))
+            });
         div()
             .flex()
             .items_center()
@@ -669,9 +678,9 @@ impl StreamsScreen {
                     .text_color(theme::muted())
                     .child(from),
             )
-            .child(small_link("subtitles-why", "Why?").on_click(cx.listener(
-                |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Why), cx),
-            )))
+            .child(small_link("subtitles-why", "Why?").on_click(
+                cx.listener(|this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Why), cx)),
+            ))
             .children(refresh)
     }
 }
@@ -884,7 +893,8 @@ fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -
         .rounded(px(12.))
         .border_1()
         .when(selected, |row| {
-            row.bg(theme::accent_soft()).border_color(theme::accent_line())
+            row.bg(theme::accent_soft())
+                .border_color(theme::accent_line())
         })
         .when(!selected, |row| {
             row.border_color(theme::white(0.0))
@@ -1009,9 +1019,10 @@ fn play_status(play: &Play, cx: &mut Context<StreamsScreen>) -> Option<Div> {
 
 /// One subtitle file under its language: a radio, the addon and where it came from.
 fn subtitle_row(index: usize, row: &SubtitleRow, picked: bool) -> Stateful<Div> {
-    let source = row
-        .origin
-        .map_or_else(|| row.lang.clone(), |origin| format!("{} · {origin}", row.lang));
+    let source = row.origin.map_or_else(
+        || row.lang.clone(),
+        |origin| format!("{} · {origin}", row.lang),
+    );
     div()
         .id(("subtitle", index))
         .flex()

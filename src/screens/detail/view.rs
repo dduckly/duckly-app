@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle,
-    Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful,
+    Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, Episode, Msg, State};

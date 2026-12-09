@@ -131,7 +131,9 @@ impl SubtitlesPanel {
         match &self.open {
             Some(open) => open.iter().any(|name| name == language),
             None => {
-                self.rows.first().is_some_and(|row| row.language == language)
+                self.rows
+                    .first()
+                    .is_some_and(|row| row.language == language)
                     || self.has_pick(language)
             }
         }
@@ -561,15 +563,11 @@ impl StreamsModel {
     /// order of their best stream, so the engine's best match leads.
     pub fn groups(&self) -> Vec<StreamGroup<'_>> {
         let mut groups: Vec<StreamGroup<'_>> = Vec::new();
-        let shown = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                self.filter
-                    .as_ref()
-                    .is_none_or(|quality| row.quality.as_ref() == Some(quality))
-            });
+        let shown = self.items.iter().enumerate().filter(|(_, row)| {
+            self.filter
+                .as_ref()
+                .is_none_or(|quality| row.quality.as_ref() == Some(quality))
+        });
         for (index, row) in shown {
             let found = groups.iter().position(|group| group.addon == row.source);
             match found.and_then(|at| groups.get_mut(at)) {
@@ -619,8 +617,6 @@ impl StreamsModel {
     pub fn unsupported(&self) -> &[StreamRow] {
         &self.unsupported
     }
-
-
 
     /// True when the unsupported streams are shown.
     pub fn showing_unsupported(&self) -> bool {
@@ -1322,10 +1318,7 @@ mod tests {
         stream.stream.attrs.atmos = true;
         stream.stream.attrs.channels = Some(AudioChannels::Surround51);
         let model = model_with(&view(vec![stream], Vec::new(), true));
-        assert_eq!(
-            model.items()[0].facts(),
-            "HDR10 · HEVC · DD+ Atmos · 5.1"
-        );
+        assert_eq!(model.items()[0].facts(), "HDR10 · HEVC · DD+ Atmos · 5.1");
         let mut atmos_only = ranked("b", None);
         atmos_only.stream.attrs.atmos = true;
         let model = model_with(&view(vec![atmos_only], Vec::new(), true));

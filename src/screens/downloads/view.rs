@@ -77,9 +77,11 @@ impl DownloadsScreen {
                     cx.listener(|this, _event, _window, cx| this.send(Msg::ResumeAll, cx)),
                 ))
             })
-            .child(button("open-folder", folder_label(), Kind::Ghost).on_click(
-                cx.listener(|this, _event, _window, cx| this.send(Msg::OpenFolder, cx)),
-            ))
+            .child(
+                button("open-folder", folder_label(), Kind::Ghost).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::OpenFolder, cx)),
+                ),
+            )
     }
 }
 
@@ -101,35 +103,34 @@ impl Render for DownloadsScreen {
         } else {
             "Torrents Duckly downloaded to play them.".to_owned()
         };
-        let header =
-            div()
-                .flex()
-                .items_end()
-                .justify_between()
-                .gap_6()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .min_w_0()
-                        .child(heading("Downloads"))
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .text_color(theme::muted())
-                                .child(line),
-                        )
-                        .children(self.folder.clone().map(|folder| {
-                            div()
-                                .font_family(theme::MONO)
-                                .text_size(px(12.))
-                                .text_color(theme::faint())
-                                .truncate()
-                                .child(folder)
-                        })),
-                )
-                .child(self.header_buttons(cx));
+        let header = div()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .min_w_0()
+                    .child(heading("Downloads"))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .text_color(theme::muted())
+                            .child(line),
+                    )
+                    .children(self.folder.clone().map(|folder| {
+                        div()
+                            .font_family(theme::MONO)
+                            .text_size(px(12.))
+                            .text_color(theme::faint())
+                            .truncate()
+                            .child(folder)
+                    })),
+            )
+            .child(self.header_buttons(cx));
         let page = div()
             .id("downloads")
             .flex_1()

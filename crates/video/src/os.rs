@@ -23,6 +23,12 @@ impl Library {
         Ok(Self { handle })
     }
 
+    /// The raw address of `name`; NULL when the library has none.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn address(&self, name: &CStr) -> *mut c_void {
+        sys::symbol(self.handle, name.as_ptr())
+    }
+
     /// The address of `name`, read as `T`.
     ///
     /// # Safety

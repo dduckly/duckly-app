@@ -5,14 +5,17 @@
 //! without it and hands streams to an external player instead.
 //!
 //! A [`Player`] owns one mpv instance. mpv decodes (with hardware help where it can) and
-//! draws each frame into memory through its software renderer, at the video's own size
-//! up to [`Options::max_size`]; the app shows the frames as images and scales them to the
-//! window. Events (position, pause, the end, …) arrive through a [`Listener`].
+//! draws each frame at the video's own size up to [`Options::max_size`]: on macOS with its
+//! GPU renderer into an offscreen OpenGL framebuffer that is read back (HDR tone mapping,
+//! good scaling), elsewhere (or when OpenGL fails) with its software renderer. Either way
+//! the app gets the frame in memory, shows it as an image and scales it to the window. Events (position, pause, the end, …) arrive through a [`Listener`].
 //!
 //! This is the only crate of the app that uses `unsafe`; every block says why it holds.
 
 mod ffi;
 mod fit;
+#[cfg(target_os = "macos")]
+mod gl;
 mod options;
 mod os;
 mod player;

@@ -253,7 +253,7 @@ pub fn open(
     // The stream address can hold a token: it is never logged (spec 10).
     let player =
         Player::open(url.as_str(), &options, listener).map_err(|error| error.to_string())?;
-    tracing::info!("playing in the built-in player");
+    tracing::info!(renderer = %player.renderer(), "playing in the built-in player");
     runtime.spawn(report(events, engine));
     Ok((
         VideoSession {

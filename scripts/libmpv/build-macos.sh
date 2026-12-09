@@ -112,7 +112,7 @@ if ! done_before mpv; then
     --default-library=shared --auto-features=disabled \
     -Dgpl=false -Dlibmpv=true -Dcplayer=false \
     -Dcoreaudio=enabled -Diconv=enabled -Dzlib=enabled -Dzimg=enabled \
-    -Dgl=disabled
+    -Dgl=enabled -Dplain-gl=enabled
   meson compile -C "$WORK/build-mpv"
   meson install -C "$WORK/build-mpv"
   mark_done mpv

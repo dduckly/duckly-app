@@ -106,3 +106,16 @@ primaries and transfer to the BT.709/sRGB picture. Highlights above SDR white ar
 not tone-mapped; real tone mapping needs GPU rendering through libplacebo, a larger change
 left for later. Dolby Vision profile 5 (no HDR10 base layer) still shows wrong colours.
 Release libmpv-0.42.0-2.
+
+## Update (2026-12-09): mpv's GPU renderer on macOS
+
+The macOS build enables mpv's OpenGL render API (`-Dgl=enabled -Dplain-gl=enabled`).
+The video crate makes an offscreen OpenGL 3.2 context of its own on the render thread,
+mpv draws each frame into its framebuffer with the full GPU renderer (HDR tone mapping,
+better scaling, 10-bit frames from the hardware decoder), and the pixels are read back to
+the app as before. When OpenGL cannot be used the player falls back to the software
+renderer (with zimg); `DUCKLY_SOFTWARE_VIDEO=1` forces it, for comparison. The log names
+the renderer in use. Zero-copy display is not possible with GPUI 1.26 (its macOS surfaces
+take only NV12 pixel buffers; its Windows renderer draws no surfaces). Windows keeps the
+software renderer for now; mpv's D3D11 render API is the way there. Release
+libmpv-0.42.0-3.

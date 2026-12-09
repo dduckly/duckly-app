@@ -10,7 +10,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 
 use crate::ffi::{
@@ -110,6 +110,8 @@ struct Shared {
     chosen_subtitle: Option<String>,
     /// The user picked a subtitle track (or Off): new files no longer switch it.
     chose_subtitles: AtomicBool,
+    /// How frames are drawn, for the log: `OpenGL`, or `software` and why.
+    renderer: Mutex<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -361,7 +363,6 @@ impl Player {
         }
         // SAFETY: the handle is alive and not initialized yet.
         check(api, unsafe { (api.initialize)(instance.handle.0) })?;
-        let context = create_render_context(api, instance.handle)?;
         let handle = instance.release();
         let shared = Arc::new(Shared {
             api,
@@ -378,34 +379,28 @@ impl Player {
             subtitle_lang: options.subtitle_langs.first().cloned(),
             chosen_subtitle: options.chosen_subtitle.clone(),
             chose_subtitles: AtomicBool::new(false),
+            renderer: Mutex::new(String::new()),
         });
         shared.queue_subtitles(options.subtitles.clone());
-        // SAFETY: the context is alive; the callback only touches `Shared`, which the
-        // render thread keeps alive until it frees the context (`render_loop`).
-        unsafe {
-            (api.render_context_set_update_callback)(
-                context.0,
-                Some(on_update),
-                Arc::as_ptr(&shared).cast_mut().cast::<c_void>(),
-            );
-        }
         let mut player = Self {
             shared: Arc::clone(&shared),
             render: None,
             events: None,
             subtitles: None,
         };
+        // The render thread makes the render context itself: an OpenGL context is
+        // current on one thread only. It says when it is ready, or why it is not.
+        let (ready, started) = mpsc::channel();
         let renderer = Arc::clone(&shared);
-        let spawned = std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("duckly-video-render".to_owned())
-            .spawn(move || render_loop(&renderer, context));
-        match spawned {
-            Ok(thread) => player.render = Some(thread),
-            Err(error) => {
-                // SAFETY: no thread uses the context; it is freed once.
-                unsafe { (api.render_context_free)(context.0) };
-                return Err(Error::Thread(error.to_string()));
-            }
+            .spawn(move || render_thread(&renderer, &ready))
+            .map_err(|error| Error::Thread(error.to_string()))?;
+        player.render = Some(thread);
+        match started.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Err(Error::Thread("the render thread ended".to_owned())),
         }
         for (id, name, format) in OBSERVED {
             // SAFETY: the handle is alive; `name` is a static C string.
@@ -435,6 +430,12 @@ impl Player {
         }
         shared.command(&["loadfile", url])?;
         Ok(player)
+    }
+
+    /// How frames are drawn, for the log: `OpenGL` (mpv's GPU renderer), or `software`
+    /// and why OpenGL could not be used.
+    pub fn renderer(&self) -> String {
+        lock(&self.shared.renderer).clone()
     }
 
     /// The newest frame since the last call, if any.
@@ -582,26 +583,129 @@ unsafe extern "C" fn on_update(shared: *mut c_void) {
     }
 }
 
-/// Renders every new frame into memory and hands it out, until the player closes; then
-/// frees the render context. Only this thread calls the render functions.
-fn render_loop(shared: &Shared, context: Raw<MpvRenderContext>) {
+/// How frames are drawn.
+enum Renderer {
+    /// mpv's software renderer, straight into memory.
+    Software,
+    /// mpv's GPU renderer into our offscreen OpenGL framebuffer, then read back.
+    #[cfg(target_os = "macos")]
+    OpenGl(crate::gl::Target),
+}
+
+/// The render thread: makes the render context (OpenGL where it can, software
+/// otherwise), says so through `ready`, then renders until the player closes.
+fn render_thread(shared: &Arc<Shared>, ready: &mpsc::Sender<Result<(), Error>>) {
+    let (context, mut renderer) = match start_renderer(shared) {
+        Ok(started) => started,
+        Err(error) => {
+            let _ = ready.send(Err(error));
+            return;
+        }
+    };
+    // SAFETY: the context is alive; the callback only touches `Shared`, which this thread
+    // keeps alive (`shared`) until it frees the context below.
+    unsafe {
+        (shared.api.render_context_set_update_callback)(
+            context.0,
+            Some(on_update),
+            Arc::as_ptr(shared).cast_mut().cast::<c_void>(),
+        );
+    }
+    let _ = ready.send(Ok(()));
+    render_loop(shared, context, &mut renderer);
+    // `renderer` (and with it the OpenGL context) goes when this returns, after
+    // `render_loop` freed mpv's render context, which still used it.
+}
+
+/// mpv's GPU renderer on our OpenGL context, else its software renderer.
+/// `DUCKLY_SOFTWARE_VIDEO=1` forces software, to compare.
+fn start_renderer(shared: &Shared) -> Result<(Raw<MpvRenderContext>, Renderer), Error> {
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("DUCKLY_SOFTWARE_VIDEO").is_none() {
+        match opengl_renderer(shared) {
+            Ok(started) => {
+                *lock(&shared.renderer) = "OpenGL".to_owned();
+                return Ok(started);
+            }
+            Err(reason) => *lock(&shared.renderer) = format!("software (OpenGL: {reason})"),
+        }
+    }
+    let context = create_render_context(shared.api, shared.handle)?;
+    let mut renderer = lock(&shared.renderer);
+    if renderer.is_empty() {
+        *renderer = "software".to_owned();
+    }
+    Ok((context, Renderer::Software))
+}
+
+#[cfg(target_os = "macos")]
+fn opengl_renderer(shared: &Shared) -> Result<(Raw<MpvRenderContext>, Renderer), String> {
+    let target = crate::gl::Target::new()?;
+    let mut init = ffi::MpvOpenglInitParams {
+        get_proc_address: Some(crate::gl::get_proc_address),
+        get_proc_address_ctx: std::ptr::null_mut(),
+    };
+    let mut params = [
+        MpvRenderParam {
+            kind: ffi::RENDER_PARAM_API_TYPE,
+            data: c"opengl".as_ptr().cast_mut().cast::<c_void>(),
+        },
+        MpvRenderParam {
+            kind: ffi::RENDER_PARAM_OPENGL_INIT_PARAMS,
+            data: (&raw mut init).cast::<c_void>(),
+        },
+        MpvRenderParam {
+            kind: ffi::RENDER_PARAM_INVALID,
+            data: std::ptr::null_mut(),
+        },
+    ];
+    let mut context: *mut MpvRenderContext = std::ptr::null_mut();
+    // SAFETY: the handle is initialized; our OpenGL context is current on this thread;
+    // `params` is terminated by INVALID and its data outlives the call.
+    let code = unsafe {
+        (shared.api.render_context_create)(&raw mut context, shared.handle.0, params.as_mut_ptr())
+    };
+    if code < 0 || context.is_null() {
+        // `target` goes here, on the thread its context is current on.
+        return Err(shared.api.error_text(code));
+    }
+    // The GPU renderer takes 10-bit frames from the hardware decoder as they are; only
+    // the software renderer needed them as 8-bit.
+    let _ = shared.set_string("hwdec-image-format", "no");
+    Ok((Raw(context), Renderer::OpenGl(target)))
+}
+
+/// Renders every new frame and hands it out, until the player closes; then frees the
+/// render context. Only this thread calls the render functions.
+fn render_loop(shared: &Shared, context: Raw<MpvRenderContext>, renderer: &mut Renderer) {
     while shared.wait_for_work() {
         // SAFETY: the context is alive (freed below, after the loop).
         let flags = unsafe { (shared.api.render_context_update)(context.0) };
         if flags & ffi::RENDER_UPDATE_FRAME == 0 {
             continue;
         }
-        if let Some(frame) = render(shared, context) {
+        let (width, height) = frame_size(shared.video_size(), shared.max_size);
+        let frame = match renderer {
+            Renderer::Software => render_software(shared, context, width, height),
+            #[cfg(target_os = "macos")]
+            Renderer::OpenGl(target) => render_opengl(shared, context, target, width, height),
+        };
+        if let Some(frame) = frame {
             *lock(&shared.frame) = Some(frame);
             (shared.listener)(Event::Frame);
         }
     }
-    // SAFETY: the context is alive and no other thread uses it; freed once.
+    // SAFETY: the context is alive and no other thread uses it; freed once (with the
+    // OpenGL context, if any, still current).
     unsafe { (shared.api.render_context_free)(context.0) };
 }
 
-fn render(shared: &Shared, context: Raw<MpvRenderContext>) -> Option<Frame> {
-    let (width, height) = frame_size(shared.video_size(), shared.max_size);
+fn render_software(
+    shared: &Shared,
+    context: Raw<MpvRenderContext>,
+    width: u32,
+    height: u32,
+) -> Option<Frame> {
     let mut size = [c_int::try_from(width).ok()?, c_int::try_from(height).ok()?];
     let mut stride = usize::try_from(width).ok()?.checked_mul(4)?;
     let mut pixels = vec![0_u8; stride.checked_mul(usize::try_from(height).ok()?)?];
@@ -634,15 +738,58 @@ fn render(shared: &Shared, context: Raw<MpvRenderContext>) -> Option<Frame> {
     if code < 0 {
         return None;
     }
-    // mpv leaves the padding byte undefined; the app reads it as alpha.
-    for alpha in pixels.iter_mut().skip(3).step_by(4) {
+    Some(opaque(width, height, pixels))
+}
+
+#[cfg(target_os = "macos")]
+fn render_opengl(
+    shared: &Shared,
+    context: Raw<MpvRenderContext>,
+    target: &mut crate::gl::Target,
+    width: u32,
+    height: u32,
+) -> Option<Frame> {
+    let mut fbo = ffi::MpvOpenglFbo {
+        fbo: target.framebuffer(width, height)?,
+        w: c_int::try_from(width).ok()?,
+        h: c_int::try_from(height).ok()?,
+        internal_format: crate::gl::Target::internal_format(),
+    };
+    // Drawn upside down, so OpenGL's bottom-up rows read back top-down.
+    let mut flip: c_int = 1;
+    let mut params = [
+        MpvRenderParam {
+            kind: ffi::RENDER_PARAM_OPENGL_FBO,
+            data: (&raw mut fbo).cast::<c_void>(),
+        },
+        MpvRenderParam {
+            kind: ffi::RENDER_PARAM_FLIP_Y,
+            data: (&raw mut flip).cast::<c_void>(),
+        },
+        MpvRenderParam {
+            kind: ffi::RENDER_PARAM_INVALID,
+            data: std::ptr::null_mut(),
+        },
+    ];
+    // SAFETY: the context is alive and our OpenGL context is current on this thread;
+    // `params` is terminated by INVALID and every value outlives the call.
+    let code = unsafe { (shared.api.render_context_render)(context.0, params.as_mut_ptr()) };
+    if code < 0 {
+        return None;
+    }
+    Some(opaque(width, height, target.read()?))
+}
+
+/// A frame with every alpha byte at 255 (mpv leaves it undefined or 0).
+fn opaque(width: u32, height: u32, mut bgra: Vec<u8>) -> Frame {
+    for alpha in bgra.iter_mut().skip(3).step_by(4) {
         *alpha = u8::MAX;
     }
-    Some(Frame {
+    Frame {
         width,
         height,
-        bgra: pixels,
-    })
+        bgra,
+    }
 }
 
 /// Reads mpv's events and turns them into [`Event`]s, until the player closes.

@@ -38,6 +38,12 @@ pub const END_FILE_REDIRECT: c_int = 5;
 /// `mpv_render_param_type` values.
 pub const RENDER_PARAM_INVALID: c_int = 0;
 pub const RENDER_PARAM_API_TYPE: c_int = 1;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const RENDER_PARAM_OPENGL_FBO: c_int = 3;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const RENDER_PARAM_FLIP_Y: c_int = 4;
 pub const RENDER_PARAM_SW_SIZE: c_int = 17;
 pub const RENDER_PARAM_SW_FORMAT: c_int = 18;
 pub const RENDER_PARAM_SW_STRIDE: c_int = 19;
@@ -81,6 +87,24 @@ pub struct MpvEventEndFile {
 pub struct MpvRenderParam {
     pub kind: c_int,
     pub data: *mut c_void,
+}
+
+/// `mpv_opengl_init_params`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[repr(C)]
+pub struct MpvOpenglInitParams {
+    pub get_proc_address: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
+    pub get_proc_address_ctx: *mut c_void,
+}
+
+/// `mpv_opengl_fbo`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[repr(C)]
+pub struct MpvOpenglFbo {
+    pub fbo: c_int,
+    pub w: c_int,
+    pub h: c_int,
+    pub internal_format: c_int,
 }
 
 /// `mpv_render_update_fn`.

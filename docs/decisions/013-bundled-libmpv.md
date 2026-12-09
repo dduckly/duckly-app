@@ -68,7 +68,7 @@
     `libmpv2-sys` are only bindings.
 - **Consequences:**
   - **Order of a first release with the player inside:**
-    1. Push the tag `libmpv-0.42.0-1`.
+    1. Push the tag `libmpv-0.42.0-2`.
     2. Wait for the libmpv release.
     3. Tag the app.
   - **Size:** the app archive grows by roughly 30–60 MB (Windows more, because of the
@@ -95,3 +95,14 @@ memory, which crashed in `mp_msg_va` on the next device change. mpv 0.42.0 fixes
 audiounit init", "cleanup ao on init failure", and a reload on device change). The pins
 move to mpv 0.42.0 and libplacebo 7.387.0, which it requires; the macOS patch still
 applies unchanged.
+
+## Update (2026-12-09): zimg for HDR colours
+
+The app draws frames that mpv converts to 8-bit BGR on the CPU (`sw` render API). With
+swscale alone that conversion changes only the pixel format: HDR video (BT.2020 primaries,
+PQ) was shown as if it were BT.709, pale and short of blue and green. libmpv is now built
+with zimg (WTFPL), which mpv's software scaler uses when present and which converts
+primaries and transfer to the BT.709/sRGB picture. Highlights above SDR white are clipped,
+not tone-mapped; real tone mapping needs GPU rendering through libplacebo, a larger change
+left for later. Dolby Vision profile 5 (no HDR10 base layer) still shows wrong colours.
+Release libmpv-0.42.0-2.

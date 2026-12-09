@@ -28,6 +28,7 @@ if command -v glibtoolize >/dev/null 2>&1; then
 fi
 
 fetch dav1d "$DAV1D_REPO" "$DAV1D_TAG"
+fetch zimg "$ZIMG_REPO" "$ZIMG_TAG"
 fetch freetype "$FREETYPE_REPO" "$FREETYPE_TAG"
 fetch fribidi "$FRIBIDI_REPO" "$FRIBIDI_TAG"
 fetch harfbuzz "$HARFBUZZ_REPO" "$HARFBUZZ_TAG"
@@ -44,6 +45,21 @@ meson_build fribidi --default-library=static -Ddocs=false -Dbin=false -Dtests=fa
 meson_build harfbuzz --default-library=static --auto-features=disabled -Dfreetype=enabled
 meson_build libplacebo --default-library=static --auto-features=disabled \
   -Ddemos=false -Dtests=false
+
+# The software renderer converts HDR (BT.2020, PQ) to the BT.709 picture the app draws
+# through zimg; with swscale alone HDR looked pale.
+if ! done_before zimg; then
+  step "build zimg"
+  (
+    cd "$SRC/zimg"
+    ./autogen.sh
+    ./configure --prefix="$PREFIX" --disable-shared --enable-static --disable-testapp \
+      --disable-example --disable-unit-test
+    make -j"$JOBS"
+    make install
+  )
+  mark_done zimg
+fi
 
 if ! done_before libass; then
   step "build libass"
@@ -95,7 +111,7 @@ if ! done_before mpv; then
     --prefix="$PREFIX" --libdir=lib --buildtype=release --wrap-mode=nodownload \
     --default-library=shared --auto-features=disabled \
     -Dgpl=false -Dlibmpv=true -Dcplayer=false \
-    -Dcoreaudio=enabled -Diconv=enabled -Dzlib=enabled \
+    -Dcoreaudio=enabled -Diconv=enabled -Dzlib=enabled -Dzimg=enabled \
     -Dgl=disabled
   meson compile -C "$WORK/build-mpv"
   meson install -C "$WORK/build-mpv"
@@ -131,5 +147,6 @@ copy_license "$OUT" freetype LICENSE.TXT docs/FTL.TXT
 copy_license "$OUT" harfbuzz COPYING
 copy_license "$OUT" fribidi COPYING
 copy_license "$OUT" dav1d COPYING
+copy_license "$OUT" zimg COPYING
 build_info "$OUT"
 package "$OUT" libmpv-macos-arm64

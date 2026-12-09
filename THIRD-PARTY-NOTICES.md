@@ -55,6 +55,7 @@ from MSYS2 as separate DLLs; `licenses/DLLS.txt` lists each DLL and its MSYS2 pa
 | HarfBuzz | MIT ("Old MIT") |
 | FriBidi | LGPL 2.1 or later |
 | dav1d | BSD 2-clause |
+| zimg | WTFPL |
 
 On Windows, the MSYS2 libraries these depend on (for example GLib, libiconv, zlib, libpng,
 brotli, Expat, shaderc, glslang, SPIRV-Cross, Vulkan loader, lcms2) also come along. Their

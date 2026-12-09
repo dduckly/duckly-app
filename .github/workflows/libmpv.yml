@@ -71,7 +71,7 @@ jobs:
           install: git make diffutils
           pacboy: >-
             toolchain:p meson:p ninja:p pkgconf:p python:p
-            libass:p libplacebo:p dav1d:p zlib:p ${{ matrix.extra }}
+            libass:p libplacebo:p dav1d:p zlib:p zimg:p ${{ matrix.extra }}
 
       - name: Build (Windows)
         if: runner.os == 'Windows'

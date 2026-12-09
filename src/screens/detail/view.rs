@@ -1,15 +1,15 @@
-//! GPUI view of the detail screen, the left part of the design's "Title detail": a
-//! backdrop with the title, facts, description and credits laid over its lower left
-//! corner, then seasons and episodes for a series. The streams panel on the right is the
-//! streams screen; the root puts the two side by side.
+//! GPUI view of the detail screen, the design's "Title detail": the backdrop fills the
+//! whole screen, with the title, facts, description and credits over its lower left
+//! corner, then seasons and episodes for a series. The streams panel is the streams
+//! screen; the root lays it over the right side, so the backdrop shows through it, and
+//! this screen keeps its text clear of it.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, ScrollHandle,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle,
     Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
@@ -24,8 +24,15 @@ use crate::widgets::poster;
 use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 
-/// Height of the backdrop area, where the title sits at the bottom.
+/// Least height of the area where the title sits at the bottom; it fills the window
+/// when the window is taller.
 const HERO_HEIGHT: f32 = 600.0;
+
+/// Room kept on the right for the streams panel: its width, its margin and a gap.
+const PANEL_SPACE: f32 = crate::screens::streams::PANEL_WIDTH + 16.0 + 48.0;
+
+/// Height of the root's top bar, which sits above this screen.
+const TOP_BAR: f32 = 64.0;
 
 /// The detail screen entity for one title.
 pub struct DetailScreen {
@@ -130,7 +137,14 @@ impl DetailScreen {
 impl EventEmitter<Action> for DetailScreen {}
 
 impl Render for DetailScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = window.viewport_size().height - px(TOP_BAR);
+        let hero_height = if room > px(HERO_HEIGHT) {
+            room
+        } else {
+            px(HERO_HEIGHT)
+        };
+        let mut backdrop = None;
         let page = div()
             .id("detail")
             .flex_1()
@@ -140,7 +154,7 @@ impl Render for DetailScreen {
             .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
             .flex()
             .flex_col();
-        match self.model.state() {
+        let page = match self.model.state() {
             State::Loading => page
                 .child(div().pt_10().child(back_link(cx)).px_12())
                 .child(skeleton::hero("detail-sk"))
@@ -172,11 +186,22 @@ impl Render for DetailScreen {
                     self.posters
                         .update(cx, |posters, cx| posters.want(vec![url], cx));
                 }
-                let image = url.as_ref().and_then(|url| self.posters.read(cx).get(url));
-                page.child(hero(details, image, self.in_library, cx))
+                backdrop = url.as_ref().and_then(|url| self.posters.read(cx).get(url));
+                page.child(hero(details, hero_height, self.in_library, cx))
                     .child(episodes(&self.model, cx))
             }
-        }
+        };
+        // The backdrop and its fades stay put behind the page, under the panel too.
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .bg(theme::placeholder_low())
+            .children(backdrop.map(poster::backdrop))
+            .children(fades())
+            .child(page)
     }
 }
 
@@ -210,8 +235,8 @@ fn fades() -> [Div; 2] {
             .size_full()
             .bg(linear_gradient(
                 90.,
-                linear_color_stop(theme::bg_alpha(0.95), 0.3),
-                linear_color_stop(theme::bg_alpha(0.35), 1.0),
+                linear_color_stop(theme::bg_alpha(0.95), 0.28),
+                linear_color_stop(theme::bg_alpha(0.12), 0.9),
             )),
         div()
             .absolute()
@@ -221,14 +246,14 @@ fn fades() -> [Div; 2] {
             .bg(linear_gradient(
                 0.,
                 linear_color_stop(theme::bg(), 0.0),
-                linear_color_stop(theme::bg_clear(), 0.5),
+                linear_color_stop(theme::bg_clear(), 0.4),
             )),
     ]
 }
 
 fn hero(
     details: &Details,
-    image: Option<Arc<Image>>,
+    height: gpui::Pixels,
     in_library: Option<bool>,
     cx: &mut Context<DetailScreen>,
 ) -> impl IntoElement {
@@ -282,28 +307,23 @@ fn hero(
         .text_color(theme::muted())
         .children(credit("Directed by", &details.directors, 2))
         .children(credit("Starring", &details.cast, 4));
-    let mut hero = div()
+    let hero = div()
         .relative()
         .flex()
         .flex_col()
         .justify_end()
         .gap(px(22.))
-        .min_h(px(HERO_HEIGHT))
-        .px_12()
+        .min_h(height)
+        .pl_12()
+        .pr(px(PANEL_SPACE))
         .pt_10()
-        .pb_12()
-        .bg(theme::placeholder_low())
-        .overflow_hidden();
-    if let Some(image) = image {
-        hero = hero.child(poster::backdrop(image));
-    }
-    hero.children(fades())
-        .child(div().relative().child(back_link(cx)))
+        .pb_12();
+    hero.child(div().relative().child(back_link(cx)))
         .child(
             div()
                 .relative()
-                .text_size(px(64.))
-                .line_height(px(66.))
+                .text_size(px(72.))
+                .line_height(px(72.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(details.title.clone()),
         )
@@ -357,7 +377,14 @@ fn credit(label: &'static str, names: &[String], limit: usize) -> Option<Div> {
 }
 
 fn episodes(model: &DetailModel, cx: &mut Context<DetailScreen>) -> Div {
-    let mut body = div().flex().flex_col().gap_6().px_12().pt_8().pb_12();
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap_6()
+        .pl_12()
+        .pr(px(PANEL_SPACE))
+        .pt_8()
+        .pb_12();
     let seasons = model.seasons();
     if seasons.is_empty() {
         return body;

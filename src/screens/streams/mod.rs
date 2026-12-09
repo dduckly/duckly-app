@@ -1,4 +1,4 @@
 mod model;
 mod view;
 
-pub use view::{StreamsScreen, placeholder_panel};
+pub use view::{PANEL_WIDTH, StreamsScreen, placeholder_panel};

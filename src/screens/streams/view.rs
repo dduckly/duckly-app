@@ -134,7 +134,9 @@ fn shell() -> Div {
         .mb_4()
         .rounded(px(20.))
         .overflow_hidden()
-        .bg(theme::panel())
+        // See-through over the title's backdrop, as in the design (GPUI has no blur, so
+        // a little more opaque than its 58 %).
+        .bg(theme::bg_alpha(0.72))
         .border_1()
         .border_color(theme::white(0.09))
         .shadow_lg()

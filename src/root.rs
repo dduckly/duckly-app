@@ -1247,12 +1247,23 @@ impl Root {
                     Some(streams) => screen(&streams.screen),
                     None => placeholder_panel(slot.screen.read(cx).panel_hint()).into_any_element(),
                 };
+                // The panel floats over the right of the detail, whose backdrop shows
+                // through it; the detail keeps its text clear of it.
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .child(screen(&slot.screen))
-                    .child(panel)
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .bottom_0()
+                            .flex()
+                            .child(panel),
+                    )
                     .into_any_element()
             }
         }

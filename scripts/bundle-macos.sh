@@ -66,12 +66,16 @@ else
 fi
 
 # Signed ad hoc (no Apple identity yet): Apple silicon runs no unsigned code, and the
-# libraries are signed before the bundle that holds them.
+# libraries are signed before the bundle that holds them. Extended attributes go first
+# (codesign refuses "detritus"), and the result is checked, because a broken signature
+# makes macOS call the downloaded app "damaged" instead of offering "Open Anyway".
 if command -v codesign >/dev/null 2>&1; then
+  xattr -cr "$app"
   for library in "$app"/Contents/Frameworks/*.dylib; do
-    [ -e "$library" ] && codesign --force --sign - "$library"
+    [ -e "$library" ] && codesign --force --sign - --timestamp=none "$library"
   done
-  codesign --force --sign - "$app"
+  codesign --force --sign - --timestamp=none "$app"
+  codesign --verify --deep --strict --verbose=2 "$app"
 fi
 
 echo "==> $app (version $version)"

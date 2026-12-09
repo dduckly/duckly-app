@@ -416,6 +416,26 @@ impl StreamsScreen {
         for (number, group) in self.model.groups().iter().enumerate() {
             body = body.child(render_group(number, group, preparing.as_ref(), cx));
         }
+        // Hundreds of streams are drawn a page at a time.
+        let not_drawn = self.model.not_drawn();
+        if not_drawn > 0 {
+            body = body.child(
+                div().flex().justify_center().pt_1().child(
+                    outline_small("streams-more", "Show more")
+                        .child(
+                            div()
+                                .pl_1p5()
+                                .font_family(theme::MONO)
+                                .text_size(px(10.))
+                                .opacity(0.7)
+                                .child(not_drawn.to_string()),
+                        )
+                        .on_click(
+                            cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
+                        ),
+                ),
+            );
+        }
 
         let hidden = self.model.unsupported().len();
         if hidden > 0 {
@@ -432,7 +452,7 @@ impl StreamsScreen {
             ));
             if showing {
                 let mut rows = div().flex().flex_col().gap_2().opacity(0.75);
-                for (index, row) in self.model.unsupported().iter().enumerate() {
+                for (index, row) in self.model.unsupported_drawn().iter().enumerate() {
                     rows = rows.child(stream_row(("unsupported", index), row, false));
                 }
                 body = body.child(rows);

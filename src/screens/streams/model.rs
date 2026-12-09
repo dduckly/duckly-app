@@ -290,6 +290,9 @@ fn subtitle_row(
     }
 }
 
+/// Streams drawn per page.
+pub const STREAMS_PAGE: usize = 40;
+
 /// One stream, ready to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamRow {
@@ -389,6 +392,8 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
     /// Show or hide the streams this build cannot play.
+    /// "Show more": draw another page of streams.
+    ShowMore,
     ToggleUnsupported,
     /// "Why?" was clicked.
     Why,
@@ -430,6 +435,9 @@ pub struct StreamsModel {
     play: Play,
     /// Only streams of this quality are drawn; `None` draws all.
     filter: Option<String>,
+    /// How many streams are drawn; "Show more" adds a page. An addon may send hundreds,
+    /// and drawing them all every frame makes the window slow.
+    limit: usize,
     names: BTreeMap<ProviderId, String>,
     tab: Tab,
     subtitles: SubtitlesPanel,
@@ -450,6 +458,7 @@ impl StreamsModel {
             why: Why::Closed,
             play: Play::Idle,
             filter: None,
+            limit: STREAMS_PAGE,
             names: BTreeMap::new(),
             tab: Tab::Streams,
             subtitles: SubtitlesPanel::default(),
@@ -535,15 +544,21 @@ impl StreamsModel {
         self.filter.as_deref()
     }
 
-    /// The playable streams of the selected quality, grouped by addon. Groups come in the
-    /// order of their best stream, so the engine's best match leads.
+    /// The playable streams of the selected quality, at most the drawn page, grouped by
+    /// addon. Groups come in the order of their best stream, so the engine's best match
+    /// leads.
     pub fn groups(&self) -> Vec<StreamGroup<'_>> {
         let mut groups: Vec<StreamGroup<'_>> = Vec::new();
-        let shown = self.items.iter().enumerate().filter(|(_, row)| {
-            self.filter
-                .as_ref()
-                .is_none_or(|quality| row.quality.as_ref() == Some(quality))
-        });
+        let shown = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                self.filter
+                    .as_ref()
+                    .is_none_or(|quality| row.quality.as_ref() == Some(quality))
+            })
+            .take(self.limit);
         for (index, row) in shown {
             let found = groups.iter().position(|group| group.addon == row.source);
             match found.and_then(|at| groups.get_mut(at)) {
@@ -568,9 +583,21 @@ impl StreamsModel {
         addons.len()
     }
 
+    /// How many streams of the selected quality are not drawn yet ("Show more").
+    pub fn not_drawn(&self) -> usize {
+        self.quality_count(self.filter.as_deref())
+            .saturating_sub(self.limit)
+    }
+
     /// Streams this build cannot play.
     pub fn unsupported(&self) -> &[StreamRow] {
         &self.unsupported
+    }
+
+    /// The unsupported streams that are drawn when shown: at most one page.
+    pub fn unsupported_drawn(&self) -> &[StreamRow] {
+        let end = self.unsupported.len().min(self.limit);
+        self.unsupported.get(..end).unwrap_or_default()
     }
 
     /// True when the unsupported streams are shown.
@@ -650,10 +677,16 @@ impl StreamsModel {
                 self.why = Why::Closed;
                 self.play = Play::Idle;
                 self.filter = None;
+                self.limit = STREAMS_PAGE;
                 Action::ReloadStreams
             }
             Msg::Filter(quality) => {
                 self.filter = quality;
+                self.limit = STREAMS_PAGE;
+                Action::None
+            }
+            Msg::ShowMore => {
+                self.limit = self.limit.saturating_add(STREAMS_PAGE);
                 Action::None
             }
             Msg::Tab(tab) => {
@@ -1034,6 +1067,24 @@ mod tests {
         model.update(Msg::ToggleUnsupported);
         assert!(model.showing_unsupported());
         assert_eq!(model.phase(), Phase::NoneFound);
+    }
+
+    #[test]
+    fn many_streams_are_drawn_a_page_at_a_time() {
+        let many: Vec<RankedStream> = (0..STREAMS_PAGE + 5)
+            .map(|n| ranked(&format!("s{n}"), None))
+            .collect();
+        let mut model = model_with(&view(many, Vec::new(), true));
+        let drawn = |model: &StreamsModel| -> usize {
+            model.groups().iter().map(|group| group.rows.len()).sum()
+        };
+        assert_eq!(drawn(&model), STREAMS_PAGE);
+        assert_eq!(model.not_drawn(), 5);
+        model.update(Msg::ShowMore);
+        assert_eq!(drawn(&model), STREAMS_PAGE + 5);
+        assert_eq!(model.not_drawn(), 0);
+        model.update(Msg::Filter(None));
+        assert_eq!(drawn(&model), STREAMS_PAGE);
     }
 
     #[test]

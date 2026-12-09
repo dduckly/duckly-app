@@ -177,7 +177,12 @@ impl Render for SettingsScreen {
             .py_10()
             .border_r_1()
             .border_color(theme::white(0.07))
-            .child(div().pl(px(14.)).pb_5().child(heading("Settings")));
+            .child(
+                div()
+                    .pl(px(14.))
+                    .pb_5()
+                    .child(heading("Settings").text_size(px(34.)).line_height(px(38.))),
+            );
         for (index, label) in SECTIONS.iter().enumerate() {
             let selected = index == self.section;
             nav = nav.child(
@@ -186,7 +191,7 @@ impl Render for SettingsScreen {
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(12.))
-                    .text_size(px(15.))
+                    .text_size(px(14.))
                     .cursor_pointer()
                     .when(selected, |item| {
                         item.bg(theme::white(0.08)).font_weight(FontWeight::MEDIUM)
@@ -494,7 +499,7 @@ fn row(name: &'static str, help: Option<&'static str>, control: impl IntoElement
             .items_center()
             .justify_between()
             .gap_6()
-            .py_4()
+            .py(px(14.))
             .child(
                 div()
                     .flex()
@@ -503,13 +508,13 @@ fn row(name: &'static str, help: Option<&'static str>, control: impl IntoElement
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(14.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(name),
                     )
                     .children(help.map(|help| {
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(12.))
                             .text_color(theme::muted())
                             .child(help)
                     })),
@@ -533,7 +538,7 @@ fn select(value: String) -> Div {
         .bg(theme::white(0.05))
         .border_1()
         .border_color(theme::white(0.1))
-        .text_size(px(14.))
+        .text_size(px(13.))
         .child(value)
         .child(div().text_color(theme::muted()).child("▾"))
 }
@@ -547,15 +552,15 @@ fn segments() -> Div {
         .bg(theme::black(0.25))
         .border_1()
         .border_color(theme::white(0.07))
-        .text_size(px(13.))
+        .text_size(px(12.))
 }
 
 /// One clickable segment. The caller adds `.on_click(..)`.
 fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
     let segment = div()
         .id(id)
-        .px(px(14.))
-        .py(px(6.))
+        .px_3()
+        .py(px(5.))
         .rounded(px(15.))
         .cursor_pointer()
         .child(label);
@@ -574,7 +579,7 @@ fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool) -> Sta
 fn fixed(options: &[&'static str]) -> Div {
     let mut control = segments();
     for (index, option) in options.iter().enumerate() {
-        let segment = div().px(px(14.)).py(px(6.)).rounded(px(15.)).child(*option);
+        let segment = div().px_3().py(px(5.)).rounded(px(15.)).child(*option);
         control = control.child(if index + 1 == options.len() {
             segment
                 .bg(theme::white(0.12))
@@ -634,7 +639,7 @@ fn shortcuts() -> Div {
                 .justify_between()
                 .px(px(20.))
                 .py_4()
-                .child(div().text_size(px(15.)).child(what))
+                .child(div().text_size(px(14.)).child(what))
                 .child(tag(combo))
         })
         .collect();
@@ -650,11 +655,11 @@ fn about() -> Div {
             .gap_6()
             .px(px(20.))
             .py_4()
-            .child(div().text_size(px(15.)).child(name))
+            .child(div().text_size(px(14.)).child(name))
             .child(
                 div()
                     .font_family(theme::MONO)
-                    .text_size(px(13.))
+                    .text_size(px(12.))
                     .text_color(theme::secondary())
                     .child(value),
             )

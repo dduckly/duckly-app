@@ -44,8 +44,8 @@ pub struct SubtitleRow {
 /// News and input for the Subtitles tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubMsg {
-    /// A language pill was clicked; `None` is "All".
-    Filter(Option<String>),
+    /// A language was clicked: show or hide its files.
+    ToggleLanguage(String),
     /// A row was clicked: pick it to show when the video starts, or drop the pick.
     Pick(usize),
     /// "Why?" was clicked.
@@ -54,6 +54,8 @@ pub enum SubMsg {
     WhyArrived(String),
     /// Close the "Why?" panel.
     CloseWhy,
+    /// "Automatic" was clicked: drop the pick, the preferred language is shown.
+    Automatic,
     /// "Refresh" once every addon has answered.
     Retry,
 }
@@ -66,7 +68,9 @@ pub struct SubtitlesPanel {
     complete: bool,
     /// The first snapshot arrived.
     loaded: bool,
-    filter: Option<String>,
+    /// The languages the user opened or closed; `None` until the first click, when the
+    /// first language and the one with the pick are open.
+    open: Option<Vec<String>>,
     picked: Option<Url>,
     why: Why,
 }
@@ -122,22 +126,49 @@ impl SubtitlesPanel {
         languages
     }
 
-    /// The selected language pill; `None` is "All".
-    pub fn filter(&self) -> Option<&str> {
-        self.filter.as_deref()
+    /// True when the files of `language` are listed under it.
+    pub fn is_open(&self, language: &str) -> bool {
+        match &self.open {
+            Some(open) => open.iter().any(|name| name == language),
+            None => {
+                self.rows.first().is_some_and(|row| row.language == language)
+                    || self.has_pick(language)
+            }
+        }
     }
 
-    /// The files of the selected language, each with its index in `rows`.
-    pub fn shown(&self) -> Vec<(usize, &SubtitleRow)> {
+    /// The files of one language, each with its index in `rows`.
+    pub fn in_language(&self, language: &str) -> Vec<(usize, &SubtitleRow)> {
         self.rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                self.filter
-                    .as_ref()
-                    .is_none_or(|language| *language == row.language)
-            })
+            .filter(|(_, row)| row.language == language)
             .collect()
+    }
+
+    /// True when the picked file is in `language`.
+    pub fn has_pick(&self, language: &str) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.language == language && self.is_picked(row))
+    }
+
+    /// The pick as the panel header says it: `English · SubSource`.
+    pub fn picked_label(&self) -> Option<String> {
+        let url = self.picked.as_ref()?;
+        let row = self.rows.iter().find(|row| &row.url == url)?;
+        Some(format!("{} · {}", row.language, row.addon))
+    }
+
+    /// The addons that found files, for the footer.
+    pub fn sources(&self) -> Vec<&str> {
+        let mut sources: Vec<&str> = Vec::new();
+        for row in &self.rows {
+            if !sources.contains(&row.addon.as_str()) {
+                sources.push(&row.addon);
+            }
+        }
+        sources
     }
 
     /// True when this row is the picked file.
@@ -168,7 +199,24 @@ impl SubtitlesPanel {
 
     fn update(&mut self, msg: SubMsg) -> Action {
         match msg {
-            SubMsg::Filter(language) => self.filter = language,
+            SubMsg::ToggleLanguage(language) => {
+                let mut open: Vec<String> = match self.open.take() {
+                    Some(open) => open,
+                    None => self
+                        .languages()
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .filter(|name| self.is_open(name))
+                        .collect(),
+                };
+                match open.iter().position(|name| *name == language) {
+                    Some(at) => {
+                        open.remove(at);
+                    }
+                    None => open.push(language),
+                }
+                self.open = Some(open);
+            }
             SubMsg::Pick(index) => {
                 if let Some(row) = self.rows.get(index) {
                     self.picked = if self.picked.as_ref() == Some(&row.url) {
@@ -178,6 +226,7 @@ impl SubtitlesPanel {
                     };
                 }
             }
+            SubMsg::Automatic => self.picked = None,
             SubMsg::Why => {
                 if self.why != Why::Loading {
                     self.why = Why::Loading;
@@ -197,7 +246,7 @@ impl SubtitlesPanel {
                     self.statuses.clear();
                     self.complete = false;
                     self.loaded = false;
-                    self.filter = None;
+                    self.open = None;
                     self.why = Why::Closed;
                     return Action::ReloadSubtitles;
                 }
@@ -252,6 +301,8 @@ pub struct StreamRow {
     pub detail: Option<String>,
     /// Short facts: resolution, codec, HDR, source, size, audio.
     pub tags: Vec<String>,
+    /// File size, `1.4 GB`, when known (also among the tags).
+    pub size: Option<String>,
     /// Addon that offered it, plus how many others offered the same.
     pub addon: String,
     /// Addon that offered it: the group the panel puts it in.
@@ -271,6 +322,7 @@ impl StreamRow {
         self.tags
             .iter()
             .filter(|tag| Some(tag.as_str()) != self.quality.as_deref())
+            .filter(|tag| Some(tag.as_str()) != self.size.as_deref())
             .cloned()
             .collect::<Vec<_>>()
             .join(" · ")
@@ -470,6 +522,14 @@ impl StreamsModel {
             .collect()
     }
 
+    /// How many playable streams a quality pill keeps; `None` is "All".
+    pub fn quality_count(&self, quality: Option<&str>) -> usize {
+        self.items
+            .iter()
+            .filter(|row| quality.is_none_or(|quality| row.quality.as_deref() == Some(quality)))
+            .count()
+    }
+
     /// The selected quality; `None` is "All".
     pub fn filter(&self) -> Option<&str> {
         self.filter.as_deref()
@@ -663,6 +723,11 @@ impl StreamsModel {
             title,
             detail,
             tags: tags(ranked),
+            size: stream
+                .attrs
+                .size_bytes
+                .or(stream.hints.video_size)
+                .map(human_size),
             addon,
             source: name,
             quality,
@@ -909,7 +974,8 @@ mod tests {
         assert_eq!(row.addon, "p +1");
         assert_eq!(row.source, "p");
         assert_eq!(row.quality.as_deref(), Some("1080p"));
-        assert_eq!(row.facts(), "HEVC · 1.4 GB");
+        assert_eq!(row.facts(), "HEVC");
+        assert_eq!(row.size.as_deref(), Some("1.4 GB"));
         assert_eq!(row.reasons, vec!["resolution 1080p +30"]);
     }
 
@@ -1047,9 +1113,24 @@ mod tests {
                 ("XYZ".to_owned(), 1)
             ]
         );
-        model.update(Msg::Subtitles(SubMsg::Filter(Some("English".to_owned()))));
-        let shown: Vec<usize> = model.subtitles().shown().iter().map(|(i, _)| *i).collect();
-        assert_eq!(shown, vec![0, 2]);
+        let english: Vec<usize> = model
+            .subtitles()
+            .in_language("English")
+            .iter()
+            .map(|(i, _)| *i)
+            .collect();
+        assert_eq!(english, vec![0, 2]);
+        // The best language starts open; a click opens or closes one.
+        assert!(model.subtitles().is_open("English"));
+        assert!(!model.subtitles().is_open("Serbian"));
+        model.update(Msg::Subtitles(SubMsg::ToggleLanguage("Serbian".to_owned())));
+        model.update(Msg::Subtitles(SubMsg::ToggleLanguage("English".to_owned())));
+        assert!(model.subtitles().is_open("Serbian"));
+        assert!(!model.subtitles().is_open("English"));
+        assert_eq!(
+            model.subtitles().sources(),
+            vec!["OpenSubtitles", "Unknown addon", "other"]
+        );
         // The same snapshot again asks for no redraw.
         assert!(!model.apply_subtitles(&subtitles_view(found, true)));
     }
@@ -1065,6 +1146,11 @@ mod tests {
         assert_eq!(model.tab(), Tab::Subtitles);
         model.update(Msg::Subtitles(SubMsg::Pick(0)));
         assert!(model.subtitles().is_picked(&model.subtitles().rows()[0]));
+        assert!(model.subtitles().has_pick("English"));
+        assert_eq!(
+            model.subtitles().picked_label().as_deref(),
+            Some("English · os")
+        );
         let Action::Play { subtitle, .. } = model.update(Msg::Play(0)) else {
             panic!("play");
         };
@@ -1072,6 +1158,9 @@ mod tests {
         assert_eq!(picked.url.as_str(), "https://s.test/1.srt");
         assert_eq!(picked.lang, "eng");
         model.update(Msg::Subtitles(SubMsg::Pick(0)));
+        assert_eq!(model.subtitles().picked(), None);
+        model.update(Msg::Subtitles(SubMsg::Pick(0)));
+        model.update(Msg::Subtitles(SubMsg::Automatic));
         assert_eq!(model.subtitles().picked(), None);
     }
 
@@ -1146,12 +1235,12 @@ mod tests {
         let model = model_with(&view(vec![stream], Vec::new(), true));
         assert_eq!(
             model.items()[0].facts(),
-            "HDR10 · HEVC · DD+ Atmos · 5.1 · 1.4 GB"
+            "HDR10 · HEVC · DD+ Atmos · 5.1"
         );
         let mut atmos_only = ranked("b", None);
         atmos_only.stream.attrs.atmos = true;
         let model = model_with(&view(vec![atmos_only], Vec::new(), true));
-        assert_eq!(model.items()[0].facts(), "HEVC · Atmos · 1.4 GB");
+        assert_eq!(model.items()[0].facts(), "HEVC · Atmos");
     }
 
     #[test]

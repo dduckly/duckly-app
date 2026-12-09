@@ -41,6 +41,8 @@ pub enum Icon {
     Rewind,
     /// A circular arrow to the right (forward 10 s).
     Forward,
+    /// An open circle with an arrow head (refresh from the addons).
+    Refresh,
 }
 
 impl Icon {
@@ -61,6 +63,7 @@ impl Icon {
             Self::ExitFullscreen => "icons/exit-fullscreen.svg",
             Self::Rewind => "icons/rewind.svg",
             Self::Forward => "icons/forward.svg",
+            Self::Refresh => "icons/refresh.svg",
         }
     }
 }

@@ -21,7 +21,7 @@ use crate::navigator::Route;
 use crate::settings::{AppSettings, PlayerChoice, StartScreen, SubtitleSize};
 use crate::theme;
 use crate::widgets::button::{Kind, button, pill, tag};
-use crate::widgets::layout::{heading, section_label};
+use crate::widgets::layout::heading;
 
 /// The sections in the left column.
 const SECTIONS: [&str; 6] = [
@@ -173,27 +173,27 @@ impl Render for SettingsScreen {
             .flex_none()
             .w(px(280.))
             .h_full()
-            .px_6()
+            .px_5()
             .py_10()
             .border_r_1()
-            .border_color(theme::border())
-            .child(div().pl_3().pb_5().child(heading("Settings")));
+            .border_color(theme::white(0.07))
+            .child(div().pl(px(14.)).pb_5().child(heading("Settings")));
         for (index, label) in SECTIONS.iter().enumerate() {
             let selected = index == self.section;
             nav = nav.child(
                 div()
                     .id(("settings-section", index))
-                    .px_3()
-                    .py_2p5()
-                    .rounded(px(8.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(12.))
                     .text_size(px(15.))
                     .cursor_pointer()
                     .when(selected, |item| {
-                        item.bg(theme::surface_hi()).font_weight(FontWeight::MEDIUM)
+                        item.bg(theme::white(0.08)).font_weight(FontWeight::MEDIUM)
                     })
                     .when(!selected, |item| {
                         item.text_color(theme::secondary())
-                            .hover(|style| style.bg(theme::surface()))
+                            .hover(|style| style.bg(theme::white(0.04)))
                     })
                     .child(*label)
                     .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -205,11 +205,14 @@ impl Render for SettingsScreen {
         nav = nav.child(
             div()
                 .mt_auto()
-                .px_3()
+                .px(px(14.))
                 .font_family(theme::MONO)
                 .text_size(px(11.))
                 .text_color(theme::faint())
-                .child(format!("Duckly {}", env!("CARGO_PKG_VERSION"))),
+                .child(format!(
+                    "Duckly {} · settings stored locally",
+                    env!("CARGO_PKG_VERSION")
+                )),
         );
         let body = match self.section {
             0 => self.general(cx),
@@ -257,24 +260,22 @@ impl SettingsScreen {
                 })),
             );
         }
-        page().child(
-            group("APPEARANCE")
-                .child(row(
-                    "Theme",
-                    Some("The design has one theme"),
-                    off(fixed(&["Dark"])),
-                ))
-                .child(row(
+        page().child(group(
+            "Appearance",
+            vec![
+                row("Theme", Some("The design has one theme"), off(fixed(&["Dark"]))),
+                row(
                     "Interface language",
                     Some("Only English for now"),
                     off(select("English".to_owned())),
-                ))
-                .child(row(
+                ),
+                row(
                     "Start screen",
                     Some("Automatic: Home once an addon is installed, Addons before that"),
                     control,
-                )),
-        )
+                ),
+            ],
+        ))
     }
 
     fn player(&self, cx: &mut Context<Self>) -> Div {
@@ -321,54 +322,64 @@ impl SettingsScreen {
                 })),
             );
         }
+        // The design's order: subtitles first, then playback.
         page()
-            .child(
-                group("PLAYBACK")
-                    .child(row(
-                        "Player",
-                        Some(
-                            "Automatic: Duckly's own player when libmpv is installed, else \
-                             IINA, then mpv, then the system player. Duckly and mpv report \
-                             progress for Continue watching",
-                        ),
-                        player,
-                    ))
-                    .child(row(
-                        "Preferred quality",
-                        Some("Streams in this quality are listed first"),
-                        self.quality(cx),
-                    ))
-                    .child(row(
-                        "Audio language",
-                        Some("Streams with this audio rank higher"),
-                        self.language_row(Picker::Audio, cx),
-                    ))
-                    .children(self.language_list(Picker::Audio, cx))
-                    .child(row(
-                        "Autoplay next episode",
-                        Some("Not in the app yet"),
-                        off(switch(false)),
-                    )),
-            )
-            .child(
-                group("SUBTITLES")
-                    .child(row("Text size", Some("In Duckly and mpv"), size))
-                    .child(row(
+            .child(group(
+                "Subtitles",
+                vec![
+                    row(
                         "Preferred language",
-                        Some("Picked first from your subtitle addons"),
+                        Some("Picked automatically when available from your subtitle addons"),
                         self.language_row(Picker::Subtitle, cx),
-                    ))
-                    .children(self.language_list(Picker::Subtitle, cx))
-                    .child(row(
+                    )
+                    .children(self.language_list(Picker::Subtitle, cx)),
+                    row(
                         "Fallback language",
                         Some("Used when the preferred one isn't found"),
                         self.language_row(Picker::Fallback, cx),
-                    ))
+                    )
                     .children(self.language_list(Picker::Fallback, cx)),
-            )
+                    row("Text size", Some("In Duckly and mpv"), size),
+                ],
+            ))
+            .child(group(
+                "Playback",
+                vec![
+                    row(
+                        "Player",
+                        Some(
+                            "Automatic: Duckly's own player when libmpv is there, else IINA, \
+                             then mpv, then the system player. Duckly and mpv report progress \
+                             for Continue watching",
+                        ),
+                        player,
+                    ),
+                    row(
+                        "Preferred quality",
+                        Some("Streams matching this are listed first"),
+                        self.quality(cx),
+                    ),
+                    row(
+                        "Audio language",
+                        Some("Streams with this audio rank higher"),
+                        self.language_row(Picker::Audio, cx),
+                    )
+                    .children(self.language_list(Picker::Audio, cx)),
+                    row(
+                        "Autoplay next episode",
+                        Some("Not in the app yet"),
+                        off(switch(false)),
+                    ),
+                    row(
+                        "Hardware-accelerated decoding",
+                        Some("Duckly's player uses it when the system offers it safely"),
+                        off(switch(true)),
+                    ),
+                ],
+            ))
     }
 
-    /// Quality pills from the engine's preferences, or switched off without them.
+    /// Quality segments from the engine's preferences, or switched off without them.
     fn quality(&self, cx: &mut Context<Self>) -> Div {
         let Some(prefs) = &self.prefs else {
             return off(fixed(&["4K", "1080p", "720p", "Auto"]));
@@ -407,9 +418,10 @@ impl SettingsScreen {
     fn streaming(&self, cx: &mut Context<Self>) -> Div {
         let unsupported = self.settings.show_unsupported;
         let ask = self.settings.ask_external;
-        page().child(
-            group("STREAMS")
-                .child(row(
+        page().child(group(
+            "Streams",
+            vec![
+                row(
                     "Show streams this build cannot play",
                     Some("They are listed, dimmed, under the playable ones"),
                     switch(unsupported)
@@ -418,8 +430,8 @@ impl SettingsScreen {
                         .on_click(cx.listener(move |this, _event, _window, cx| {
                             this.change(|settings| settings.show_unsupported = !unsupported, cx)
                         })),
-                ))
-                .child(row(
+                ),
+                row(
                     "Ask before opening external links",
                     Some("Some addons offer a web page instead of a video"),
                     switch(ask)
@@ -428,17 +440,44 @@ impl SettingsScreen {
                         .on_click(cx.listener(move |this, _event, _window, cx| {
                             this.change(|settings| settings.ask_external = !ask, cx)
                         })),
-                )),
-        )
+                ),
+            ],
+        ))
     }
 }
 
 fn page() -> Div {
-    div().flex().flex_col().gap_10()
+    div().flex().flex_col().gap_8()
 }
 
-fn group(label: &'static str) -> Div {
-    div().flex().flex_col().child(section_label(label))
+/// A titled card of settings (design 08): a mono uppercase label, then the rows in a
+/// rounded card with hairlines between them.
+fn group(label: &'static str, rows: Vec<Div>) -> Div {
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .rounded(px(16.))
+        .bg(theme::white(0.035))
+        .border_1()
+        .border_color(theme::white(0.08));
+    for (index, row) in rows.into_iter().enumerate() {
+        card = card.child(row.when(index > 0, |row| {
+            row.border_t_1().border_color(theme::white(0.07))
+        }));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .pl(px(20.))
+                .font_family(theme::MONO)
+                .text_size(px(11.))
+                .text_color(theme::muted())
+                .child(label.to_uppercase()),
+        )
+        .child(card)
 }
 
 /// A control that does nothing yet: drawn faded.
@@ -446,66 +485,68 @@ fn off(control: Div) -> Div {
     control.opacity(0.45)
 }
 
-/// One preference: name and help on the left, a control on the right.
+/// One preference: name and help on the left, a control on the right. A row may get
+/// more below it with `.children(..)` (an open language list).
 fn row(name: &'static str, help: Option<&'static str>, control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_6()
-        .py(px(18.))
-        .border_b_1()
-        .border_color(theme::border())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(name),
-                )
-                .children(help.map(|help| {
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme::muted())
-                        .child(help)
-                })),
-        )
-        .child(div().flex_none().child(control))
+    div().flex().flex_col().px(px(20.)).child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_6()
+            .py_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name),
+                    )
+                    .children(help.map(|help| {
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme::muted())
+                            .child(help)
+                    })),
+            )
+            .child(div().flex_none().child(control)),
+    )
 }
 
-/// A closed dropdown showing its value.
+/// A closed dropdown showing its value: the design's 36 px pill.
 fn select(value: String) -> Div {
     div()
         .flex()
         .items_center()
         .justify_between()
         .gap_2p5()
-        .h(px(38.))
-        .min_w(px(180.))
-        .px_3p5()
-        .rounded(px(8.))
-        .bg(theme::surface())
+        .h(px(36.))
+        .min_w(px(170.))
+        .pl_4()
+        .pr(px(14.))
+        .rounded(px(18.))
+        .bg(theme::white(0.05))
         .border_1()
-        .border_color(theme::border_field())
+        .border_color(theme::white(0.1))
         .text_size(px(14.))
         .child(value)
         .child(div().text_color(theme::muted()).child("▾"))
 }
 
-/// The frame of a segmented control.
+/// The well of a segmented control.
 fn segments() -> Div {
     div()
         .flex()
         .p(px(3.))
-        .rounded(px(8.))
-        .bg(theme::surface())
+        .rounded(px(18.))
+        .bg(theme::black(0.25))
         .border_1()
-        .border_color(theme::border_field())
+        .border_color(theme::white(0.07))
         .text_size(px(13.))
 }
 
@@ -513,13 +554,15 @@ fn segments() -> Div {
 fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool) -> Stateful<Div> {
     let segment = div()
         .id(id)
-        .px_4()
-        .py(px(7.))
-        .rounded(px(6.))
+        .px(px(14.))
+        .py(px(6.))
+        .rounded(px(15.))
         .cursor_pointer()
         .child(label);
     if selected {
-        segment.bg(theme::raised()).font_weight(FontWeight::MEDIUM)
+        segment
+            .bg(theme::white(0.12))
+            .font_weight(FontWeight::MEDIUM)
     } else {
         segment
             .text_color(theme::secondary())
@@ -527,13 +570,15 @@ fn segment(id: impl Into<ElementId>, label: &'static str, selected: bool) -> Sta
     }
 }
 
-/// A segmented control that cannot be changed, first segment shown as chosen.
+/// A segmented control that cannot be changed, the last segment shown as chosen.
 fn fixed(options: &[&'static str]) -> Div {
     let mut control = segments();
     for (index, option) in options.iter().enumerate() {
-        let segment = div().px_4().py(px(7.)).rounded(px(6.)).child(*option);
-        control = control.child(if index + 1 == options.len() || options.len() == 1 {
-            segment.bg(theme::raised()).font_weight(FontWeight::MEDIUM)
+        let segment = div().px(px(14.)).py(px(6.)).rounded(px(15.)).child(*option);
+        control = control.child(if index + 1 == options.len() {
+            segment
+                .bg(theme::white(0.12))
+                .font_weight(FontWeight::MEDIUM)
         } else {
             segment.text_color(theme::secondary())
         });
@@ -541,60 +586,59 @@ fn fixed(options: &[&'static str]) -> Div {
     control
 }
 
-/// An on/off switch.
+/// An on/off switch, 44 × 26.
 fn switch(on: bool) -> Div {
-    let knob = div().absolute().top(px(3.)).size(px(18.)).rounded_full();
+    let knob = div().absolute().top(px(3.)).size(px(20.)).rounded_full();
     let knob = if on {
-        knob.right(px(3.)).bg(theme::bg())
+        knob.right(px(3.)).bg(theme::text())
     } else {
         knob.left(px(3.)).bg(theme::secondary())
     };
     div()
         .relative()
+        .flex_none()
         .w(px(44.))
-        .h(px(24.))
-        .rounded_full()
-        .bg(if on { theme::accent() } else { theme::raised() })
+        .h(px(26.))
+        .rounded(px(13.))
+        .bg(if on {
+            theme::accent()
+        } else {
+            theme::white(0.14)
+        })
         .child(knob)
 }
 
 fn addons(cx: &mut Context<SettingsScreen>) -> Div {
-    page().child(
-        group("ADDONS")
-            .child(
-                div()
-                    .py(px(18.))
-                    .text_size(px(15.))
-                    .text_color(theme::secondary())
-                    .child(
-                        "Install, order, switch off and remove addons on the Addons screen. \
-                         Duckly ships with none and suggests none.",
-                    ),
-            )
-            .child(div().child(
-                button("settings-addons", "Manage addons", Kind::Ghost).on_click(cx.listener(
-                    |_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Addons)),
-                )),
+    page().child(group(
+        "Addons",
+        vec![row(
+            "Installed addons",
+            Some(
+                "Install, order, switch off and remove addons on the Addons screen. Duckly \
+                 ships with none and suggests none.",
+            ),
+            button("settings-addons", "Manage addons", Kind::Ghost).on_click(cx.listener(
+                |_this, _event, _window, cx| cx.emit(Action::Navigate(Route::Addons)),
             )),
-    )
+        )],
+    ))
 }
 
 fn shortcuts() -> Div {
-    let mut list = group("KEYBOARD");
-    for (combo, what) in keys::listing() {
-        list = list.child(
+    let rows = keys::listing()
+        .into_iter()
+        .map(|(combo, what)| {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
+                .px(px(20.))
                 .py_4()
-                .border_b_1()
-                .border_color(theme::border())
                 .child(div().text_size(px(15.)).child(what))
-                .child(tag(combo)),
-        );
-    }
-    page().child(list)
+                .child(tag(combo))
+        })
+        .collect();
+    page().child(group("Keyboard", rows))
 }
 
 fn about() -> Div {
@@ -604,9 +648,8 @@ fn about() -> Div {
             .items_center()
             .justify_between()
             .gap_6()
+            .px(px(20.))
             .py_4()
-            .border_b_1()
-            .border_color(theme::border())
             .child(div().text_size(px(15.)).child(name))
             .child(
                 div()
@@ -616,22 +659,24 @@ fn about() -> Div {
                     .child(value),
             )
     };
-    page().child(
-        group("DUCKLY")
-            .child(line("Version", env!("CARGO_PKG_VERSION").to_owned()))
-            .child(line(
+    page().child(group(
+        "Duckly",
+        vec![
+            line("Version", env!("CARGO_PKG_VERSION").to_owned()),
+            line(
                 "Data",
                 "data.db (engine) and app-settings.conf (this app)".to_owned(),
-            ))
-            .child(line("Built-in addons", "none".to_owned()))
-            .child(line(
+            ),
+            line("Built-in addons", "none".to_owned()),
+            line(
                 "Fonts",
                 "Instrument Sans, JetBrains Mono (SIL OFL)".to_owned(),
-            ))
-            .child(line(
+            ),
+            line(
                 "Player",
                 "libmpv and FFmpeg (LGPL), see THIRD-PARTY-NOTICES".to_owned(),
-            ))
-            .child(line("Copyright", "© 2026 Nikola Nedeljkovic".to_owned())),
-    )
+            ),
+            line("Copyright", "© 2026 Nikola Nedeljkovic".to_owned()),
+        ],
+    ))
 }

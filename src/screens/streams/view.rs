@@ -1,11 +1,14 @@
-//! GPUI view of the panel on the right of a detail, with two tabs.
+//! GPUI view of the glass panel on the right of a detail (design screen 05).
 //!
-//! - Streams: quality pills, the streams grouped by addon with a round Play button each,
-//!   the unsupported ones behind a toggle.
-//! - Subtitles: the files the subtitle addons found, by language; one can be picked to
-//!   show when the video starts.
+//! - Streams: "Streams" with its count, Refresh, and a CC chip with the chosen subtitle
+//!   that opens the subtitles; quality pills with counts; the streams grouped by addon,
+//!   each with a quality badge, title, file facts, size and a round Play button; the
+//!   unsupported ones behind a toggle.
+//! - Subtitles: a back arrow, "Subtitles" with its count and Done; "Automatic" (the
+//!   preferred language), then each language with its count, opened to its files, one
+//!   of which can be picked to show when the video starts; the addons that found them.
 //!
-//! Both have per-addon status, Refresh and the engine's "Why?" explanation.
+//! Both keep per-addon status and the engine's "Why?" explanation.
 
 use std::collections::BTreeMap;
 
@@ -21,17 +24,14 @@ use super::model::{
 };
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button, pill, tag};
+use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
 use crate::widgets::notice::notice;
 use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 
 /// Width of the panel, as in the design.
-pub const PANEL_WIDTH: f32 = 540.0;
-
-/// At most this many language pills; "All" shows the rest.
-const LANGUAGE_PILLS: usize = 6;
+pub const PANEL_WIDTH: f32 = 520.0;
 
 /// The streams panel entity for one video.
 pub struct StreamsScreen {
@@ -100,183 +100,289 @@ impl StreamsScreen {
 
 /// The empty panel, before a video is chosen (a series before its episode).
 pub fn placeholder_panel(text: &'static str) -> Div {
-    shell()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_7()
-                .pt_7()
-                .pb(px(18.))
-                .border_b_1()
-                .border_color(theme::border_card())
-                .child(title_line(None)),
-        )
-        .child(
-            div()
-                .px_7()
-                .pt_6()
-                .text_size(px(14.))
-                .text_color(theme::muted())
-                .child(text),
-        )
+    shell().child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p(px(22.))
+            .child(
+                div()
+                    .text_size(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Streams"),
+            )
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(theme::muted())
+                    .child(text),
+            ),
+    )
 }
 
+/// The glass card of the design: rounded, a little away from the window's edges.
 fn shell() -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
         .w(px(PANEL_WIDTH))
-        .h_full()
         .min_h_0()
+        .mt_4()
+        .mr_4()
+        .mb_4()
+        .rounded(px(20.))
+        .overflow_hidden()
         .bg(theme::panel())
-        .border_l_1()
-        .border_color(theme::border_card())
+        .border_1()
+        .border_color(theme::white(0.09))
+        .shadow_lg()
 }
 
-/// "Streams" and the count on the right.
-fn title_line(summary: Option<String>) -> Div {
+/// A 32 px round icon button of the panel header. The caller adds `.on_click(..)`.
+fn round_button(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::white(0.08)))
+}
+
+/// The panel title: 22 px semibold, its count in mono after it.
+fn panel_title(title: &'static str, count: Option<usize>) -> Div {
     div()
         .flex()
         .items_baseline()
-        .justify_between()
-        .gap_3()
+        .gap_2p5()
         .child(
             div()
-                .text_size(px(24.))
+                .text_size(px(22.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Streams"),
+                .child(title),
         )
-        .children(summary.map(|summary| {
+        .children(count.map(|count| {
             div()
-                .text_size(px(13.))
+                .font_family(theme::MONO)
+                .text_size(px(12.))
                 .text_color(theme::muted())
-                .child(summary)
+                .child(count.to_string())
         }))
 }
 
 impl Render for StreamsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = self.model.tab();
-        let (summary, complete) = match tab {
-            Tab::Streams => (self.streams_summary(), self.model.complete()),
-            Tab::Subtitles => (self.subtitles_summary(), self.model.subtitles().complete()),
+        let (header, body) = match self.model.tab() {
+            Tab::Streams => (self.streams_header(cx), self.streams_body(cx)),
+            Tab::Subtitles => (self.subtitles_header(cx), self.subtitles_body(cx)),
         };
-        let controls = match tab {
-            Tab::Streams => self.controls(cx),
-            Tab::Subtitles => self.subtitle_controls(cx),
-        };
-        let header = div()
-            .flex()
-            .flex_col()
-            .gap_3p5()
-            .px_7()
-            .pt_7()
-            .pb(px(18.))
-            .border_b_1()
-            .border_color(theme::border_card())
-            .child(self.tabs(summary, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .text_size(px(13.))
-                    .text_color(theme::secondary())
-                    .children((!complete).then(|| spinner("streams-spin", 14., theme::accent())))
-                    .child(div().truncate().child(self.model.title().to_owned())),
-            )
-            .child(controls);
-        let body = match tab {
-            Tab::Streams => self.streams_body(cx),
-            Tab::Subtitles => self.subtitles_body(cx),
-        };
-        shell().child(header).child(body)
+        let footer = (self.model.tab() == Tab::Subtitles).then(|| self.subtitles_footer(cx));
+        shell().child(header).child(body).children(footer)
     }
 }
 
 impl StreamsScreen {
-    /// "Streams" and "Subtitles" as tabs, the open one bright; the count on the right.
-    fn tabs(&self, summary: String, cx: &mut Context<Self>) -> Div {
-        let open = self.model.tab();
-        let tab = |id: &'static str, label: &'static str, selected: bool| {
-            div()
-                .id(id)
-                .text_size(px(22.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .text_color(if selected {
-                    theme::text()
-                } else {
-                    theme::muted()
-                })
-                .hover(|style| style.text_color(theme::text()))
-                .child(label)
+    /// "Streams", the count, Refresh and the CC chip; the video's title; the quality
+    /// pills.
+    fn streams_header(&self, cx: &mut Context<Self>) -> Div {
+        let complete = self.model.complete();
+        let count = match self.model.phase() {
+            Phase::Found { count, .. } => Some(count),
+            _ => None,
         };
+        let refresh = if complete {
+            round_button("streams-refresh")
+                .child(icon(Icon::Refresh, 15., theme::text_soft()))
+                .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Retry, cx)))
+                .into_any_element()
+        } else {
+            div()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(spinner("streams-spin", 15., theme::accent()))
+                .into_any_element()
+        };
+        let subtitle = self
+            .model
+            .subtitles()
+            .picked_label()
+            .unwrap_or_else(|| "Automatic".to_owned());
+        let chip = div()
+            .id("subtitles-chip")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(32.))
+            .max_w(px(220.))
+            .pl_2()
+            .pr_3()
+            .rounded(px(16.))
+            .border_1()
+            .border_color(theme::white(0.14))
+            .text_size(px(13.))
+            .text_color(theme::text_soft())
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::white(0.08)))
+            .child(
+                div()
+                    .px(px(5.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .bg(theme::white(0.12))
+                    .font_family(theme::MONO)
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("CC"),
+            )
+            .child(div().truncate().child(subtitle))
+            .on_click(
+                cx.listener(|this, _event, _window, cx| this.send(Msg::Tab(Tab::Subtitles), cx)),
+            );
+        let mut pills = div().flex().flex_wrap().gap_1p5();
+        if !self.model.items().is_empty() {
+            let selected = self.model.filter();
+            pills = pills.child(
+                count_pill(
+                    "quality-all",
+                    "All",
+                    self.model.quality_count(None),
+                    selected.is_none(),
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx))),
+            );
+            for (index, quality) in self.model.qualities().into_iter().enumerate() {
+                pills = pills.child(
+                    count_pill(
+                        ("quality", index),
+                        quality,
+                        self.model.quality_count(Some(quality)),
+                        selected == Some(quality),
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.send(Msg::Filter(Some(quality.to_owned())), cx)
+                    })),
+                );
+            }
+        }
         div()
             .flex()
-            .items_baseline()
-            .justify_between()
+            .flex_col()
             .gap_3()
+            .px(px(22.))
+            .pt(px(22.))
+            .pb_3()
+            .border_b_1()
+            .border_color(theme::white(0.07))
             .child(
                 div()
                     .flex()
-                    .items_baseline()
-                    .gap_5()
-                    .child(
-                        tab("tab-streams", "Streams", open == Tab::Streams).on_click(cx.listener(
-                            |this, _event, _window, cx| this.send(Msg::Tab(Tab::Streams), cx),
-                        )),
-                    )
-                    .child(
-                        tab("tab-subtitles", "Subtitles", open == Tab::Subtitles).on_click(
-                            cx.listener(|this, _event, _window, cx| {
-                                this.send(Msg::Tab(Tab::Subtitles), cx)
-                            }),
-                        ),
-                    ),
+                    .items_center()
+                    .gap_2p5()
+                    .child(panel_title("Streams", count))
+                    .child(div().flex_1())
+                    .child(refresh)
+                    .child(chip),
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
                     .text_size(px(13.))
                     .text_color(theme::muted())
-                    .child(summary),
+                    .child(div().flex_1().truncate().child(self.streams_line()))
+                    .child(small_link("streams-why", "Why?").on_click(
+                        cx.listener(|this, _event, _window, cx| this.send(Msg::Why, cx)),
+                    )),
             )
+            .child(pills)
     }
 
-    fn streams_summary(&self) -> String {
+    /// The video's title and where the streams come from.
+    fn streams_line(&self) -> String {
+        let title = self.model.title();
         match self.model.phase() {
-            Phase::Looking => "Asking your addons…".to_owned(),
-            Phase::NoneFound => "None playable".to_owned(),
-            Phase::Found { count, .. } => {
+            Phase::Looking => format!("{title} · asking your addons…"),
+            Phase::NoneFound => format!("{title} · none playable"),
+            Phase::Found { .. } => {
                 let addons = self.model.addon_count();
                 format!(
-                    "{count} from {addons} {}",
+                    "{title} · from {addons} {}",
                     if addons == 1 { "addon" } else { "addons" }
                 )
             }
         }
     }
 
-    fn subtitles_summary(&self) -> String {
+    /// The back arrow, "Subtitles" with its count, and Done.
+    fn subtitles_header(&self, cx: &mut Context<Self>) -> Div {
         let subtitles = self.model.subtitles();
-        let count = subtitles.rows().len();
-        let languages = subtitles.languages().len();
-        match (count, subtitles.complete()) {
-            (0, false) => "Asking your addons…".to_owned(),
-            (0, true) => "None found".to_owned(),
-            (count, _) => format!(
-                "{count} in {languages} {}",
-                if languages == 1 {
-                    "language"
-                } else {
-                    "languages"
-                }
-            ),
-        }
+        let count = (!subtitles.rows().is_empty()).then(|| subtitles.rows().len());
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px(px(22.))
+            .pt(px(22.))
+            .pb(px(14.))
+            .border_b_1()
+            .border_color(theme::white(0.07))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(
+                        round_button("subtitles-back")
+                            .child(icon(Icon::Back, 16., theme::text_soft()))
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.send(Msg::Tab(Tab::Streams), cx)
+                            })),
+                    )
+                    .child(panel_title("Subtitles", count))
+                    .children((!subtitles.complete()).then(|| {
+                        spinner("subtitles-spin", 14., theme::accent())
+                    }))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("subtitles-done")
+                            .flex()
+                            .items_center()
+                            .h(px(32.))
+                            .px_4()
+                            .rounded(px(16.))
+                            .bg(theme::accent())
+                            .text_color(theme::ink())
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::accent_hi()))
+                            .child("Done")
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.send(Msg::Tab(Tab::Streams), cx)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(theme::secondary())
+                    .child(
+                        "Shown when playback starts in Duckly. You can switch anytime in the \
+                         player.",
+                    ),
+            )
     }
 
     fn streams_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -333,49 +439,6 @@ impl StreamsScreen {
         body.child(status_list(self.model.statuses()))
     }
 
-    /// Language pills on the left; Why? and Refresh on the right.
-    fn subtitle_controls(&self, cx: &mut Context<Self>) -> Div {
-        let subtitles = self.model.subtitles();
-        let selected = subtitles.filter();
-        let mut pills = div().flex().flex_wrap().gap_1p5().child(
-            pill("language-all", "All", selected.is_none(), true).on_click(cx.listener(
-                |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Filter(None)), cx),
-            )),
-        );
-        for (index, (language, count)) in subtitles
-            .languages()
-            .into_iter()
-            .take(LANGUAGE_PILLS)
-            .enumerate()
-        {
-            let label = format!("{language} {count}");
-            let chosen = selected == Some(language.as_str());
-            pills = pills.child(pill(("language", index), label, chosen, true).on_click(
-                cx.listener(move |this, _event, _window, cx| {
-                    let msg = SubMsg::Filter(Some(language.clone()));
-                    this.send(Msg::Subtitles(msg), cx)
-                }),
-            ));
-        }
-        let refresh =
-            subtitles.complete().then(|| {
-                small_link("subtitles-refresh", "Refresh").on_click(cx.listener(
-                    |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Retry), cx),
-                ))
-            });
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(pills)
-            .child(div().flex().flex_none().gap_3().children(refresh).child(
-                small_link("subtitles-why", "Why?").on_click(cx.listener(
-                    |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Why), cx),
-                )),
-            ))
-    }
-
     fn subtitles_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let subtitles = self.model.subtitles();
         let mut body = div()
@@ -385,90 +448,266 @@ impl StreamsScreen {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(22.))
-            .px_7()
-            .pt_2()
-            .pb_7()
+            .gap(px(2.))
+            .px_3()
+            .py(px(10.))
             .children(why_panel(
                 subtitles.why(),
                 "WHY THESE SUBTITLES",
                 Msg::Subtitles(SubMsg::CloseWhy),
                 cx,
-            ))
-            .child(
-                div()
-                    .pt_3p5()
-                    .text_size(px(13.))
-                    .text_color(theme::muted())
-                    .child(
-                        "Pick one to show it when the video starts in Duckly. Without a pick, \
-                         your preferred language is shown. All of them can be chosen in the \
-                         player too.",
-                    ),
-            );
+            ));
+        // "Automatic": no pick, the preferred language is shown.
+        let automatic = subtitles.picked().is_none();
+        body = body.child(
+            div()
+                .id("subtitle-auto")
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_2p5()
+                .py(px(11.))
+                .rounded(px(12.))
+                .cursor_pointer()
+                .when(automatic, |row| row.bg(theme::white(0.06)))
+                .hover(|style| style.bg(theme::white(0.06)))
+                .child(radio(automatic))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Automatic"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme::muted())
+                                .child("Your preferred language, as set in Settings"),
+                        ),
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.send(Msg::Subtitles(SubMsg::Automatic), cx)
+                })),
+        );
         if !subtitles.loaded() || (subtitles.rows().is_empty() && !subtitles.complete()) {
-            body = body.child(skeleton::rows("subtitles-sk", 4, 56.));
+            body = body.child(div().pt_2().child(skeleton::rows("subtitles-sk", 4, 44.)));
         } else if subtitles.rows().is_empty() {
             body = body.child(
                 div()
+                    .px_2p5()
+                    .pt_3()
                     .text_size(px(14.))
                     .text_color(theme::secondary())
                     .child(
-                        "No subtitles found for this video. Install a subtitles addon on \
-                            the Addons screen, or try Refresh.",
+                        "No subtitles found for this video. Install a subtitles addon on the \
+                         Addons screen, or try Refresh.",
                     ),
             );
         }
-        let mut list = div().flex().flex_col().gap_2();
-        for (index, row) in subtitles.shown() {
-            let picked = subtitles.is_picked(row);
-            list = list.child(subtitle_row(index, row, picked).on_click(cx.listener(
-                move |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Pick(index)), cx),
-            )));
-        }
-        body.child(list).child(status_list(subtitles.statuses()))
-    }
-}
-
-impl StreamsScreen {
-    /// Quality pills on the left; Why? and Refresh on the right.
-    fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let selected = self.model.filter();
-        let mut pills = div().flex().flex_wrap().gap_1p5().child(
-            pill("quality-all", "All", selected.is_none(), true).on_click(
-                cx.listener(|this, _event, _window, cx| this.send(Msg::Filter(None), cx)),
-            ),
-        );
-        for (index, quality) in self.model.qualities().into_iter().enumerate() {
-            pills = pills.child(
-                pill(("quality", index), quality, selected == Some(quality), true).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::Filter(Some(quality.to_owned())), cx)
-                    }),
-                ),
+        for (number, (language, count)) in subtitles.languages().into_iter().enumerate() {
+            let open = subtitles.is_open(&language);
+            let code = subtitles
+                .in_language(&language)
+                .first()
+                .map(|(_, row)| short_code(&row.lang))
+                .unwrap_or_default();
+            let toggle = language.clone();
+            body = body.child(
+                div()
+                    .id(("subtitle-language", number))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_2p5()
+                    .py(px(11.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::white(0.06)))
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .flex_none()
+                            .font_family(theme::MONO)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::secondary())
+                            .child(code),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(language.clone()),
+                    )
+                    .children(
+                        subtitles
+                            .has_pick(&language)
+                            .then(|| div().size(px(6.)).rounded_full().bg(theme::accent())),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .font_family(theme::MONO)
+                            .text_size(px(11.))
+                            .text_color(theme::muted())
+                            .child(count.to_string()),
+                    )
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .text_size(px(12.))
+                            .text_color(theme::muted())
+                            .child(if open { "▾" } else { "▸" }),
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        let msg = SubMsg::ToggleLanguage(toggle.clone());
+                        this.send(Msg::Subtitles(msg), cx)
+                    })),
             );
+            if open {
+                let mut files = div().flex().flex_col().gap(px(2.)).ml(px(40.)).mb(px(6.));
+                for (index, row) in subtitles.in_language(&language) {
+                    let picked = subtitles.is_picked(row);
+                    files = files.child(subtitle_row(index, row, picked).on_click(cx.listener(
+                        move |this, _event, _window, cx| {
+                            this.send(Msg::Subtitles(SubMsg::Pick(index)), cx)
+                        },
+                    )));
+                }
+                body = body.child(files);
+            }
         }
-        let refresh = self.model.complete().then(|| {
-            small_link("streams-refresh", "Refresh")
-                .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::Retry, cx)))
+        body.child(div().pt_4().px_2p5().child(status_list(subtitles.statuses())))
+    }
+
+    /// Which addons found the files; Why? and Refresh.
+    fn subtitles_footer(&self, cx: &mut Context<Self>) -> Div {
+        let subtitles = self.model.subtitles();
+        let sources = subtitles.sources();
+        let from = if sources.is_empty() {
+            "From your subtitle addons".to_owned()
+        } else {
+            format!("From {}", sources.join(" · "))
+        };
+        let refresh = subtitles.complete().then(|| {
+            outline_small("subtitles-refresh", "Refresh").on_click(cx.listener(
+                |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Retry), cx),
+            ))
         });
         div()
             .flex()
             .items_center()
-            .justify_between()
             .gap_3()
-            .child(pills)
+            .px(px(22.))
+            .py(px(14.))
+            .border_t_1()
+            .border_color(theme::white(0.07))
+            .bg(theme::black(0.18))
             .child(
                 div()
-                    .flex()
-                    .flex_none()
-                    .gap_3()
-                    .children(refresh)
-                    .child(small_link("streams-why", "Why?").on_click(
-                        cx.listener(|this, _event, _window, cx| this.send(Msg::Why, cx)),
-                    )),
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(theme::muted())
+                    .child(from),
             )
+            .child(small_link("subtitles-why", "Why?").on_click(cx.listener(
+                |this, _event, _window, cx| this.send(Msg::Subtitles(SubMsg::Why), cx),
+            )))
+            .children(refresh)
     }
+}
+
+/// A 28 px filter pill with a count (the design's quality pills).
+fn count_pill(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    count: usize,
+    selected: bool,
+) -> Stateful<Div> {
+    let base = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(28.))
+        .px(px(11.))
+        .rounded(px(14.))
+        .border_1()
+        .text_size(px(12.))
+        .cursor_pointer()
+        .child(label)
+        .child(
+            div()
+                .font_family(theme::MONO)
+                .text_size(px(10.))
+                .opacity(0.7)
+                .child(count.to_string()),
+        );
+    if selected {
+        base.bg(theme::text())
+            .border_color(theme::text())
+            .text_color(theme::bg())
+            .font_weight(FontWeight::MEDIUM)
+    } else {
+        base.border_color(theme::white(0.14))
+            .text_color(theme::text_soft())
+            .hover(|style| style.bg(theme::white(0.08)))
+    }
+}
+
+/// A 30 px outlined pill in the footer.
+fn outline_small(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(30.))
+        .px_3()
+        .rounded(px(15.))
+        .border_1()
+        .border_color(theme::white(0.14))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::white(0.08)))
+        .child(label)
+}
+
+/// A radio mark: a ring, with an accent dot when chosen.
+fn radio(chosen: bool) -> Div {
+    div()
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_2()
+        .border_color(if chosen {
+            theme::accent()
+        } else {
+            theme::white(0.3)
+        })
+        .child(
+            div()
+                .size(px(8.))
+                .rounded_full()
+                .when(chosen, |dot| dot.bg(theme::accent())),
+        )
+}
+
+/// The language code as the list shows it: `EN`, `SR`.
+fn short_code(lang: &str) -> String {
+    lang.chars().take(3).collect::<String>().to_uppercase()
 }
 
 /// A quiet text button in the panel header.
@@ -489,26 +728,27 @@ fn render_group(
     cx: &mut Context<StreamsScreen>,
 ) -> Div {
     let count = group.rows.len();
-    let mut list = div().flex().flex_col().gap_2().pt_3p5().child(
+    let mut list = div().flex().flex_col().gap(px(2.)).pt_2().child(
         div()
             .flex()
             .items_center()
-            .gap_2p5()
+            .gap_2()
+            .px_2p5()
+            .pt_1()
+            .pb_2()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(group.addon.to_owned()),
             )
+            .child(div().flex_1().h(px(1.)).bg(theme::white(0.07)))
             .child(
                 div()
-                    .ml_auto()
-                    .text_size(px(12.))
+                    .font_family(theme::MONO)
+                    .text_size(px(11.))
                     .text_color(theme::muted())
-                    .child(format!(
-                        "{count} {}",
-                        if count == 1 { "stream" } else { "streams" }
-                    )),
+                    .child(count.to_string()),
             ),
     );
     for (index, row) in &group.rows {
@@ -532,16 +772,18 @@ fn render_group(
             } else {
                 theme::text()
             };
-            play_button(("play", index), selected)
+            play_button(("play", index), selected).child(icon(Icon::Play, 12., ink))
+        };
+        let mut line = stream_row(("stream", number * 10_000 + index), row, selected).child(play);
+        // The whole row plays, as in the design.
+        if preparing.is_none() {
+            line = line
                 .cursor_pointer()
-                .hover(|style| style.bg(theme::accent_hi()))
-                .child(icon(Icon::Play, 12., ink))
                 .on_click(
                     cx.listener(move |this, _event, _window, cx| this.send(Msg::Play(index), cx)),
-                )
-        };
-        list =
-            list.child(stream_row(("stream", number * 10_000 + index), row, selected).child(play));
+                );
+        }
+        list = list.child(line);
     }
     list
 }
@@ -558,23 +800,25 @@ fn play_button(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> 
         .bg(if selected {
             theme::accent()
         } else {
-            theme::raised()
+            theme::white(0.1)
         })
 }
 
-/// One stream line without its button; the caller appends Play for playable ones.
+/// One stream line without its button: a quality badge, the name and the file facts,
+/// the size on the right. The caller appends Play for playable ones.
 fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -> Stateful<Div> {
     let quality = row.quality.clone().unwrap_or_else(|| "—".to_owned());
     let name = row.detail.clone().unwrap_or_else(|| row.title.clone());
-    let mut facts = vec![row.title.clone()];
+    let mut facts = Vec::new();
+    if row.detail.is_some() {
+        facts.push(row.title.clone());
+    }
     let tags = row.facts();
     if !tags.is_empty() {
         facts.push(tags);
     }
     // Other addons offered the same stream: "Name +2".
-    if row.addon != row.source {
-        facts.push(row.addon.clone());
-    }
+    let extra = (row.addon != row.source).then(|| row.addon.clone());
     // Why the highlighted stream ranks first, from the engine's scores.
     let reasons = (selected && !row.reasons.is_empty()).then(|| {
         div()
@@ -593,34 +837,39 @@ fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -
         .id(id)
         .flex()
         .items_center()
-        .gap_3p5()
-        .py_3()
-        .px_3p5()
-        .rounded(px(10.))
-        .bg(if selected {
-            theme::accent_soft()
-        } else {
-            theme::field()
-        })
+        .gap_3()
+        .p_2p5()
+        .rounded(px(12.))
         .border_1()
-        .border_color(if selected {
-            theme::accent_line()
-        } else {
-            theme::field()
+        .when(selected, |row| {
+            row.bg(theme::accent_soft()).border_color(theme::accent_line())
+        })
+        .when(!selected, |row| {
+            row.border_color(theme::white(0.0))
+                .hover(|style| style.bg(theme::white(0.06)))
         })
         .child(
-            div()
-                .w(px(52.))
-                .flex_none()
-                .font_family(theme::MONO)
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if selected {
-                    theme::accent()
-                } else {
-                    theme::text()
-                })
-                .child(quality),
+            div().w(px(52.)).flex_none().flex().child(
+                div()
+                    .px(px(7.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if selected {
+                        theme::accent_line()
+                    } else {
+                        theme::white(0.16)
+                    })
+                    .font_family(theme::MONO)
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if selected {
+                        theme::accent()
+                    } else {
+                        theme::text_soft()
+                    })
+                    .child(quality),
+            ),
         )
         .child(
             div()
@@ -629,7 +878,13 @@ fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -
                 .flex_1()
                 .min_w_0()
                 .gap(px(3.))
-                .child(div().text_size(px(13.)).truncate().child(name))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(name),
+                )
                 .child(
                     div()
                         .font_family(theme::MONO)
@@ -640,6 +895,27 @@ fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -
                 )
                 .children(reasons)
                 .children(reason),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_end()
+                .gap(px(3.))
+                .children(row.size.clone().map(|size| {
+                    div()
+                        .font_family(theme::MONO)
+                        .text_size(px(12.))
+                        .text_color(theme::text_soft())
+                        .child(size)
+                }))
+                .children(extra.map(|extra| {
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::muted())
+                        .child(extra)
+                })),
         )
 }
 
@@ -689,71 +965,50 @@ fn play_status(play: &Play, cx: &mut Context<StreamsScreen>) -> Option<Div> {
     }
 }
 
-/// One subtitle file; the picked one in the accent, with "Shows first".
+/// One subtitle file under its language: a radio, the addon and where it came from.
 fn subtitle_row(index: usize, row: &SubtitleRow, picked: bool) -> Stateful<Div> {
-    let mut facts = vec![row.addon.clone()];
-    facts.extend(row.origin.map(str::to_owned));
-    let code: String = row.lang.chars().take(5).collect::<String>().to_uppercase();
+    let source = row
+        .origin
+        .map_or_else(|| row.lang.clone(), |origin| format!("{} · {origin}", row.lang));
     div()
         .id(("subtitle", index))
         .flex()
         .items_center()
-        .gap_3p5()
-        .py_3()
-        .px_3p5()
+        .gap_3()
+        .px_2p5()
+        .py(px(9.))
         .rounded(px(10.))
         .cursor_pointer()
-        .bg(if picked {
-            theme::accent_soft()
-        } else {
-            theme::field()
-        })
-        .border_1()
-        .border_color(if picked {
-            theme::accent_line()
-        } else {
-            theme::field()
-        })
-        .when(!picked, |row| {
-            row.hover(|style| style.bg(theme::surface_hi()))
-        })
-        .child(
-            div()
-                .w(px(52.))
-                .flex_none()
-                .font_family(theme::MONO)
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if picked {
-                    theme::accent()
-                } else {
-                    theme::text()
-                })
-                .child(code),
-        )
+        .when(picked, |row| row.bg(theme::white(0.06)))
+        .hover(|style| style.bg(theme::white(0.06)))
+        .child(radio(picked))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(3.))
+                .gap(px(2.))
+                .child(div().text_size(px(13.)).truncate().child(row.addon.clone()))
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .truncate()
-                        .child(row.language.clone()),
-                )
-                .child(
-                    div()
-                        .font_family(theme::MONO)
                         .text_size(px(11.))
                         .text_color(theme::muted())
                         .truncate()
-                        .child(facts.join(" · ")),
+                        .child(source),
                 ),
         )
-        .children(picked.then(|| tag("SHOWS FIRST")))
+        .children(picked.then(|| {
+            div()
+                .flex_none()
+                .px(px(7.))
+                .py(px(2.))
+                .rounded(px(8.))
+                .bg(theme::accent_soft())
+                .text_color(theme::accent())
+                .text_size(px(11.))
+                .child("Shows first")
+        }))
 }
 
 fn why_panel(

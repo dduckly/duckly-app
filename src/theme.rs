@@ -162,3 +162,23 @@ pub fn warn() -> Rgba {
 pub fn scrim() -> Rgba {
     rgba(0x020201cc)
 }
+
+/// White at `alpha`: the design's `oklch(1 0 0 / a)` washes on cards, pills and rows.
+pub fn white(alpha: f32) -> Rgba {
+    Rgba {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+/// Black at `alpha`: the design's `oklch(0 0 0 / a)` wells (segmented controls, fields).
+pub fn black(alpha: f32) -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: alpha.clamp(0.0, 1.0),
+    }
+}

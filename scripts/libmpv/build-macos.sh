@@ -94,7 +94,8 @@ if ! done_before mpv; then
     --prefix="$PREFIX" --libdir=lib --buildtype=release --wrap-mode=nodownload \
     --default-library=shared --auto-features=disabled \
     -Dgpl=false -Dlibmpv=true -Dcplayer=false \
-    -Dcoreaudio=enabled -Diconv=enabled -Dzlib=enabled
+    -Dcoreaudio=enabled -Diconv=enabled -Dzlib=enabled \
+    -Dgl=disabled
   meson compile -C "$WORK/build-mpv"
   meson install -C "$WORK/build-mpv"
   mark_done mpv

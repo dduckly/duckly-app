@@ -1415,14 +1415,14 @@ impl Render for Root {
         }
         if self.focus_player {
             self.focus_player = false;
-            self.fullscreen_before.get_or_insert(window.is_fullscreen());
+            self.fullscreen_before.get_or_insert(crate::fullscreen::is_on(window));
             // The player's keys arrive through the root's key handler.
             self.focus.focus(window, cx);
         }
         if self.leave_player {
             self.leave_player = false;
-            if self.fullscreen_before.take() == Some(false) && window.is_fullscreen() {
-                window.toggle_fullscreen();
+            if self.fullscreen_before.take() == Some(false) && crate::fullscreen::is_on(window) {
+                crate::fullscreen::toggle(window);
             }
         }
         let playing = self.nav.current() == &Route::Player;
@@ -1444,8 +1444,8 @@ impl Render for Root {
             }))
             // Esc leaves full screen first when the player is open.
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
-                if this.nav.current() == &Route::Player && window.is_fullscreen() {
-                    window.toggle_fullscreen();
+                if this.nav.current() == &Route::Player && crate::fullscreen::is_on(window) {
+                    crate::fullscreen::toggle(window);
                 } else {
                     // On an addon's page Esc goes back to the grid first.
                     let left_page = this.nav.current() == &Route::Addons

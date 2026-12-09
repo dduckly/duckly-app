@@ -52,7 +52,12 @@ impl Toast {
     }
 
     /// A toast that asks before doing `then`.
-    pub fn ask(text: impl Into<String>, yes: impl Into<String>, danger: bool, then: Action) -> Self {
+    pub fn ask(
+        text: impl Into<String>,
+        yes: impl Into<String>,
+        danger: bool,
+        then: Action,
+    ) -> Self {
         Self {
             severity: if danger {
                 Severity::Warning

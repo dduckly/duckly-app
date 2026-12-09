@@ -291,7 +291,6 @@ impl AddonsScreen {
             )
     }
 
-
     /// The design's 30 px pills, each with a mono count.
     fn filters(&self, cx: &mut Context<Self>) -> Div {
         let mut pills = div().flex().flex_wrap().gap_2();

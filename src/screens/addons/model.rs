@@ -360,10 +360,7 @@ impl AddonsModel {
             .iter()
             .map(|warning| overlap_text(warning, &self.rows))
             .collect();
-        first
-            || before.0 != self.rows
-            || before.1 != self.expanded
-            || before.2 != self.overlap
+        first || before.0 != self.rows || before.1 != self.expanded || before.2 != self.overlap
     }
 
     /// Installed addons in priority order.
@@ -498,14 +495,19 @@ impl AddonsModel {
             Msg::ToggleEnabled(index) => self.rows.get(index).map_or(Action::None, |row| {
                 Action::Dispatch(Command::EnableAddon(row.id.clone(), !row.enabled))
             }),
-            Msg::AskRemove(index) => self.rows.get(index).map_or(Action::None, |row| {
-                Action::Confirm {
-                    text: format!("Remove {}? Its rows, streams and subtitles go too.", row.name),
-                    yes: "Remove".to_owned(),
-                    danger: true,
-                    then: Box::new(Action::Dispatch(Command::RemoveAddon(row.id.clone()))),
-                }
-            }),
+            Msg::AskRemove(index) => {
+                self.rows
+                    .get(index)
+                    .map_or(Action::None, |row| Action::Confirm {
+                        text: format!(
+                            "Remove {}? Its rows, streams and subtitles go too.",
+                            row.name
+                        ),
+                        yes: "Remove".to_owned(),
+                        danger: true,
+                        then: Box::new(Action::Dispatch(Command::RemoveAddon(row.id.clone()))),
+                    })
+            }
             Msg::Open(index) => {
                 if let Some(row) = self.rows.get(index) {
                     self.expanded = Some(row.id.clone());
@@ -869,7 +871,10 @@ mod tests {
     fn remove_asks_first() {
         let mut model = AddonsModel::default();
         model.apply(&view(vec![addon("one", true)]));
-        let Action::Confirm { yes, danger, then, .. } = model.update(Msg::AskRemove(0)) else {
+        let Action::Confirm {
+            yes, danger, then, ..
+        } = model.update(Msg::AskRemove(0))
+        else {
             panic!("Remove should ask first");
         };
         assert_eq!((yes.as_str(), danger), ("Remove", true));
@@ -1034,5 +1039,4 @@ mod tests {
             })
         );
     }
-
 }

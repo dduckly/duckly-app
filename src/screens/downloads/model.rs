@@ -134,14 +134,16 @@ impl DownloadsModel {
                     video: row.video.clone(),
                 })
             }),
-            Msg::AskRemove(index) => self.rows.get(index).map_or(Action::None, |row| {
-                Action::Confirm {
-                    text: format!("Delete the files of {}?", row.title),
-                    yes: "Delete".to_owned(),
-                    danger: true,
-                    then: Box::new(Action::Download(DownloadAction::Remove(row.id.clone()))),
-                }
-            }),
+            Msg::AskRemove(index) => {
+                self.rows
+                    .get(index)
+                    .map_or(Action::None, |row| Action::Confirm {
+                        text: format!("Delete the files of {}?", row.title),
+                        yes: "Delete".to_owned(),
+                        danger: true,
+                        then: Box::new(Action::Download(DownloadAction::Remove(row.id.clone()))),
+                    })
+            }
             Msg::OpenFolder => Action::Download(DownloadAction::OpenFolder),
         }
     }
@@ -397,7 +399,10 @@ mod tests {
     #[test]
     fn delete_asks_first() {
         let mut model = loaded(vec![item("a", 10, false)]);
-        let Action::Confirm { yes, danger, then, .. } = model.update(Msg::AskRemove(0)) else {
+        let Action::Confirm {
+            yes, danger, then, ..
+        } = model.update(Msg::AskRemove(0))
+        else {
             panic!("Delete should ask first");
         };
         assert_eq!((yes.as_str(), danger), ("Delete", true));

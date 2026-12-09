@@ -12,6 +12,7 @@ mod action;
 mod assets;
 mod bridge;
 mod demo;
+mod fullscreen;
 mod image_cache;
 mod keys;
 mod languages;

@@ -1287,8 +1287,7 @@ mod tests {
         let mut model = model_with(&view(vec![ranked("a", None)], Vec::new(), true));
         model.update(Msg::Play(0));
         let page = Url::parse("https://page.invalid/watch").unwrap();
-        let Action::Confirm { then, danger, .. } = model.update(Msg::External(page.clone()))
-        else {
+        let Action::Confirm { then, danger, .. } = model.update(Msg::External(page.clone())) else {
             panic!("a web page should ask first");
         };
         assert!(!danger);

@@ -134,7 +134,7 @@ impl PlayerScreen {
             return;
         }
         match model::key(&keystroke.key) {
-            Some(KeyCommand::Fullscreen) => window.toggle_fullscreen(),
+            Some(KeyCommand::Fullscreen) => crate::fullscreen::toggle(window),
             Some(KeyCommand::Msg(msg)) => {
                 self.send(msg, cx);
                 self.poke(cx);
@@ -209,12 +209,13 @@ impl PlayerScreen {
             .gap_3p5()
             .occlude()
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .window_control_area(WindowControlArea::Drag)
+            // Dragging moves the window, but not one that fills the screen.
+            .when(!fullscreen, |bar| bar.window_control_area(WindowControlArea::Drag))
             .child(
                 round("player-back", Icon::Back, 20., false).on_click(cx.listener(
                     |this, _event, window, cx| {
-                        if window.is_fullscreen() {
-                            window.toggle_fullscreen();
+                        if crate::fullscreen::is_on(window) {
+                            crate::fullscreen::toggle(window);
                         }
                         this.send(Msg::Close, cx);
                     },
@@ -349,7 +350,7 @@ impl PlayerScreen {
                             false,
                         )
                         .on_click(
-                            cx.listener(|_this, _event, window, _cx| window.toggle_fullscreen()),
+                            cx.listener(|_this, _event, window, _cx| crate::fullscreen::toggle(window)),
                         ),
                     ),
             );
@@ -586,8 +587,8 @@ impl PlayerScreen {
                     .child(
                         button("player-failed-back", "Back", Kind::Primary).on_click(cx.listener(
                             |this, _event, window, cx| {
-                                if window.is_fullscreen() {
-                                    window.toggle_fullscreen();
+                                if crate::fullscreen::is_on(window) {
+                                    crate::fullscreen::toggle(window);
                                 }
                                 this.send(Msg::Close, cx);
                             },
@@ -608,7 +609,7 @@ impl Drop for PlayerScreen {
 
 impl Render for PlayerScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let fullscreen = window.is_fullscreen();
+        let fullscreen = crate::fullscreen::is_on(window);
         let failed = match self.model.ending() {
             Some(Ending::Failed(reason)) => Some(reason.clone()),
             _ => None,

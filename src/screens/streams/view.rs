@@ -434,11 +434,11 @@ impl StreamsScreen {
             Entry::Top => {
                 let mut top = line.flex().flex_col().gap_2p5().pt(px(6.));
                 top = top.children(why_panel(
-                        self.model.why(),
-                        "WHY THESE STREAMS",
-                        Msg::CloseWhy,
-                        cx,
-                    ));
+                    self.model.why(),
+                    "WHY THESE STREAMS",
+                    Msg::CloseWhy,
+                    cx,
+                ));
                 if self.model.items().is_empty() && !self.model.complete() {
                     top = top.child(div().pt_2().child(skeleton::rows("streams-sk", 4, 62.)));
                 }

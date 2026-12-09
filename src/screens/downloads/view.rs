@@ -11,13 +11,13 @@ use gpui::{
 };
 
 use super::model::{DownloadRow, DownloadsModel, Msg, Tone, poster_for};
-use crate::posters::Posters;
-use crate::widgets::poster;
 use crate::action::Action;
+use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::layout::heading;
 use crate::widgets::notice::notice;
+use crate::widgets::poster;
 use crate::widgets::skeleton;
 
 /// The Downloads screen entity.
@@ -435,7 +435,12 @@ fn download_row(
         } else {
             theme::white(0.08)
         })
-        .child(div().w(px(64.)).flex_none().child(poster::cover(&row.title, image)))
+        .child(
+            div()
+                .w(px(64.))
+                .flex_none()
+                .child(poster::cover(&row.title, image)),
+        )
         .child(
             div()
                 .flex()

@@ -290,8 +290,27 @@ fn subtitle_row(
     }
 }
 
-/// Streams drawn per page.
-pub const STREAMS_PAGE: usize = 40;
+/// One line of the streams list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// What sits above the streams: the play result, "Why?", the loading rows.
+    Top,
+    /// An addon's name and how many of the shown streams are its.
+    Group {
+        /// The addon.
+        addon: String,
+        /// Its streams.
+        count: usize,
+    },
+    /// A playable stream, by its index in `items`.
+    Stream(usize),
+    /// "Show / Hide N unsupported".
+    UnsupportedToggle(usize),
+    /// A stream this build cannot play, by its index in `unsupported`.
+    Unsupported(usize),
+    /// One status line per addon.
+    Statuses,
+}
 
 /// One stream, ready to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,8 +411,6 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Msg {
     /// Show or hide the streams this build cannot play.
-    /// "Show more": draw another page of streams.
-    ShowMore,
     ToggleUnsupported,
     /// "Why?" was clicked.
     Why,
@@ -435,9 +452,6 @@ pub struct StreamsModel {
     play: Play,
     /// Only streams of this quality are drawn; `None` draws all.
     filter: Option<String>,
-    /// How many streams are drawn; "Show more" adds a page. An addon may send hundreds,
-    /// and drawing them all every frame makes the window slow.
-    limit: usize,
     names: BTreeMap<ProviderId, String>,
     tab: Tab,
     subtitles: SubtitlesPanel,
@@ -458,7 +472,6 @@ impl StreamsModel {
             why: Why::Closed,
             play: Play::Idle,
             filter: None,
-            limit: STREAMS_PAGE,
             names: BTreeMap::new(),
             tab: Tab::Streams,
             subtitles: SubtitlesPanel::default(),
@@ -544,9 +557,8 @@ impl StreamsModel {
         self.filter.as_deref()
     }
 
-    /// The playable streams of the selected quality, at most the drawn page, grouped by
-    /// addon. Groups come in the order of their best stream, so the engine's best match
-    /// leads.
+    /// The playable streams of the selected quality, grouped by addon. Groups come in the
+    /// order of their best stream, so the engine's best match leads.
     pub fn groups(&self) -> Vec<StreamGroup<'_>> {
         let mut groups: Vec<StreamGroup<'_>> = Vec::new();
         let shown = self
@@ -557,8 +569,7 @@ impl StreamsModel {
                 self.filter
                     .as_ref()
                     .is_none_or(|quality| row.quality.as_ref() == Some(quality))
-            })
-            .take(self.limit);
+            });
         for (index, row) in shown {
             let found = groups.iter().position(|group| group.addon == row.source);
             match found.and_then(|at| groups.get_mut(at)) {
@@ -583,10 +594,25 @@ impl StreamsModel {
         addons.len()
     }
 
-    /// How many streams of the selected quality are not drawn yet ("Show more").
-    pub fn not_drawn(&self) -> usize {
-        self.quality_count(self.filter.as_deref())
-            .saturating_sub(self.limit)
+    /// The lines of the streams list, in order. The view draws only those in sight, so
+    /// hundreds of streams stay smooth.
+    pub fn entries(&self) -> Vec<Entry> {
+        let mut entries = vec![Entry::Top];
+        for group in self.groups() {
+            entries.push(Entry::Group {
+                addon: group.addon.to_owned(),
+                count: group.rows.len(),
+            });
+            entries.extend(group.rows.iter().map(|(index, _)| Entry::Stream(*index)));
+        }
+        if !self.unsupported.is_empty() {
+            entries.push(Entry::UnsupportedToggle(self.unsupported.len()));
+            if self.show_unsupported {
+                entries.extend((0..self.unsupported.len()).map(Entry::Unsupported));
+            }
+        }
+        entries.push(Entry::Statuses);
+        entries
     }
 
     /// Streams this build cannot play.
@@ -594,11 +620,7 @@ impl StreamsModel {
         &self.unsupported
     }
 
-    /// The unsupported streams that are drawn when shown: at most one page.
-    pub fn unsupported_drawn(&self) -> &[StreamRow] {
-        let end = self.unsupported.len().min(self.limit);
-        self.unsupported.get(..end).unwrap_or_default()
-    }
+
 
     /// True when the unsupported streams are shown.
     pub fn showing_unsupported(&self) -> bool {
@@ -677,16 +699,10 @@ impl StreamsModel {
                 self.why = Why::Closed;
                 self.play = Play::Idle;
                 self.filter = None;
-                self.limit = STREAMS_PAGE;
                 Action::ReloadStreams
             }
             Msg::Filter(quality) => {
                 self.filter = quality;
-                self.limit = STREAMS_PAGE;
-                Action::None
-            }
-            Msg::ShowMore => {
-                self.limit = self.limit.saturating_add(STREAMS_PAGE);
                 Action::None
             }
             Msg::Tab(tab) => {
@@ -1070,21 +1086,43 @@ mod tests {
     }
 
     #[test]
-    fn many_streams_are_drawn_a_page_at_a_time() {
-        let many: Vec<RankedStream> = (0..STREAMS_PAGE + 5)
-            .map(|n| ranked(&format!("s{n}"), None))
-            .collect();
-        let mut model = model_with(&view(many, Vec::new(), true));
-        let drawn = |model: &StreamsModel| -> usize {
-            model.groups().iter().map(|group| group.rows.len()).sum()
+    fn the_list_has_a_line_per_group_and_stream() {
+        let reason = Unsupported::NeedsResolver {
+            kind: "torrent".to_owned(),
         };
-        assert_eq!(drawn(&model), STREAMS_PAGE);
-        assert_eq!(model.not_drawn(), 5);
-        model.update(Msg::ShowMore);
-        assert_eq!(drawn(&model), STREAMS_PAGE + 5);
-        assert_eq!(model.not_drawn(), 0);
-        model.update(Msg::Filter(None));
-        assert_eq!(drawn(&model), STREAMS_PAGE);
+        let mut model = model_with(&view(
+            vec![ranked("a", None), ranked("b", None)],
+            vec![ranked("t", Some(reason))],
+            true,
+        ));
+        let group = Entry::Group {
+            addon: model.items()[0].source.clone(),
+            count: 2,
+        };
+        assert_eq!(
+            model.entries(),
+            vec![
+                Entry::Top,
+                group.clone(),
+                Entry::Stream(0),
+                Entry::Stream(1),
+                Entry::UnsupportedToggle(1),
+                Entry::Statuses,
+            ]
+        );
+        model.update(Msg::ToggleUnsupported);
+        assert_eq!(
+            model.entries(),
+            vec![
+                Entry::Top,
+                group,
+                Entry::Stream(0),
+                Entry::Stream(1),
+                Entry::UnsupportedToggle(1),
+                Entry::Unsupported(0),
+                Entry::Statuses,
+            ]
+        );
     }
 
     #[test]

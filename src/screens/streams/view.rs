@@ -15,12 +15,12 @@ use std::collections::BTreeMap;
 use duckly::model::{ProviderId, VideoRef};
 use duckly::protocol::{StreamsView, SubtitlesView};
 use gpui::{
-    Context, Div, EventEmitter, FontWeight, IntoElement, Render, Stateful, Window, div, prelude::*,
-    px,
+    AnyElement, Context, Div, EventEmitter, FontWeight, IntoElement, ListAlignment, ListState,
+    Render, Stateful, Window, div, list, prelude::*, px,
 };
 
 use super::model::{
-    Msg, Phase, Play, StreamGroup, StreamRow, StreamsModel, SubMsg, SubtitleRow, Tab, Why,
+    Entry, Msg, Phase, Play, StreamRow, StreamsModel, SubMsg, SubtitleRow, Tab, Why,
 };
 use crate::action::Action;
 use crate::theme;
@@ -36,6 +36,9 @@ pub const PANEL_WIDTH: f32 = 520.0;
 /// The streams panel entity for one video.
 pub struct StreamsScreen {
     model: StreamsModel,
+    /// The lazy list of streams and the lines it was built from.
+    list: ListState,
+    entries: Vec<Entry>,
 }
 
 impl EventEmitter<Action> for StreamsScreen {}
@@ -46,6 +49,8 @@ impl StreamsScreen {
     pub fn new(video: VideoRef, title: String, show_unsupported: bool) -> Self {
         Self {
             model: StreamsModel::new(video, title, show_unsupported),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            entries: Vec::new(),
         }
     }
 
@@ -181,7 +186,10 @@ impl Render for StreamsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (header, body) = match self.model.tab() {
             Tab::Streams => (self.streams_header(cx), self.streams_body(cx)),
-            Tab::Subtitles => (self.subtitles_header(cx), self.subtitles_body(cx)),
+            Tab::Subtitles => (
+                self.subtitles_header(cx),
+                self.subtitles_body(cx).into_any_element(),
+            ),
         };
         let footer = (self.model.tab() == Tab::Subtitles).then(|| self.subtitles_footer(cx));
         shell().child(header).child(body).children(footer)
@@ -387,78 +395,100 @@ impl StreamsScreen {
             )
     }
 
-    fn streams_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let mut body = div()
-            .id("streams")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(22.))
-            .px_7()
-            .pt_2()
-            .pb_7()
-            .children(play_status(self.model.play(), cx))
-            .children(why_panel(
-                self.model.why(),
-                "WHY THESE STREAMS",
-                Msg::CloseWhy,
-                cx,
-            ));
-        if self.model.items().is_empty() && !self.model.complete() {
-            body = body.child(div().pt_3p5().child(skeleton::rows("streams-sk", 4, 62.)));
-        }
-        let preparing = match self.model.play() {
-            Play::Preparing(id) => Some(id.clone()),
-            _ => None,
-        };
-        for (number, group) in self.model.groups().iter().enumerate() {
-            body = body.child(render_group(number, group, preparing.as_ref(), cx));
-        }
-        // Hundreds of streams are drawn a page at a time.
-        let not_drawn = self.model.not_drawn();
-        if not_drawn > 0 {
-            body = body.child(
-                div().flex().justify_center().pt_1().child(
-                    outline_small("streams-more", "Show more")
-                        .child(
-                            div()
-                                .pl_1p5()
-                                .font_family(theme::MONO)
-                                .text_size(px(10.))
-                                .opacity(0.7)
-                                .child(not_drawn.to_string()),
-                        )
-                        .on_click(
-                            cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
-                        ),
-                ),
-            );
-        }
-
-        let hidden = self.model.unsupported().len();
-        if hidden > 0 {
-            let showing = self.model.showing_unsupported();
-            let label = if showing {
-                format!("Hide {hidden} unsupported")
+    /// The streams as a lazy list: only the lines in sight are laid out and drawn, so
+    /// hundreds of streams scroll smoothly.
+    fn streams_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let entries = self.model.entries();
+        if entries != self.entries {
+            let old = self.entries.len();
+            let new = entries.len();
+            if new > old && self.entries.get(..old) == entries.get(..old) {
+                // More streams arrived at the end: keep the scroll position.
+                self.list.splice(old..old, new - old);
+            } else if self.entries.first() == entries.first() && new == old {
+                // Same lines, other content (a pick, a spinner): measure them again.
+                self.list.splice(0..old, new);
             } else {
-                format!("Show {hidden} unsupported")
-            };
-            body = body.child(div().child(
-                button("toggle-unsupported", label, Kind::Ghost).on_click(
-                    cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleUnsupported, cx)),
-                ),
-            ));
-            if showing {
-                let mut rows = div().flex().flex_col().gap_2().opacity(0.75);
-                for (index, row) in self.model.unsupported_drawn().iter().enumerate() {
-                    rows = rows.child(stream_row(("unsupported", index), row, false));
-                }
-                body = body.child(rows);
+                self.list.reset(new);
             }
+            self.entries = entries;
         }
-        body.child(status_list(self.model.statuses()))
+        list(
+            self.list.clone(),
+            cx.processor(|this, index: usize, _window, cx| this.entry(index, cx)),
+        )
+        .flex_1()
+        .min_h_0()
+        .into_any_element()
+    }
+
+    /// One line of the streams list.
+    fn entry(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(entry) = self.entries.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let line = div().px_3();
+        match entry {
+            Entry::Top => {
+                let mut top = line.flex().flex_col().gap_2p5().pt(px(6.));
+                top = top
+                    .children(play_status(self.model.play(), cx))
+                    .children(why_panel(
+                        self.model.why(),
+                        "WHY THESE STREAMS",
+                        Msg::CloseWhy,
+                        cx,
+                    ));
+                if self.model.items().is_empty() && !self.model.complete() {
+                    top = top.child(div().pt_2().child(skeleton::rows("streams-sk", 4, 62.)));
+                }
+                top.into_any_element()
+            }
+            Entry::Group { addon, count } => line
+                .pt_2()
+                .child(group_header(addon, count))
+                .into_any_element(),
+            Entry::Stream(index) => {
+                let Some(row) = self.model.items().get(index) else {
+                    return div().into_any_element();
+                };
+                let preparing = match self.model.play() {
+                    Play::Preparing(id) => Some(id),
+                    _ => None,
+                };
+                line.pb(px(2.))
+                    .child(stream_line(index, row, preparing, cx))
+                    .into_any_element()
+            }
+            Entry::UnsupportedToggle(hidden) => {
+                let label = if self.model.showing_unsupported() {
+                    format!("Hide {hidden} unsupported")
+                } else {
+                    format!("Show {hidden} unsupported")
+                };
+                line.pt_3()
+                    .pb_2()
+                    .child(
+                        button("toggle-unsupported", label, Kind::Ghost).on_click(cx.listener(
+                            |this, _event, _window, cx| this.send(Msg::ToggleUnsupported, cx),
+                        )),
+                    )
+                    .into_any_element()
+            }
+            Entry::Unsupported(index) => match self.model.unsupported().get(index) {
+                Some(row) => line
+                    .pb(px(2.))
+                    .opacity(0.75)
+                    .child(stream_row(("unsupported", index), row, false))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+            Entry::Statuses => line
+                .pt_4()
+                .pb_4()
+                .child(status_list(self.model.statuses()))
+                .into_any_element(),
+        }
     }
 
     fn subtitles_body(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -743,71 +773,61 @@ fn small_link(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
-fn render_group(
-    number: usize,
-    group: &StreamGroup<'_>,
+/// An addon's name, a rule and its count, above its streams.
+fn group_header(addon: String, count: usize) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2p5()
+        .pt_1()
+        .pb_2()
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(addon),
+        )
+        .child(div().flex_1().h(px(1.)).bg(theme::white(0.07)))
+        .child(
+            div()
+                .font_family(theme::MONO)
+                .text_size(px(11.))
+                .text_color(theme::muted())
+                .child(count.to_string()),
+        )
+}
+
+/// One playable stream with its Play button. The engine's best match is highlighted
+/// (the first stream), as is the one being prepared; the whole row plays.
+fn stream_line(
+    index: usize,
+    row: &StreamRow,
     preparing: Option<&duckly::model::StreamId>,
     cx: &mut Context<StreamsScreen>,
-) -> Div {
-    let count = group.rows.len();
-    let mut list = div().flex().flex_col().gap(px(2.)).pt_2().child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2p5()
-            .pt_1()
-            .pb_2()
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(group.addon.to_owned()),
-            )
-            .child(div().flex_1().h(px(1.)).bg(theme::white(0.07)))
-            .child(
-                div()
-                    .font_family(theme::MONO)
-                    .text_size(px(11.))
-                    .text_color(theme::muted())
-                    .child(count.to_string()),
-            ),
-    );
-    for (index, row) in &group.rows {
-        let index = *index;
-        // The engine's best match is highlighted, as is the one being prepared.
-        let this_one = preparing == Some(&row.id);
-        let selected = this_one || (preparing.is_none() && index == 0);
-        let play = if this_one {
-            play_button(("play", index), true).child(spinner(
-                ("play-spin", index),
-                14.,
-                theme::ink(),
-            ))
-        } else if preparing.is_some() {
-            play_button(("play", index), selected)
-                .opacity(0.4)
-                .child(icon(Icon::Play, 12., theme::text()))
+) -> Stateful<Div> {
+    let this_one = preparing == Some(&row.id);
+    let selected = this_one || (preparing.is_none() && index == 0);
+    let play = if this_one {
+        play_button(("play", index), true).child(spinner(("play-spin", index), 14., theme::ink()))
+    } else if preparing.is_some() {
+        play_button(("play", index), selected)
+            .opacity(0.4)
+            .child(icon(Icon::Play, 12., theme::text()))
+    } else {
+        let ink = if selected {
+            theme::ink()
         } else {
-            let ink = if selected {
-                theme::ink()
-            } else {
-                theme::text()
-            };
-            play_button(("play", index), selected).child(icon(Icon::Play, 12., ink))
+            theme::text()
         };
-        let mut line = stream_row(("stream", number * 10_000 + index), row, selected).child(play);
-        // The whole row plays, as in the design.
-        if preparing.is_none() {
-            line = line
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Play(index), cx)),
-                );
-        }
-        list = list.child(line);
+        play_button(("play", index), selected).child(icon(Icon::Play, 12., ink))
+    };
+    let line = stream_row(("stream", index), row, selected).child(play);
+    if preparing.is_some() {
+        return line;
     }
-    list
+    line.cursor_pointer()
+        .on_click(cx.listener(move |this, _event, _window, cx| this.send(Msg::Play(index), cx)))
 }
 
 fn play_button(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> {

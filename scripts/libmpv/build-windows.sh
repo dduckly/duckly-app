@@ -39,9 +39,13 @@ if ! done_before ffmpeg; then
   step "build FFmpeg (LGPL)"
   rm -rf "$WORK/build-ffmpeg"
   mkdir -p "$WORK/build-ffmpeg"
-  compiler=()
+  # MSYS2's own tools run as x64 even on an arm64 machine, so FFmpeg would guess x86 from
+  # `uname -m` (and ask for nasm): the target is named.
+  compiler=(--target-os=mingw32)
   if [ "$ARCH" = arm64 ]; then
-    compiler=(--cc=clang --cxx=clang++)
+    compiler+=(--arch=aarch64 --cc=clang --cxx=clang++)
+  else
+    compiler+=(--arch=x86_64)
   fi
   (
     cd "$WORK/build-ffmpeg"

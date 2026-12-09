@@ -588,7 +588,7 @@ enum Renderer {
     /// mpv's software renderer, straight into memory.
     Software,
     /// mpv's GPU renderer into our offscreen OpenGL framebuffer, then read back.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     OpenGl(crate::gl::Target),
 }
 
@@ -620,7 +620,7 @@ fn render_thread(shared: &Arc<Shared>, ready: &mpsc::Sender<Result<(), Error>>) 
 /// mpv's GPU renderer on our OpenGL context, else its software renderer.
 /// `DUCKLY_SOFTWARE_VIDEO=1` forces software, to compare.
 fn start_renderer(shared: &Shared) -> Result<(Raw<MpvRenderContext>, Renderer), Error> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     if std::env::var_os("DUCKLY_SOFTWARE_VIDEO").is_none() {
         match opengl_renderer(shared) {
             Ok(started) => {
@@ -638,7 +638,7 @@ fn start_renderer(shared: &Shared) -> Result<(Raw<MpvRenderContext>, Renderer), 
     Ok((context, Renderer::Software))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn opengl_renderer(shared: &Shared) -> Result<(Raw<MpvRenderContext>, Renderer), String> {
     let target = crate::gl::Target::new()?;
     let mut init = ffi::MpvOpenglInitParams {
@@ -687,7 +687,7 @@ fn render_loop(shared: &Shared, context: Raw<MpvRenderContext>, renderer: &mut R
         let (width, height) = frame_size(shared.video_size(), shared.max_size);
         let frame = match renderer {
             Renderer::Software => render_software(shared, context, width, height),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Renderer::OpenGl(target) => render_opengl(shared, context, target, width, height),
         };
         if let Some(frame) = frame {
@@ -741,7 +741,7 @@ fn render_software(
     Some(opaque(width, height, pixels))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn render_opengl(
     shared: &Shared,
     context: Raw<MpvRenderContext>,
@@ -749,6 +749,7 @@ fn render_opengl(
     width: u32,
     height: u32,
 ) -> Option<Frame> {
+    target.pump();
     let mut fbo = ffi::MpvOpenglFbo {
         fbo: target.framebuffer(width, height)?,
         w: c_int::try_from(width).ok()?,

@@ -119,3 +119,15 @@ the renderer in use. Zero-copy display is not possible with GPUI 1.26 (its macOS
 take only NV12 pixel buffers; its Windows renderer draws no surfaces). Windows keeps the
 software renderer for now; mpv's D3D11 render API is the way there. Release
 libmpv-0.42.0-3.
+
+## Update (2026-12-09): the GPU renderer on Windows too
+
+The Windows build enables the same OpenGL render API. The video crate makes its context
+with WGL on a hidden 1 × 1 window of the render thread and reads frames back the same way
+as on macOS, so both platforms share one render path. OpenGL rather than D3D11: the
+read-back code, the framebuffer handling and mpv's settings stay the same, and every
+Windows GPU driver ships OpenGL. Machines whose driver has only Windows' OpenGL 1.1
+(virtual machines, remote desktop) fail at context or framebuffer setup and fall back to
+the software renderer, as before. Hardware decoding still works (D3D11VA, with a copy
+back to memory, because the plain GL context has no D3D interop). Release
+libmpv-0.42.0-4.

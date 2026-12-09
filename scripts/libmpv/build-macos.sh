@@ -83,10 +83,16 @@ fi
 if ! done_before mpv; then
   step "build libmpv (LGPL)"
   rm -rf "$WORK/build-mpv"
+  # Our libraries exist only as static ones, so their own dependencies must be named too:
+  # pkg-config answers with --static. (Meson's prefer_static would do that, but it also
+  # asks for a static iconv, which macOS does not have.)
+  wrapper=$WORK/pkg-config-static
+  printf '#!/bin/sh\nexec pkg-config --static "$@"\n' >"$wrapper"
+  chmod 755 "$wrapper"
   # harfbuzz and libplacebo hold C++; libmpv is linked as C, so the C++ runtime is named.
-  LDFLAGS="$LDFLAGS -lc++" meson setup "$WORK/build-mpv" "$SRC/mpv" \
+  PKG_CONFIG=$wrapper LDFLAGS="$LDFLAGS -lc++" meson setup "$WORK/build-mpv" "$SRC/mpv" \
     --prefix="$PREFIX" --libdir=lib --buildtype=release --wrap-mode=nodownload \
-    --default-library=shared -Dprefer_static=true --auto-features=disabled \
+    --default-library=shared --auto-features=disabled \
     -Dgpl=false -Dlibmpv=true -Dcplayer=false \
     -Dcoreaudio=enabled -Diconv=enabled -Dzlib=enabled
   meson compile -C "$WORK/build-mpv"

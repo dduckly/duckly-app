@@ -42,11 +42,6 @@ pub fn field() -> Rgba {
     rgb(0x181614)
 }
 
-/// The streams panel on a detail. `oklch(0.17 0.004 60)`.
-pub fn panel() -> Rgba {
-    rgb(0x110f0e)
-}
-
 /// Placeholder fill where an image will be (the design's stripes, flattened).
 pub fn placeholder() -> Rgba {
     rgb(0x1c1a18)

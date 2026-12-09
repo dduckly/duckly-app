@@ -31,8 +31,6 @@ pub enum Icon {
     Volume,
     /// A speaker with a cross.
     Muted,
-    /// A caption box.
-    Subtitles,
     /// Four corners pointing out.
     Fullscreen,
     /// Four corners pointing in.
@@ -58,7 +56,6 @@ impl Icon {
             Self::Pause => "icons/pause.svg",
             Self::Volume => "icons/volume.svg",
             Self::Muted => "icons/muted.svg",
-            Self::Subtitles => "icons/subtitles.svg",
             Self::Fullscreen => "icons/fullscreen.svg",
             Self::ExitFullscreen => "icons/exit-fullscreen.svg",
             Self::Rewind => "icons/rewind.svg",

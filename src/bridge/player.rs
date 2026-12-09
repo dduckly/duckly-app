@@ -537,10 +537,17 @@ mod tests {
     #[test]
     fn a_file_is_one_argument_after_the_options() {
         let file = PathBuf::from("/data/torrents/Film -- Cut.mkv");
-        let launch = plan_file(&Player::Mpv(PathBuf::from("/bin/mpv")), &file, &Extras::default());
+        let launch = plan_file(
+            &Player::Mpv(PathBuf::from("/bin/mpv")),
+            &file,
+            &Extras::default(),
+        );
         assert_eq!(launch.args, ["--", "/data/torrents/Film -- Cut.mkv"]);
         let launch = plan_file(&Player::Iina, &file, &Extras::default());
-        assert_eq!(launch.args.last().map(String::as_str), Some("/data/torrents/Film -- Cut.mkv"));
+        assert_eq!(
+            launch.args.last().map(String::as_str),
+            Some("/data/torrents/Film -- Cut.mkv")
+        );
     }
 
     #[test]

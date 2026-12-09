@@ -141,10 +141,9 @@ impl DownloadsModel {
                 _ => Action::None,
             },
             Msg::Play(index) => match self.rows.get(index) {
-                Some(row) if row.can_play => row
-                    .name
-                    .clone()
-                    .map_or(Action::None, |name| Action::Download(DownloadAction::Play(name))),
+                Some(row) if row.can_play => row.name.clone().map_or(Action::None, |name| {
+                    Action::Download(DownloadAction::Play(name))
+                }),
                 _ => Action::None,
             },
             Msg::ToggleSeed(index) => match self.rows.get(index) {
@@ -209,7 +208,9 @@ fn row(item: &DownloadInfo) -> DownloadRow {
         watching: item.watching,
         can_play: item.complete && name.is_some(),
         name: name.map(str::to_owned),
-        can_resume: !item.complete && !moving(item) && (item.paused || item.activity.error.is_some()),
+        can_resume: !item.complete
+            && !moving(item)
+            && (item.paused || item.activity.error.is_some()),
     }
 }
 

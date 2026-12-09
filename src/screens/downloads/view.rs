@@ -245,11 +245,9 @@ fn download_row(
                     })),
             );
         }
-        actions = actions.child(
-            pill(("keep", index), keep_label, row.kept, true).on_click(
-                cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
-            ),
-        );
+        actions = actions.child(pill(("keep", index), keep_label, row.kept, true).on_click(
+            cx.listener(move |this, _event, _window, cx| this.send(Msg::ToggleKeep(index), cx)),
+        ));
         if row.can_seed {
             let label = if row.seeding { "Sharing" } else { "Share" };
             actions = actions.child(pill(("seed", index), label, row.seeding, true).on_click(

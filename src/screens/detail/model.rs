@@ -21,6 +21,8 @@ pub struct Episode {
     pub title: String,
     /// Short description.
     pub overview: Option<String>,
+    /// Still from the episode; the image itself comes from the engine.
+    pub thumbnail: Option<Url>,
 }
 
 /// What the screen shows once loaded.
@@ -137,6 +139,7 @@ impl DetailModel {
                         episode: video.episode,
                         title: video.title.clone(),
                         overview: video.overview.clone(),
+                        thumbnail: video.thumbnail.clone(),
                     })
                     .collect();
                 episodes.sort_by_key(|e| (e.season, e.episode.unwrap_or(u32::MAX)));
@@ -208,6 +211,13 @@ impl DetailModel {
                 .map(|video| (video, details.title.clone())),
             _ => None,
         }
+    }
+
+    /// True for a series while no episode is picked: there are no streams to show, so
+    /// the streams panel stays away.
+    pub fn waits_for_episode(&self) -> bool {
+        matches!(&self.state, State::Ready(details) if details.movie.is_none())
+            && self.selected.is_none()
     }
 
     /// True for the episode whose streams the panel shows.
@@ -389,6 +399,16 @@ mod tests {
         model.update(Msg::SelectSeason(2));
         model.apply(&series_view(videos));
         assert_eq!(model.selected_season(), Some(2));
+    }
+
+    #[test]
+    fn a_series_waits_for_an_episode_and_a_movie_does_not() {
+        let mut series = model(vec![episode(Some(1), 1)]);
+        assert!(series.waits_for_episode());
+        series.update(Msg::OpenEpisode(0));
+        assert!(!series.waits_for_episode());
+        assert!(!model(Vec::new()).waits_for_episode());
+        assert!(!DetailModel::default().waits_for_episode());
     }
 
     #[test]

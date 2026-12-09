@@ -630,6 +630,8 @@ impl Root {
                         div()
                             .flex()
                             .items_start()
+                            .w_full()
+                            .min_w_0()
                             .gap_3()
                             .child(
                                 div()
@@ -639,9 +641,12 @@ impl Root {
                                     .rounded_full()
                                     .bg(color),
                             )
+                            // `min_w_0`, or the text keeps its one-line width and runs
+                            // out of the toast instead of wrapping.
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_size(px(13.))
                                     .line_height(px(19.))
                                     .child(toast.text.clone()),
@@ -1338,6 +1343,10 @@ impl Root {
                 };
                 let panel = match &self.streams {
                     Some(streams) => screen(&streams.screen),
+                    // A series with no episode picked: no panel yet, the page is full width.
+                    None if !slot.screen.read(cx).shows_panel() => {
+                        return screen(&slot.screen);
+                    }
                     None => placeholder_panel(slot.screen.read(cx).panel_hint()).into_any_element(),
                 };
                 // The panel floats over the right of the detail, whose backdrop shows

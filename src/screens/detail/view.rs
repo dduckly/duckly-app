@@ -5,12 +5,14 @@
 //! this screen keeps its text clear of it.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle, Stateful,
-    Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, ObjectFit, Render,
+    ScrollHandle, Stateful, Subscription, Window, div, img, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, Episode, Msg, State};
@@ -115,6 +117,12 @@ impl DetailScreen {
         self.model.movie_streams()
     }
 
+    /// False for a series while no episode is picked: the streams panel stays away and
+    /// the page takes the whole width.
+    pub fn shows_panel(&self) -> bool {
+        !self.model.waits_for_episode()
+    }
+
     /// What the streams panel says while it has no streams to show.
     pub fn panel_hint(&self) -> &'static str {
         match self.model.state() {
@@ -186,9 +194,26 @@ impl Render for DetailScreen {
                     self.posters
                         .update(cx, |posters, cx| posters.want(vec![url], cx));
                 }
-                backdrop = url.as_ref().and_then(|url| self.posters.read(cx).get(url));
-                page.child(hero(details, hero_height, self.in_library, cx))
-                    .child(episodes(&self.model, cx))
+                // The stills of the episodes on screen come with it.
+                let episodes_shown = self.model.visible_episodes();
+                let wanted: Vec<_> = url
+                    .iter()
+                    .cloned()
+                    .chain(episodes_shown.iter().filter_map(|e| e.thumbnail.clone()))
+                    .collect();
+                if !wanted.is_empty() {
+                    self.posters
+                        .update(cx, |posters, cx| posters.want(wanted, cx));
+                }
+                let posters = self.posters.read(cx);
+                backdrop = url.as_ref().and_then(|url| posters.get(url));
+                let stills: Vec<_> = episodes_shown
+                    .iter()
+                    .map(|e| e.thumbnail.as_ref().and_then(|url| posters.get(url)))
+                    .collect();
+                let room = if self.shows_panel() { PANEL_SPACE } else { 48.0 };
+                page.child(hero(details, hero_height, self.in_library, room, cx))
+                    .child(episodes(&self.model, stills, room, cx))
             }
         };
         // The backdrop and its fades stay put behind the page, under the panel too.
@@ -255,6 +280,7 @@ fn hero(
     details: &Details,
     height: gpui::Pixels,
     in_library: Option<bool>,
+    room: f32,
     cx: &mut Context<DetailScreen>,
 ) -> impl IntoElement {
     let library = match in_library {
@@ -310,7 +336,7 @@ fn hero(
         .gap(px(22.))
         .min_h(height)
         .pl_12()
-        .pr(px(PANEL_SPACE))
+        .pr(px(room))
         .pt_10()
         .pb_12();
     hero.child(div().relative().child(back_link(cx)))
@@ -371,13 +397,20 @@ fn credit(label: &'static str, names: &[String], limit: usize) -> Option<Div> {
     )
 }
 
-fn episodes(model: &DetailModel, cx: &mut Context<DetailScreen>) -> Div {
+/// Seasons and episodes; `stills` holds the image of each visible episode, when it has
+/// arrived; `room` is kept free on the right for the streams panel.
+fn episodes(
+    model: &DetailModel,
+    stills: Vec<Option<Arc<Image>>>,
+    room: f32,
+    cx: &mut Context<DetailScreen>,
+) -> Div {
     let mut body = div()
         .flex()
         .flex_col()
         .gap_6()
         .pl_12()
-        .pr(px(PANEL_SPACE))
+        .pr(px(room))
         .pt_8()
         .pb_12();
     let seasons = model.seasons();
@@ -402,7 +435,8 @@ fn episodes(model: &DetailModel, cx: &mut Context<DetailScreen>) -> Div {
     let mut list = div().flex().flex_col().gap_2();
     for (index, episode) in model.visible_episodes().into_iter().enumerate() {
         let chosen = model.is_selected(episode);
-        list = list.child(episode_row(index, episode, chosen).on_click(
+        let still = stills.get(index).cloned().flatten();
+        list = list.child(episode_row(index, episode, chosen, still).on_click(
             cx.listener(move |this, _event, _window, cx| this.send(Msg::OpenEpisode(index), cx)),
         ));
     }
@@ -453,18 +487,43 @@ fn season_label(season: u32) -> String {
     }
 }
 
-fn episode_row(index: usize, episode: &Episode, chosen: bool) -> Stateful<Div> {
+/// One episode: its still (or its number while there is none), number and title, and
+/// its description.
+fn episode_row(
+    index: usize,
+    episode: &Episode,
+    chosen: bool,
+    still: Option<Arc<Image>>,
+) -> Stateful<Div> {
     let number = episode
         .episode
         .map_or_else(|| "–".to_owned(), |number| format!("E{number}"));
+    // Bytes from the engine, never a URL; the number stands in until they arrive.
+    let picture = div()
+        .w(px(160.))
+        .h(px(90.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .bg(theme::surface_hi())
+        .map(|frame| match still {
+            Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+            None => frame
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::muted())
+                .child(number.clone()),
+        });
     div()
         .id(("episode", index))
         .flex()
         .items_start()
-        .gap_3p5()
-        .py_3()
-        .px_3p5()
-        .rounded(px(10.))
+        .gap_4()
+        .p_2p5()
+        .rounded(px(12.))
         .border_1()
         .cursor_pointer()
         .when(chosen, |row| {
@@ -476,23 +535,35 @@ fn episode_row(index: usize, episode: &Episode, chosen: bool) -> Stateful<Div> {
                 .border_color(theme::field())
                 .hover(|style| style.bg(theme::surface_hi()))
         })
-        .child(div().w(px(52.)).flex_none().pt(px(2.)).child(tag(number)))
+        .child(picture)
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
+                .flex_1()
                 .min_w_0()
+                .pt_1()
                 .child(
                     div()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(episode.title.clone()),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(tag(number))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(episode.title.clone()),
+                        ),
                 )
                 .children(episode.overview.as_ref().map(|text| {
                     div()
                         .text_size(px(13.))
+                        .line_height(px(19.))
                         .text_color(theme::muted())
+                        .line_clamp(3)
                         .child(text.clone())
                 })),
         )

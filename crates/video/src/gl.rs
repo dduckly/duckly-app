@@ -16,7 +16,8 @@ type Enum = c_uint;
 
 // GL enums.
 const TEXTURE_2D: Enum = 0x0DE1;
-const RGBA8: Enum = 0x8058;
+/// `GL_RGBA8`, as the `int` mpv takes for a framebuffer's internal format.
+const RGBA8: c_int = 0x8058;
 const BGRA: Enum = 0x80E1;
 const UNSIGNED_INT_8_8_8_8_REV: Enum = 0x8367;
 const FRAMEBUFFER: Enum = 0x8D40;
@@ -37,7 +38,10 @@ unsafe fn function<T: Copy>(address: *mut c_void, name: &CStr) -> Result<T, Stri
         return Err(format!("{} is missing", name.to_string_lossy()));
     }
     if size_of::<T>() != size_of::<*mut c_void>() {
-        return Err(format!("{} is not read as a pointer", name.to_string_lossy()));
+        return Err(format!(
+            "{} is not read as a pointer",
+            name.to_string_lossy()
+        ));
     }
     // SAFETY: `T` has the size of a pointer (checked) and, by the caller's promise, is this
     // function's pointer type.
@@ -203,8 +207,7 @@ impl Target {
 
     /// The internal format mpv is told the framebuffer has.
     pub fn internal_format() -> c_int {
-        // RGBA8 is 0x8058, well inside `c_int`.
-        RGBA8.cast_signed()
+        RGBA8
     }
 
     /// Reads the drawn frame: blue, green, red, alpha per pixel, rows from the top (mpv
@@ -344,7 +347,9 @@ mod platform {
             if code != 0 {
                 // SAFETY: made above, never current; destroyed once.
                 unsafe { (cgl.destroy_context)(context) };
-                return Err(format!("the OpenGL context cannot be used (CGL error {code})"));
+                return Err(format!(
+                    "the OpenGL context cannot be used (CGL error {code})"
+                ));
             }
             Ok(Self {
                 cgl,

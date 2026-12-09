@@ -86,12 +86,46 @@ mkdir -p "$OUT"
 step "collect"
 cp "$PREFIX/bin/libmpv-2.dll" "$OUT/"
 # Every DLL libmpv needs, through all levels: our FFmpeg, then MSYS2's libraries. Windows'
-# own DLLs stay out.
-PATH="$PREFIX/bin:$PATH" ldd "$OUT/libmpv-2.dll" | tee "$WORK/ldd.txt"
-ours=$(awk -v prefix="$PREFIX/bin/" 'index($3, prefix) == 1 { print $3 }' "$WORK/ldd.txt" | sort -u)
-deps=$(awk -v prefix="$MINGW_PREFIX/bin/" 'index($3, prefix) == 1 { print $3 }' "$WORK/ldd.txt" | sort -u)
+# own DLLs stay out. The import tables are read with objdump rather than asking ldd,
+# which loads the DLLs: on Windows on ARM, MSYS2's ldd runs emulated and stops resolving
+# at the first API-set DLL.
+OBJDUMP=$(command -v objdump || command -v llvm-objdump || true)
+if [ -z "$OBJDUMP" ]; then
+  echo "neither objdump nor llvm-objdump is installed" >&2
+  exit 1
+fi
+# find_dll NAME: the DLL called NAME (any case) in our prefix or MSYS2's, or nothing.
+find_dll() {
+  local dir found
+  for dir in "$PREFIX/bin" "$MINGW_PREFIX/bin"; do
+    found=$(find "$dir" -maxdepth 1 -iname "$1" -print -quit 2>/dev/null)
+    if [ -n "$found" ]; then
+      echo "$found"
+      return
+    fi
+  done
+}
+queue=("$PREFIX/bin/libmpv-2.dll")
+seen=" libmpv-2.dll "
+: >"$WORK/dlls.txt"
+while [ ${#queue[@]} -gt 0 ]; do
+  current=${queue[0]}
+  queue=("${queue[@]:1}")
+  for name in $("$OBJDUMP" -p "$current" | awk '/DLL Name:/ { print $3 }' | tr -d '\r'); do
+    lower=$(echo "$name" | tr '[:upper:]' '[:lower:]')
+    case "$seen" in *" $lower "*) continue ;; esac
+    seen="$seen$lower "
+    path=$(find_dll "$name")
+    if [ -n "$path" ]; then
+      echo "$name => $path" | tee -a "$WORK/dlls.txt"
+      queue+=("$path")
+    fi
+  done
+done
+ours=$(awk -v prefix="$PREFIX/bin/" 'index($3, prefix) == 1 { print $3 }' "$WORK/dlls.txt" | sort -u)
+deps=$(awk -v prefix="$MINGW_PREFIX/bin/" 'index($3, prefix) == 1 { print $3 }' "$WORK/dlls.txt" | sort -u)
 if [ -z "$ours" ]; then
-  echo "ldd did not list the FFmpeg DLLs built here" >&2
+  echo "libmpv does not import the FFmpeg DLLs built here" >&2
   exit 1
 fi
 for dll in $ours $deps; do

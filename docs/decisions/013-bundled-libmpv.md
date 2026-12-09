@@ -68,7 +68,7 @@
     `libmpv2-sys` are only bindings.
 - **Consequences:**
   - **Order of a first release with the player inside:**
-    1. Push the tag `libmpv-0.40.0-4`.
+    1. Push the tag `libmpv-0.40.0-5`.
     2. Wait for the libmpv release.
     3. Tag the app.
   - **Size:** the app archive grows by roughly 30–60 MB (Windows more, because of the

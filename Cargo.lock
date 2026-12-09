@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "duckly-app"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "directories",
  "duckly",

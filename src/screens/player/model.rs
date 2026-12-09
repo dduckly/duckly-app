@@ -1,0 +1,695 @@
+//! The built-in player screen (decision 012): what it shows and what input asks for.
+//! Pure: the player's news arrives as `Msg`s from the bridge (through the root), and the
+//! user's input returns `Action`s for the root to carry out.
+
+use crate::action::{Action, VideoAction};
+use crate::screens::settings::language_name;
+
+/// Arrow keys and the ±10 buttons move this far (seconds).
+pub const SEEK_STEP: f64 = 10.0;
+
+/// Up and down change the volume this much (of 100).
+pub const VOLUME_STEP: f64 = 5.0;
+
+/// What a track carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    /// Sound.
+    Audio,
+    /// Subtitles.
+    Subtitle,
+}
+
+/// An audio or subtitle track of the playing video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    /// The player's id, unique per kind.
+    pub id: i64,
+    /// Audio or subtitles.
+    pub kind: TrackKind,
+    /// Its title, if the file names it.
+    pub title: Option<String>,
+    /// Its language tag (`eng`, `en`).
+    pub lang: Option<String>,
+    /// Codec name (`eac3`, `subrip`).
+    pub codec: Option<String>,
+    /// Audio channels.
+    pub channels: Option<u32>,
+    /// Plays (or shows) now.
+    pub selected: bool,
+    /// From an addon, not inside the file.
+    pub external: bool,
+}
+
+/// How a playback ended, as far as the screen cares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ending {
+    /// Played to the end.
+    Finished,
+    /// The player could not play it; its reason.
+    Failed(String),
+}
+
+/// News from the player and input from the user.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Msg {
+    /// Position in seconds.
+    Position(f64),
+    /// Length in seconds.
+    Duration(f64),
+    /// Paused or playing.
+    Paused(bool),
+    /// Waiting for the network.
+    Buffering(bool),
+    /// Volume, 0 to 100.
+    Volume(f64),
+    /// Muted or not.
+    Muted(bool),
+    /// The tracks as they are now.
+    Tracks(Vec<Track>),
+    /// A frame is on screen.
+    FirstFrame,
+    /// The playback ended.
+    Ended(Ending),
+    /// Space, a click on the picture, the play button.
+    TogglePause,
+    /// ±10 s.
+    SeekBy(f64),
+    /// The seek bar was pressed at this fraction of its width.
+    ScrubStart(f64),
+    /// The pressed seek bar was dragged to this fraction.
+    ScrubMove(f64),
+    /// The seek bar was let go.
+    ScrubEnd,
+    /// Up and down.
+    VolumeBy(f64),
+    /// The volume bar was pressed or dragged at this fraction.
+    VolumeAt(f64),
+    /// The speaker button, `m`.
+    ToggleMute,
+    /// A track was picked; `None` turns subtitles off.
+    Select(TrackKind, Option<i64>),
+    /// The audio and subtitles panel.
+    TogglePanel,
+    /// The mouse moved: show the controls.
+    Activity,
+    /// Nothing happened for a while: hide the controls while playing.
+    Idle,
+    /// Back to where the video was started.
+    Close,
+}
+
+/// What a key does on the player screen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyCommand {
+    /// Handled by the model.
+    Msg(Msg),
+    /// Full screen on or off (the window's business, not the model's).
+    Fullscreen,
+}
+
+/// The key for a key name as GPUI reports it (`space`, `left`, `f`), without modifiers.
+pub fn key(name: &str) -> Option<KeyCommand> {
+    let msg = match name {
+        "space" | "k" => Msg::TogglePause,
+        "left" | "j" => Msg::SeekBy(-SEEK_STEP),
+        "right" | "l" => Msg::SeekBy(SEEK_STEP),
+        "up" => Msg::VolumeBy(VOLUME_STEP),
+        "down" => Msg::VolumeBy(-VOLUME_STEP),
+        "m" => Msg::ToggleMute,
+        "c" | "s" => Msg::TogglePanel,
+        "f" => return Some(KeyCommand::Fullscreen),
+        _ => return None,
+    };
+    Some(KeyCommand::Msg(msg))
+}
+
+/// The player screen's state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerModel {
+    title: String,
+    position: f64,
+    duration: Option<f64>,
+    paused: bool,
+    buffering: bool,
+    started: bool,
+    volume: f64,
+    muted: bool,
+    tracks: Vec<Track>,
+    ending: Option<Ending>,
+    panel: bool,
+    controls: bool,
+    scrub: Option<f64>,
+}
+
+impl PlayerModel {
+    /// A player about to show `title`.
+    pub fn new(title: String) -> Self {
+        Self {
+            title,
+            position: 0.0,
+            duration: None,
+            paused: false,
+            buffering: false,
+            started: false,
+            volume: 100.0,
+            muted: false,
+            tracks: Vec::new(),
+            ending: None,
+            panel: false,
+            controls: true,
+            scrub: None,
+        }
+    }
+
+    /// Applies one message; returns what the root must do.
+    pub fn update(&mut self, msg: Msg) -> Action {
+        match msg {
+            Msg::Position(seconds) => {
+                if seconds.is_finite() {
+                    self.position = seconds.max(0.0);
+                }
+            }
+            Msg::Duration(seconds) => {
+                self.duration = (seconds.is_finite() && seconds > 0.0).then_some(seconds);
+            }
+            Msg::Paused(paused) => {
+                self.paused = paused;
+                if paused {
+                    self.controls = true;
+                }
+            }
+            Msg::Buffering(waiting) => self.buffering = waiting,
+            Msg::Volume(volume) => {
+                if volume.is_finite() {
+                    self.volume = volume.clamp(0.0, 100.0);
+                }
+            }
+            Msg::Muted(muted) => self.muted = muted,
+            Msg::Tracks(tracks) => self.tracks = tracks,
+            Msg::FirstFrame => self.started = true,
+            Msg::Ended(Ending::Finished) => {
+                self.ending = Some(Ending::Finished);
+                return Action::Back;
+            }
+            Msg::Ended(ending) => {
+                self.ending = Some(ending);
+                self.controls = true;
+            }
+            Msg::TogglePause => {
+                if self.ending.is_some() {
+                    return Action::None;
+                }
+                self.paused = !self.paused;
+                self.controls = true;
+                return Action::Video(VideoAction::SetPause(self.paused));
+            }
+            Msg::SeekBy(step) => {
+                if self.ending.is_some() {
+                    return Action::None;
+                }
+                return self.seek(self.position + step);
+            }
+            Msg::ScrubStart(fraction) => {
+                if self.duration.is_some() {
+                    self.scrub = Some(fraction.clamp(0.0, 1.0));
+                    self.controls = true;
+                }
+            }
+            Msg::ScrubMove(fraction) => {
+                if self.scrub.is_some() {
+                    self.scrub = Some(fraction.clamp(0.0, 1.0));
+                }
+            }
+            Msg::ScrubEnd => {
+                if let (Some(fraction), Some(duration)) = (self.scrub.take(), self.duration) {
+                    return self.seek(fraction * duration);
+                }
+            }
+            Msg::VolumeBy(step) => return self.set_volume(self.volume + step),
+            Msg::VolumeAt(fraction) => return self.set_volume(fraction.clamp(0.0, 1.0) * 100.0),
+            Msg::ToggleMute => {
+                self.muted = !self.muted;
+                return Action::Video(VideoAction::SetMute(self.muted));
+            }
+            Msg::Select(kind, id) => {
+                for track in self.tracks.iter_mut().filter(|track| track.kind == kind) {
+                    track.selected = Some(track.id) == id;
+                }
+                return Action::Video(VideoAction::Select { kind, id });
+            }
+            Msg::TogglePanel => {
+                self.panel = !self.panel;
+                self.controls = true;
+            }
+            Msg::Activity => self.controls = true,
+            Msg::Idle => {
+                let busy = self.paused
+                    || self.panel
+                    || self.scrub.is_some()
+                    || !self.started
+                    || self.ending.is_some();
+                if !busy {
+                    self.controls = false;
+                }
+            }
+            Msg::Close => return Action::Back,
+        }
+        Action::None
+    }
+
+    fn seek(&mut self, seconds: f64) -> Action {
+        let end = self.duration.unwrap_or(f64::MAX);
+        let target = seconds.clamp(0.0, end);
+        self.position = target;
+        self.controls = true;
+        // Whole milliseconds; positions are hours at most.
+        Action::Video(VideoAction::SeekTo((target * 1000.0).round() as u64))
+    }
+
+    fn set_volume(&mut self, volume: f64) -> Action {
+        self.volume = volume.clamp(0.0, 100.0);
+        self.controls = true;
+        // Changing the volume unmutes, as players do.
+        if self.muted && self.volume > 0.0 {
+            self.muted = false;
+        }
+        Action::Video(VideoAction::SetVolume(self.volume.round() as u8))
+    }
+
+    /// The video's title.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Paused by the user.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Show the spinner: nothing on screen yet, or waiting for the network.
+    pub fn waiting(&self) -> bool {
+        self.ending.is_none() && (self.buffering || !self.started)
+    }
+
+    /// Show the controls.
+    pub fn controls_visible(&self) -> bool {
+        self.controls
+    }
+
+    /// The audio and subtitles panel is open.
+    pub fn panel_open(&self) -> bool {
+        self.panel
+    }
+
+    /// How it ended, while the screen still shows.
+    pub fn ending(&self) -> Option<&Ending> {
+        self.ending.as_ref()
+    }
+
+    /// Muted, or the volume is at zero.
+    pub fn silent(&self) -> bool {
+        self.muted || self.volume <= 0.0
+    }
+
+    /// Volume as a fraction of the bar.
+    pub fn volume_fraction(&self) -> f32 {
+        if self.muted {
+            0.0
+        } else {
+            (self.volume / 100.0) as f32
+        }
+    }
+
+    /// How far the seek bar is filled: the dragged spot while scrubbing.
+    pub fn progress(&self) -> f32 {
+        match (self.scrub, self.duration) {
+            (Some(fraction), _) => fraction as f32,
+            (None, Some(duration)) => (self.position / duration).clamp(0.0, 1.0) as f32,
+            (None, None) => 0.0,
+        }
+    }
+
+    /// `12:34 / 1:45:00`, or just the position while the length is unknown.
+    pub fn time_text(&self) -> String {
+        let position = match (self.scrub, self.duration) {
+            (Some(fraction), Some(duration)) => fraction * duration,
+            _ => self.position,
+        };
+        match self.duration {
+            Some(duration) => format!("{} / {}", clock(position), clock(duration)),
+            None => clock(position),
+        }
+    }
+
+    /// The tracks of one kind, in the player's order.
+    pub fn tracks(&self, kind: TrackKind) -> Vec<&Track> {
+        self.tracks
+            .iter()
+            .filter(|track| track.kind == kind)
+            .collect()
+    }
+
+    /// No subtitle track is shown.
+    pub fn subtitles_off(&self) -> bool {
+        !self
+            .tracks
+            .iter()
+            .any(|track| track.kind == TrackKind::Subtitle && track.selected)
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour on.
+pub fn clock(seconds: f64) -> String {
+    let total = if seconds.is_finite() && seconds > 0.0 {
+        seconds.floor() as u64
+    } else {
+        0
+    };
+    let (hours, minutes, secs) = (total / 3600, total / 60 % 60, total % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes}:{secs:02}")
+    }
+}
+
+/// Three-letter language tags (ISO 639-2, as files carry them) of the languages the app
+/// names, with their two-letter tags.
+const THREE_LETTER: [(&str, &str); 36] = [
+    ("eng", "en"),
+    ("srp", "sr"),
+    ("scc", "sr"),
+    ("hrv", "hr"),
+    ("scr", "hr"),
+    ("bos", "bs"),
+    ("slv", "sl"),
+    ("mkd", "mk"),
+    ("mac", "mk"),
+    ("bul", "bg"),
+    ("ger", "de"),
+    ("deu", "de"),
+    ("fre", "fr"),
+    ("fra", "fr"),
+    ("spa", "es"),
+    ("ita", "it"),
+    ("por", "pt"),
+    ("rus", "ru"),
+    ("pol", "pl"),
+    ("cze", "cs"),
+    ("ces", "cs"),
+    ("dut", "nl"),
+    ("nld", "nl"),
+    ("swe", "sv"),
+    ("tur", "tr"),
+    ("gre", "el"),
+    ("ell", "el"),
+    ("rum", "ro"),
+    ("ron", "ro"),
+    ("hun", "hu"),
+    ("ara", "ar"),
+    ("jpn", "ja"),
+    ("kor", "ko"),
+    ("chi", "zh"),
+    ("zho", "zh"),
+    ("und", ""),
+];
+
+/// A language's name from a tag such as `eng`, `en` or `en-US`; `None` when unknown.
+fn language(tag: &str) -> Option<String> {
+    let tag = tag.trim().to_lowercase();
+    let base = tag.split(['-', '_']).next().unwrap_or_default();
+    let two = THREE_LETTER
+        .iter()
+        .find(|(three, _)| *three == base)
+        .map_or(base, |(_, two)| *two);
+    (!two.is_empty()).then(|| language_name(two))
+}
+
+/// What the panel calls a track: its title, else its language, else its number.
+pub fn track_label(track: &Track) -> String {
+    let lang = track.lang.as_deref().and_then(language);
+    match (&track.title, lang) {
+        (Some(title), Some(lang)) if !title.contains(&lang) => format!("{lang} · {title}"),
+        (Some(title), _) => title.clone(),
+        (None, Some(lang)) => lang,
+        (None, None) => format!("Track {}", track.id),
+    }
+}
+
+/// The quieter second line: codec, channels, and whether an addon added it.
+pub fn track_detail(track: &Track) -> Option<String> {
+    let channels = track.channels.map(|count| match count {
+        1 => "mono".to_owned(),
+        2 => "stereo".to_owned(),
+        6 => "5.1".to_owned(),
+        8 => "7.1".to_owned(),
+        other => format!("{other} ch"),
+    });
+    let parts: Vec<String> = [
+        track.codec.as_ref().map(|codec| codec.to_uppercase()),
+        channels,
+        track.external.then(|| "from an addon".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Where an image of `image` size sits inside `container`, kept whole and centred:
+/// `(x, y, width, height)` relative to the container.
+pub fn contain(container: (f32, f32), image: (f32, f32)) -> (f32, f32, f32, f32) {
+    let (cw, ch) = container;
+    let (iw, ih) = image;
+    if iw <= 0.0 || ih <= 0.0 || cw <= 0.0 || ch <= 0.0 {
+        return (0.0, 0.0, cw.max(0.0), ch.max(0.0));
+    }
+    let scale = (cw / iw).min(ch / ih);
+    let (w, h) = (iw * scale, ih * scale);
+    ((cw - w) / 2.0, (ch - h) / 2.0, w, h)
+}
+
+/// The fraction of a bar of `width` at `x`, both measured from the bar's left edge.
+pub fn fraction(x: f32, width: f32) -> f64 {
+    if width <= 0.0 {
+        return 0.0;
+    }
+    f64::from((x / width).clamp(0.0, 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn playing() -> PlayerModel {
+        let mut model = PlayerModel::new("Film".to_owned());
+        model.update(Msg::Duration(100.0));
+        model.update(Msg::Position(40.0));
+        model.update(Msg::FirstFrame);
+        model
+    }
+
+    fn track(kind: TrackKind, id: i64, selected: bool) -> Track {
+        Track {
+            id,
+            kind,
+            title: None,
+            lang: None,
+            codec: None,
+            channels: None,
+            selected,
+            external: false,
+        }
+    }
+
+    #[test]
+    fn space_pauses_and_plays() {
+        let mut model = playing();
+        assert_eq!(
+            model.update(Msg::TogglePause),
+            Action::Video(VideoAction::SetPause(true))
+        );
+        assert!(model.paused());
+        assert_eq!(
+            model.update(Msg::TogglePause),
+            Action::Video(VideoAction::SetPause(false))
+        );
+    }
+
+    #[test]
+    fn seeking_stays_inside_the_video() {
+        let mut model = playing();
+        assert_eq!(
+            model.update(Msg::SeekBy(SEEK_STEP)),
+            Action::Video(VideoAction::SeekTo(50_000))
+        );
+        model.update(Msg::Position(95.0));
+        assert_eq!(
+            model.update(Msg::SeekBy(SEEK_STEP)),
+            Action::Video(VideoAction::SeekTo(100_000))
+        );
+        model.update(Msg::Position(3.0));
+        assert_eq!(
+            model.update(Msg::SeekBy(-SEEK_STEP)),
+            Action::Video(VideoAction::SeekTo(0))
+        );
+    }
+
+    #[test]
+    fn dragging_the_seek_bar_seeks_once_on_release() {
+        let mut model = playing();
+        assert_eq!(model.update(Msg::ScrubStart(0.5)), Action::None);
+        assert_eq!(model.update(Msg::ScrubMove(0.25)), Action::None);
+        assert!((model.progress() - 0.25).abs() < 1e-6);
+        assert_eq!(model.time_text(), "0:25 / 1:40");
+        // The player keeps reporting the old position while dragging; the bar stays put.
+        model.update(Msg::Position(41.0));
+        assert!((model.progress() - 0.25).abs() < 1e-6);
+        assert_eq!(
+            model.update(Msg::ScrubEnd),
+            Action::Video(VideoAction::SeekTo(25_000))
+        );
+        assert_eq!(model.update(Msg::ScrubEnd), Action::None);
+    }
+
+    #[test]
+    fn a_video_without_length_cannot_be_scrubbed() {
+        let mut model = PlayerModel::new("Live".to_owned());
+        model.update(Msg::ScrubStart(0.5));
+        assert_eq!(model.update(Msg::ScrubEnd), Action::None);
+        model.update(Msg::Position(75.0));
+        assert_eq!(model.time_text(), "1:15");
+    }
+
+    #[test]
+    fn volume_moves_in_steps_and_unmutes() {
+        let mut model = playing();
+        assert_eq!(
+            model.update(Msg::ToggleMute),
+            Action::Video(VideoAction::SetMute(true))
+        );
+        assert!(model.silent());
+        assert_eq!(
+            model.update(Msg::VolumeBy(-VOLUME_STEP)),
+            Action::Video(VideoAction::SetVolume(95))
+        );
+        assert!(!model.silent());
+        model.update(Msg::VolumeBy(50.0));
+        assert!((model.volume_fraction() - 1.0).abs() < 1e-6);
+        assert_eq!(
+            model.update(Msg::VolumeAt(0.3)),
+            Action::Video(VideoAction::SetVolume(30))
+        );
+    }
+
+    #[test]
+    fn picking_a_track_marks_only_it() {
+        let mut model = playing();
+        model.update(Msg::Tracks(vec![
+            track(TrackKind::Audio, 1, true),
+            track(TrackKind::Subtitle, 1, false),
+            track(TrackKind::Subtitle, 2, true),
+        ]));
+        assert!(!model.subtitles_off());
+        assert_eq!(
+            model.update(Msg::Select(TrackKind::Subtitle, Some(1))),
+            Action::Video(VideoAction::Select {
+                kind: TrackKind::Subtitle,
+                id: Some(1),
+            })
+        );
+        let subs = model.tracks(TrackKind::Subtitle);
+        assert!(subs[0].selected && !subs[1].selected);
+        // The audio track is untouched.
+        assert!(model.tracks(TrackKind::Audio)[0].selected);
+        model.update(Msg::Select(TrackKind::Subtitle, None));
+        assert!(model.subtitles_off());
+    }
+
+    #[test]
+    fn controls_hide_only_while_playing() {
+        let mut model = playing();
+        model.update(Msg::Idle);
+        assert!(!model.controls_visible());
+        model.update(Msg::Activity);
+        assert!(model.controls_visible());
+        model.update(Msg::TogglePanel);
+        model.update(Msg::Idle);
+        assert!(model.controls_visible());
+        model.update(Msg::TogglePanel);
+        model.update(Msg::TogglePause);
+        model.update(Msg::Idle);
+        assert!(model.controls_visible());
+        // Before the first frame the controls stay too.
+        let mut fresh = PlayerModel::new("Film".to_owned());
+        fresh.update(Msg::Idle);
+        assert!(fresh.controls_visible());
+        assert!(fresh.waiting());
+    }
+
+    #[test]
+    fn the_end_goes_back_and_a_failure_stays_to_be_read() {
+        let mut model = playing();
+        assert_eq!(model.update(Msg::Ended(Ending::Finished)), Action::Back);
+        let mut model = playing();
+        let failed = Ending::Failed("loading failed".to_owned());
+        assert_eq!(model.update(Msg::Ended(failed.clone())), Action::None);
+        assert_eq!(model.ending(), Some(&failed));
+        assert!(!model.waiting());
+        assert_eq!(model.update(Msg::TogglePause), Action::None);
+        assert_eq!(model.update(Msg::Close), Action::Back);
+    }
+
+    #[test]
+    fn keys_map_to_player_commands() {
+        assert_eq!(key("space"), Some(KeyCommand::Msg(Msg::TogglePause)));
+        assert_eq!(key("left"), Some(KeyCommand::Msg(Msg::SeekBy(-SEEK_STEP))));
+        assert_eq!(key("f"), Some(KeyCommand::Fullscreen));
+        assert_eq!(key("q"), None);
+    }
+
+    #[test]
+    fn clocks_read_like_players_write_them() {
+        assert_eq!(clock(0.0), "0:00");
+        assert_eq!(clock(65.9), "1:05");
+        assert_eq!(clock(3725.0), "1:02:05");
+        assert_eq!(clock(f64::NAN), "0:00");
+    }
+
+    #[test]
+    fn tracks_are_named_by_title_language_or_number() {
+        let mut audio = track(TrackKind::Audio, 2, true);
+        audio.lang = Some("eng".to_owned());
+        audio.codec = Some("eac3".to_owned());
+        audio.channels = Some(6);
+        assert_eq!(track_label(&audio), "English");
+        assert_eq!(track_detail(&audio).as_deref(), Some("EAC3 · 5.1"));
+        audio.title = Some("Commentary".to_owned());
+        assert_eq!(track_label(&audio), "English · Commentary");
+        let mut sub = track(TrackKind::Subtitle, 3, false);
+        assert_eq!(track_label(&sub), "Track 3");
+        sub.lang = Some("srp".to_owned());
+        sub.external = true;
+        assert_eq!(track_label(&sub), "Serbian");
+        assert_eq!(track_detail(&sub).as_deref(), Some("from an addon"));
+        sub.lang = Some("und".to_owned());
+        assert_eq!(track_label(&sub), "Track 3");
+    }
+
+    #[test]
+    fn a_frame_fits_whole_and_centred() {
+        assert_eq!(
+            contain((200.0, 100.0), (100.0, 100.0)),
+            (50.0, 0.0, 100.0, 100.0)
+        );
+        assert_eq!(contain((100.0, 200.0), (160.0, 90.0)).1, 71.875);
+        assert_eq!(
+            contain((100.0, 100.0), (0.0, 0.0)),
+            (0.0, 0.0, 100.0, 100.0)
+        );
+        assert!((fraction(25.0, 100.0) - 0.25).abs() < 1e-9);
+        assert_eq!(fraction(-5.0, 100.0), 0.0);
+        assert_eq!(fraction(5.0, 0.0), 0.0);
+    }
+}

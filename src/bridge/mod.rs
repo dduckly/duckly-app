@@ -1,10 +1,12 @@
-//! The only module that touches the engine, tokio, processes or the file system.
+//! The only module that touches the engine, tokio, processes, the file system or libmpv
+//! (the built-in player, `video.rs`).
 //!
 //! GPUI and tokio are two executors. The engine lives on a tokio runtime owned here; the
 //! UI only ever sees [`ViewFeed`]s, which can be awaited from a GPUI task.
 
 pub mod mpv;
 pub mod player;
+pub mod video;
 
 use std::fmt;
 use std::future::Future;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use duckly::model::{DownloadInfo, MediaRef, QueryId, StreamId, Url, VideoRef};
-use duckly::protocol::{Command, Event, InstallPreview, View};
+use duckly::protocol::{Command, Event, InstallPreview, PlayHandle, View};
 use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
@@ -130,6 +132,26 @@ impl Bridge {
     pub fn follow_player(&self, socket: PathBuf) {
         let handle = self.handle.clone();
         self.runtime.spawn(mpv::follow(socket, handle));
+    }
+
+    /// Plays a prepared stream in the built-in player (decision 012) and reports its
+    /// progress to the engine. `audio_langs` and `subtitle_langs` are the user's
+    /// preferences, best first.
+    pub fn open_video(
+        &self,
+        handle: &PlayHandle,
+        settings: &AppSettings,
+        audio_langs: Vec<String>,
+        subtitle_langs: Vec<String>,
+    ) -> Result<(video::VideoSession, video::VideoFeed), String> {
+        video::open(
+            self.runtime.handle(),
+            self.handle.clone(),
+            handle,
+            settings,
+            audio_langs,
+            subtitle_langs,
+        )
     }
 
     /// Details of one title.

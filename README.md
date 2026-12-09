@@ -13,7 +13,14 @@ cargo run -- --demo    # invented data, every screen state, no network
 ./scripts/build-windows.sh   # cross-build for Windows (needs rustup + mingw-w64)
 ```
 
-Needs `rustup` (the toolchain is pinned in `rust-toolchain.toml`). On macOS the Metal
+Needs `rustup` (the toolchain is pinned in `rust-toolchain.toml`).
+
+The built-in player needs libmpv at run time (decision 012), not at build time. Without
+it, videos open in IINA, mpv or the system player as before.
+
+- **macOS:** `brew install mpv`.
+- **Windows:** put `libmpv-2.dll` next to `duckly-app.exe`.
+- **Anywhere:** set `DUCKLY_LIBMPV` to the library's full path. On macOS the Metal
 shader compiler comes with Xcode (`xcodebuild -downloadComponent MetalToolchain` if
 `xcrun -f metal` finds nothing).
 
@@ -29,6 +36,9 @@ Addons screen; nothing is installed until you confirm the preview.
 | ⌘R | Ctrl+R, F5 | Reload the screen |
 | ⌘Q | Ctrl+Q | Quit |
 
+In the player: Space or K play/pause, ← → (J L) ±10 s, ↑ ↓ volume, M mute, C audio and
+subtitles, F full screen, Esc leaves full screen, then the player.
+
 ## Layout
 
 ```
@@ -43,14 +53,18 @@ src/
 ├─ settings.rs        the app's own settings and their file format (pure)
 ├─ bridge/            the ONLY module that touches the engine, tokio and processes
 │  ├─ mod.rs          runtime, ViewFeed (watch channel, RAII cancel), commands, events
-│  └─ player.rs       IINA / mpv / system default; pure argument builder + launcher
+│  ├─ player.rs       IINA / mpv / system default; pure argument builder + launcher
+│  ├─ mpv.rs          following an external mpv over its socket; progress Tracker
+│  └─ video.rs        the built-in player: libmpv session, frames and news for the UI
 ├─ screens/<name>/    model.rs (pure: apply(view), update(msg) -> Action) + view.rs (GPUI)
 │  home, search, detail, streams (the panel on a detail), addons;
-│  library (continue watching), downloads, settings
+│  library (continue watching), downloads, settings, player (built-in, decision 012)
 ├─ widgets/           buttons and pills, posters, layout, status list, notice, icon, text input
 ├─ assets.rs          bundled SVG icons and fonts (Instrument Sans, JetBrains Mono; SIL OFL)
 └─ demo.rs            synthetic views for --demo
 tests/layering.rs     dependency and security rules from the spec, checked on the sources
+crates/video/         duckly-video: libmpv loaded at run time, software frames, events;
+                      the only crate with `unsafe` (decision 012)
 ```
 
 Data flows one way: engine view → `bridge` feed → `root` → `screen.apply` → render;

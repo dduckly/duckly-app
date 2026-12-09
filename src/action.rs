@@ -4,6 +4,7 @@ use duckly::model::{StreamId, Url, VideoRef};
 use duckly::protocol::{Command, InstallPreview};
 
 use crate::navigator::Route;
+use crate::screens::player::TrackKind;
 use crate::settings::AppSettings;
 
 /// The result of a user input, returned by a screen model and executed by the root.
@@ -48,6 +49,8 @@ pub enum Action {
     SaveSettings(AppSettings),
     /// Something on the Downloads screen.
     Download(DownloadAction),
+    /// Something for the video playing in the built-in player.
+    Video(VideoAction),
     /// Open a web page in the browser (an addon's settings page, a trailer). The address
     /// may carry an addon's token: it is never logged or shown.
     OpenLink(Url),
@@ -59,6 +62,26 @@ pub enum Action {
     Explain,
     /// Send a command to the engine.
     Dispatch(Command),
+}
+
+/// What the built-in player screen asks of the playing video (decision 012).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoAction {
+    /// Pause (`true`) or play.
+    SetPause(bool),
+    /// Go to this position, in milliseconds from the start.
+    SeekTo(u64),
+    /// Volume, 0 to 100.
+    SetVolume(u8),
+    /// Mute or unmute.
+    SetMute(bool),
+    /// Play (or show) a track; `None` turns that kind off.
+    Select {
+        /// Audio or subtitles.
+        kind: TrackKind,
+        /// The player's track id.
+        id: Option<i64>,
+    },
 }
 
 /// What the Downloads screen asks for.

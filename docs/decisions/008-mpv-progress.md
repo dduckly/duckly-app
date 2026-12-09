@@ -1,6 +1,6 @@
 # 008: Following mpv for Continue watching
 
-- **Status:** accepted
+- **Status:** accepted. The built-in player (decision 012) reports through the same `Tracker`, also on Windows.
 - **Context:** The engine saves progress and serves a continue-watching list (engine decision 043), but only from `PlayerReport`s. The app hands streams to external players, so nobody reported anything.
 - **Decision:**
   - When the chosen player is mpv, the app starts it with `--input-ipc-server=<socket>`. The socket path is fresh per run (`duckly-mpv-<pid>-<n>.sock` in the temporary folder). mpv creates it and removes it on exit; the app removes it too when the connection ends.

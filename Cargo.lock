@@ -1609,8 +1609,10 @@ version = "0.1.1"
 dependencies = [
  "directories",
  "duckly",
+ "duckly-video",
  "gpui",
  "gpui_platform",
+ "image",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1727,6 +1729,10 @@ dependencies = [
  "tokio",
  "url",
 ]
+
+[[package]]
+name = "duckly-video"
+version = "0.1.0"
 
 [[package]]
 name = "dunce"

@@ -23,18 +23,22 @@ pub enum StartScreen {
 /// Which program plays a stream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlayerChoice {
-    /// IINA, then mpv, then the system player (mpv first when a stream needs headers).
+    /// Duckly's own player when libmpv is installed (decision 012); otherwise IINA, then
+    /// mpv, then the system player (mpv first when a stream needs headers).
     #[default]
     Automatic,
+    /// Duckly's own player, inside the window; an external one when libmpv is missing.
+    BuiltIn,
     /// IINA (macOS), when installed.
     Iina,
-    /// mpv, when installed; the only one whose progress is followed.
+    /// mpv, when installed; with the built-in player the only ones whose progress is
+    /// followed.
     Mpv,
     /// Whatever the system opens videos with.
     System,
 }
 
-/// Size of subtitles in mpv.
+/// Size of subtitles in the built-in player and mpv.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SubtitleSize {
     /// 80 %.
@@ -47,7 +51,7 @@ pub enum SubtitleSize {
 }
 
 impl SubtitleSize {
-    /// mpv's `--sub-scale`.
+    /// mpv's `sub-scale`.
     pub fn scale(self) -> f32 {
         match self {
             Self::Small => 0.8,
@@ -64,7 +68,7 @@ pub struct AppSettings {
     pub start_screen: StartScreen,
     /// Which program plays streams.
     pub player: PlayerChoice,
-    /// Subtitle size in mpv.
+    /// Subtitle size in the built-in player and mpv.
     pub subtitle_size: SubtitleSize,
     /// The streams panel shows the streams this build cannot play from the start.
     pub show_unsupported: bool,
@@ -91,8 +95,9 @@ const START: [(StartScreen, &str); 4] = [
     (StartScreen::Library, "library"),
     (StartScreen::Addons, "addons"),
 ];
-const PLAYER: [(PlayerChoice, &str); 4] = [
+const PLAYER: [(PlayerChoice, &str); 5] = [
     (PlayerChoice::Automatic, "automatic"),
+    (PlayerChoice::BuiltIn, "builtin"),
     (PlayerChoice::Iina, "iina"),
     (PlayerChoice::Mpv, "mpv"),
     (PlayerChoice::System, "system"),
@@ -212,6 +217,16 @@ mod tests {
         assert_eq!(settings.player, PlayerChoice::Automatic);
         assert!(!settings.ask_external);
         assert_eq!(AppSettings::from_text(""), AppSettings::default());
+    }
+
+    #[test]
+    fn the_built_in_player_is_kept() {
+        let settings = AppSettings {
+            player: PlayerChoice::BuiltIn,
+            ..AppSettings::default()
+        };
+        assert!(settings.to_text().contains("player = builtin"));
+        assert_eq!(AppSettings::from_text(&settings.to_text()), settings);
     }
 
     #[test]

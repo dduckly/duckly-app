@@ -1,0 +1,27 @@
+# Plays video through libmpv for the app's built-in player (docs/decisions/012).
+# The one crate of the app workspace that may use `unsafe`: it calls libmpv's C API. The
+# library is loaded at run time, so nothing links against mpv and the app still starts
+# (and falls back to an external player) where libmpv is missing.
+[package]
+name = "duckly-video"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

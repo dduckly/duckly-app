@@ -34,6 +34,38 @@ const FILES: &[(&str, &[u8])] = &[
         "icons/settings.svg",
         include_bytes!("../assets/icons/settings.svg"),
     ),
+    (
+        "icons/pause.svg",
+        include_bytes!("../assets/icons/pause.svg"),
+    ),
+    (
+        "icons/volume.svg",
+        include_bytes!("../assets/icons/volume.svg"),
+    ),
+    (
+        "icons/muted.svg",
+        include_bytes!("../assets/icons/muted.svg"),
+    ),
+    (
+        "icons/subtitles.svg",
+        include_bytes!("../assets/icons/subtitles.svg"),
+    ),
+    (
+        "icons/fullscreen.svg",
+        include_bytes!("../assets/icons/fullscreen.svg"),
+    ),
+    (
+        "icons/exit-fullscreen.svg",
+        include_bytes!("../assets/icons/exit-fullscreen.svg"),
+    ),
+    (
+        "icons/rewind.svg",
+        include_bytes!("../assets/icons/rewind.svg"),
+    ),
+    (
+        "icons/forward.svg",
+        include_bytes!("../assets/icons/forward.svg"),
+    ),
 ];
 
 /// The fonts of the design (`theme::SANS`, `theme::MONO`), both under the SIL Open Font

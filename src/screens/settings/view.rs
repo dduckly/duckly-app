@@ -280,6 +280,7 @@ impl SettingsScreen {
     fn player(&self, cx: &mut Context<Self>) -> Div {
         let players = [
             PlayerChoice::Automatic,
+            PlayerChoice::BuiltIn,
             PlayerChoice::Iina,
             PlayerChoice::Mpv,
             PlayerChoice::System,
@@ -287,7 +288,7 @@ impl SettingsScreen {
         let mut player = segments();
         for (index, (choice, label)) in players
             .into_iter()
-            .zip(["Automatic", "IINA", "mpv", "System"])
+            .zip(["Automatic", "Duckly", "IINA", "mpv", "System"])
             .enumerate()
         {
             player = player.child(
@@ -326,8 +327,9 @@ impl SettingsScreen {
                     .child(row(
                         "Player",
                         Some(
-                            "Automatic: IINA, then mpv, then the system player. Only mpv \
-                             reports progress for Continue watching",
+                            "Automatic: Duckly's own player when libmpv is installed, else \
+                             IINA, then mpv, then the system player. Duckly and mpv report \
+                             progress for Continue watching",
                         ),
                         player,
                     ))
@@ -350,7 +352,7 @@ impl SettingsScreen {
             )
             .child(
                 group("SUBTITLES")
-                    .child(row("Text size", Some("In mpv"), size))
+                    .child(row("Text size", Some("In Duckly and mpv"), size))
                     .child(row(
                         "Preferred language",
                         Some("Picked first from your subtitle addons"),

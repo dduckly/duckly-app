@@ -27,6 +27,7 @@ const IO: &[&str] = &[
     "std::fs",
     "reqwest",
     "crate::bridge",
+    "duckly_video",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -224,6 +225,10 @@ fn only_allowlisted_crates_are_dependencies() -> Result<()> {
         "tracing-subscriber",
         "directories",
         "thiserror",
+        // Decision 012: the built-in player (our own crate, the one place with `unsafe`)
+        // and the image type its frames are handed to GPUI in.
+        "duckly-video",
+        "image",
     ];
     let manifest = fs::read_to_string(Path::new(ROOT).join("Cargo.toml"))?;
     let mut in_dependencies = false;
@@ -284,6 +289,34 @@ fn tokio_stays_in_the_bridge() -> Result<()> {
             assert!(!line.contains("tokio"), "{name} uses tokio: {line}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn libmpv_stays_in_the_bridge() -> Result<()> {
+    // Decision 012: the video crate (libmpv, threads, `unsafe` inside) is reached only
+    // through `bridge/video.rs`.
+    for path in sources()? {
+        let name = relative(&path);
+        if name == "src/bridge/video.rs" {
+            continue;
+        }
+        for line in code(&path)? {
+            assert!(
+                !line.contains("duckly_video"),
+                "{name} uses duckly_video: {line}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn only_the_video_crate_may_use_unsafe() -> Result<()> {
+    let main = fs::read_to_string(Path::new(ROOT).join("src/main.rs"))?;
+    assert!(main.contains("#![forbid(unsafe_code)]"));
+    let manifest = fs::read_to_string(Path::new(ROOT).join("Cargo.toml"))?;
+    assert!(manifest.contains("unsafe_code = \"forbid\""));
     Ok(())
 }
 

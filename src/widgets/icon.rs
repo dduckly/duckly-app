@@ -25,6 +25,22 @@ pub enum Icon {
     Downloads,
     /// A gear.
     Settings,
+    /// Two bars.
+    Pause,
+    /// A speaker with sound waves.
+    Volume,
+    /// A speaker with a cross.
+    Muted,
+    /// A caption box.
+    Subtitles,
+    /// Four corners pointing out.
+    Fullscreen,
+    /// Four corners pointing in.
+    ExitFullscreen,
+    /// A circular arrow to the left (back 10 s).
+    Rewind,
+    /// A circular arrow to the right (forward 10 s).
+    Forward,
 }
 
 impl Icon {
@@ -37,6 +53,14 @@ impl Icon {
             Self::Close => "icons/close.svg",
             Self::Downloads => "icons/downloads.svg",
             Self::Settings => "icons/settings.svg",
+            Self::Pause => "icons/pause.svg",
+            Self::Volume => "icons/volume.svg",
+            Self::Muted => "icons/muted.svg",
+            Self::Subtitles => "icons/subtitles.svg",
+            Self::Fullscreen => "icons/fullscreen.svg",
+            Self::ExitFullscreen => "icons/exit-fullscreen.svg",
+            Self::Rewind => "icons/rewind.svg",
+            Self::Forward => "icons/forward.svg",
         }
     }
 }

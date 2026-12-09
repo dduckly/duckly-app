@@ -117,7 +117,8 @@ pub fn prefer(
 ) -> (Player, Option<String>) {
     let automatic = || choose(installed, needs_headers);
     match choice {
-        PlayerChoice::Automatic => (automatic(), None),
+        // The built-in player was not available: pick an external one as usual.
+        PlayerChoice::Automatic | PlayerChoice::BuiltIn => (automatic(), None),
         PlayerChoice::System => (Player::SystemDefault, None),
         PlayerChoice::Iina if installed.iina => (Player::Iina, None),
         PlayerChoice::Iina => (
@@ -131,6 +132,25 @@ pub fn prefer(
                 Some("mpv is not installed, so the next player was used.".to_owned()),
             ),
         },
+    }
+}
+
+/// Whether a video goes to the built-in player (decision 012): by default and when chosen
+/// in Settings, as long as libmpv is installed (`available`). When the user chose it and
+/// it cannot run, the note says why an external player was used.
+pub fn wants_builtin(
+    choice: PlayerChoice,
+    available: Result<(), String>,
+) -> (bool, Option<String>) {
+    match (choice, available) {
+        (PlayerChoice::Automatic | PlayerChoice::BuiltIn, Ok(())) => (true, None),
+        (PlayerChoice::BuiltIn, Err(reason)) => (
+            false,
+            Some(format!(
+                "Duckly's player cannot run here ({reason}), so an external player was used."
+            )),
+        ),
+        _ => (false, None),
     }
 }
 
@@ -531,6 +551,26 @@ mod tests {
         let (player, note) = prefer(&none, false, PlayerChoice::Iina);
         assert_eq!(player, Player::SystemDefault);
         assert!(note.is_some());
+    }
+
+    #[test]
+    fn the_built_in_player_is_used_when_libmpv_is_there() {
+        let missing = || Err("libmpv is not installed".to_owned());
+        assert_eq!(wants_builtin(PlayerChoice::Automatic, Ok(())), (true, None));
+        assert_eq!(wants_builtin(PlayerChoice::BuiltIn, Ok(())), (true, None));
+        // Automatic quietly falls back; an explicit choice says why.
+        assert_eq!(
+            wants_builtin(PlayerChoice::Automatic, missing()),
+            (false, None)
+        );
+        let (builtin, note) = wants_builtin(PlayerChoice::BuiltIn, missing());
+        assert!(!builtin);
+        assert!(note.is_some_and(|note| note.contains("libmpv")));
+        assert_eq!(wants_builtin(PlayerChoice::Mpv, Ok(())), (false, None));
+        assert_eq!(
+            prefer(&Installed::default(), false, PlayerChoice::BuiltIn).0,
+            Player::SystemDefault
+        );
     }
 
     #[test]

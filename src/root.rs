@@ -3,19 +3,21 @@
 //! engine views.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use duckly::Playback;
-use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, Url, VideoRef};
-use duckly::protocol::{AddonsView, Command, Event, InstallPreview, View};
+use duckly::model::{LangTag, MediaRef, Preferences, ProviderId, QueryId, StreamId, Url, VideoRef};
+use duckly::protocol::{AddonsView, Command, Event, InstallPreview, PlayHandle, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, MouseButton, NavigationDirection, Render, Stateful, Subscription, Task, Window,
-    WindowControlArea, div, prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage, Stateful,
+    Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
 };
 
 use crate::action::{Action, DownloadAction};
 use crate::bridge::player;
+use crate::bridge::video::{self, VideoFrame, VideoSession};
 use crate::bridge::{Bridge, Explainer, ViewFeed};
 use crate::demo;
 use crate::keys::{self, FocusSearch, GoBack, Refresh};
@@ -26,6 +28,7 @@ use crate::screens::detail::DetailScreen;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
+use crate::screens::player::{PlayerScreen, Retired};
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::streams::{StreamsScreen, placeholder_panel};
@@ -68,6 +71,14 @@ struct StreamsSlot {
     _subscription: Subscription,
 }
 
+/// The built-in player while it is open. Dropping it stops the video (decision 012).
+struct PlayerSlot {
+    session: VideoSession,
+    screen: Entity<PlayerScreen>,
+    _feed: Task<()>,
+    _subscription: Subscription,
+}
+
 /// The window's root view.
 pub struct Root {
     /// Root of the key dispatch: shortcuts reach the root from wherever focus is.
@@ -104,6 +115,19 @@ pub struct Root {
     app_settings: AppSettings,
     /// Titles saved in the library, from the engine's library view (decision 047).
     library_titles: Vec<MediaRef>,
+    /// The user's languages, from the engine's preferences view; the built-in player
+    /// picks audio and subtitles with them.
+    preferences: Option<Preferences>,
+    /// The built-in player, while its screen is open.
+    player: Option<PlayerSlot>,
+    /// Frames the player no longer shows; freed in the GPU's atlas at the next render.
+    retired_frames: Retired,
+    /// The player just opened: focus the root so its keys arrive (done in `render`).
+    focus_player: bool,
+    /// The player just closed: leave the full screen it may have entered.
+    leave_player: bool,
+    /// Whether the window was full screen before the player opened.
+    fullscreen_before: Option<bool>,
     _feeds: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -212,6 +236,12 @@ impl Root {
             started: demo || !automatic,
             app_settings,
             library_titles: Vec::new(),
+            preferences: None,
+            player: None,
+            retired_frames: Retired::default(),
+            focus_player: false,
+            leave_player: false,
+            fullscreen_before: None,
             home_query,
             home_feed,
             names: BTreeMap::new(),
@@ -335,6 +365,15 @@ impl Root {
             }
             Action::Explain => self.explain(cx),
             Action::Download(action) => self.download_action(action, cx),
+            Action::Video(action) => {
+                let failed = self
+                    .player
+                    .as_ref()
+                    .and_then(|slot| slot.session.control(&action).err());
+                if let Some(error) = failed {
+                    self.toast(Toast::new(Severity::Warning, error), cx);
+                }
+            }
             Action::SaveSettings(settings) => {
                 self.app_settings = settings;
                 let saved = self
@@ -530,10 +569,16 @@ impl Root {
     fn sync_screens(&mut self, cx: &mut Context<Self>) {
         match self.nav.current().clone() {
             Route::Detail(media) => self.ensure_detail(media, cx),
+            // The detail under the player stays, for Back.
+            Route::Player => {}
             _ => {
                 self.detail = None;
                 self.streams = None;
             }
+        }
+        // Leaving the player stops the video.
+        if self.nav.current() != &Route::Player && self.player.take().is_some() {
+            self.leave_player = true;
         }
         // The downloads list is polled only while it is on screen.
         if self.nav.current() == &Route::Downloads {
@@ -609,28 +654,118 @@ impl Root {
     }
 
     /// Hands a playback the engine prepares (a download, engine decision 049) to the
-    /// player from Settings, follows mpv for progress, and says where it went.
+    /// player from Settings and says where it went.
     fn play_prepared(
         &mut self,
         pending: impl std::future::Future<Output = Result<Playback, String>> + 'static,
         cx: &mut Context<Self>,
     ) {
-        let settings = self.app_settings.clone();
         cx.spawn(async move |this, cx| {
-            let started = pending
-                .await
-                .and_then(|playback| player::start(&playback, &settings));
-            let _ = this.update(cx, |root, cx| match started {
-                Ok(started) => {
-                    if let (Some(socket), Some(bridge)) = (started.progress, &root.bridge) {
-                        bridge.follow_player(socket);
-                    }
-                    root.toast(Toast::new(Severity::Info, started.text), cx);
+            let playback = pending.await;
+            let _ = this.update(cx, |root, cx| {
+                match playback.and_then(|playback| root.hand_over(&playback, cx)) {
+                    // The player screen is the answer; nothing to say.
+                    Ok(None) => {}
+                    Ok(Some(text)) => root.toast(Toast::new(Severity::Info, text), cx),
+                    Err(error) => root.toast(Toast::new(Severity::Error, error), cx),
                 }
-                Err(error) => root.toast(Toast::new(Severity::Error, error), cx),
             });
         })
         .detach();
+    }
+
+    /// Plays what the engine prepared: in the built-in player when it is chosen (or
+    /// Automatic) and libmpv is installed, otherwise in IINA, mpv or the system player,
+    /// following mpv for progress. Returns the text for the user; `None` when the player
+    /// screen opened.
+    fn hand_over(
+        &mut self,
+        playback: &Playback,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<String>, String> {
+        let (builtin, note) = player::wants_builtin(self.app_settings.player, video::available());
+        if builtin && let Playback::Play(handle) = playback {
+            self.open_video(handle, cx)?;
+            return Ok(None);
+        }
+        let started = player::start(playback, &self.app_settings)?;
+        if let (Some(socket), Some(bridge)) = (started.progress.clone(), &self.bridge) {
+            bridge.follow_player(socket);
+        }
+        Ok(Some(match note {
+            Some(note) => format!("{note} {}", started.text),
+            None => started.text,
+        }))
+    }
+
+    /// Opens the built-in player on a prepared stream, over the whole window.
+    fn open_video(&mut self, handle: &PlayHandle, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(bridge) = &self.bridge else {
+            return Err("The engine is not running.".to_owned());
+        };
+        let (audio, subtitles) = self
+            .preferences
+            .as_ref()
+            .map(|prefs| (tags(&prefs.audio_langs), tags(&prefs.subtitle_langs)))
+            .unwrap_or_default();
+        let (session, mut feed) =
+            bridge.open_video(handle, &self.app_settings, audio, subtitles)?;
+        let retired = self.retired_frames.clone();
+        let title = handle.title.clone();
+        let screen = cx.new(|cx| PlayerScreen::new(title, retired, cx));
+        let subscription = cx
+            .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
+        let pump = cx.spawn(async move |this, cx| {
+            while feed.next().await {
+                if this.update(cx, |root, cx| root.video_tick(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        // A new video replaces one that may still be playing.
+        self.player = Some(PlayerSlot {
+            session,
+            screen,
+            _feed: pump,
+            _subscription: subscription,
+        });
+        if self.nav.current() != &Route::Player {
+            self.nav.navigate(Route::Player);
+            self.sync_screens(cx);
+        }
+        self.focus_player = true;
+        cx.notify();
+        Ok(())
+    }
+
+    /// The player has news: hands it and the newest frame to the player screen.
+    fn video_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(slot) = &self.player else {
+            return;
+        };
+        let (msgs, frame) = slot.session.drain();
+        let picture = frame.and_then(frame_image);
+        slot.screen.update(cx, |screen, cx| {
+            if let Some((image, width, height)) = picture {
+                screen.show_frame(image, width, height, cx);
+            }
+            for msg in msgs {
+                screen.receive(msg, cx);
+            }
+        });
+    }
+
+    /// Keys while the player is open go to it (space, arrows, `f`, `m`, …).
+    fn player_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.nav.current() != &Route::Player {
+            return;
+        }
+        if let Some(slot) = &self.player {
+            slot.screen
+                .update(cx, |screen, cx| screen.key(event, window, cx));
+        }
     }
 
     /// Waits for a downloads command, shows its error, and asks for a fresh list at once.
@@ -763,29 +898,25 @@ impl Root {
             return;
         };
         let pending = bridge.prepare(stream, video);
-        let settings = self.app_settings.clone();
+        let ask_external = self.app_settings.ask_external;
         cx.spawn(async move |this, cx| {
             let playback = pending.await;
             // A web page instead of a video: ask first when Settings say so.
             if let Ok(Playback::External(url)) = &playback
-                && settings.ask_external
+                && ask_external
             {
                 let url = url.clone();
                 let _ = screen.update(cx, |screen, cx| screen.ask_external(url, cx));
                 return;
             }
-            let started = playback.and_then(|playback| player::start(&playback, &settings));
-            let result = started.map(|started| {
-                // mpv tells where it is; the engine saves it for Continue watching.
-                if let Some(socket) = started.progress {
-                    let _ = this.update(cx, |root, _cx| {
-                        if let Some(bridge) = &root.bridge {
-                            bridge.follow_player(socket);
-                        }
-                    });
-                }
-                started.text
-            });
+            let result = match playback {
+                Ok(playback) => this
+                    .update(cx, |root, cx| root.hand_over(&playback, cx))
+                    .unwrap_or_else(|_| Err("The window is closed.".to_owned())),
+                Err(error) => Err(error),
+            };
+            // The built-in player says nothing here: its screen is open.
+            let result = result.map(|text| text.unwrap_or_else(|| "Playing in Duckly.".to_owned()));
             let _ = screen.update(cx, |screen, cx| screen.played(result, cx));
         })
         .detach();
@@ -814,7 +945,7 @@ impl Root {
                 self.ensure_downloads_feed(cx);
                 return;
             }
-            Route::Addons | Route::Library | Route::Settings => return,
+            Route::Addons | Route::Library | Route::Settings | Route::Player => return,
             Route::Detail(_) => {
                 self.detail = None;
                 self.streams = None;
@@ -1003,6 +1134,10 @@ impl Root {
             Route::Addons => screen(&self.addons),
             Route::Settings => screen(&self.settings),
             Route::Downloads => screen(&self.downloads),
+            Route::Player => match &self.player {
+                Some(slot) => screen(&slot.screen),
+                None => div().into_any_element(),
+            },
             Route::Detail(_) => {
                 let Some(slot) = &self.detail else {
                     return div().into_any_element();
@@ -1067,6 +1202,25 @@ fn logo() -> Div {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Frames the player no longer shows leave the GPU's atlas.
+        let retired: Vec<Arc<RenderImage>> = self.retired_frames.borrow_mut().drain(..).collect();
+        for image in retired {
+            // An image that was never drawn is not in the atlas; nothing to free.
+            let _ = window.drop_image(image);
+        }
+        if self.focus_player {
+            self.focus_player = false;
+            self.fullscreen_before.get_or_insert(window.is_fullscreen());
+            // The player's keys arrive through the root's key handler.
+            self.focus.focus(window, cx);
+        }
+        if self.leave_player {
+            self.leave_player = false;
+            if self.fullscreen_before.take() == Some(false) && window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        }
+        let playing = self.nav.current() == &Route::Player;
         let banner = self.engine_error.as_ref().map(|error| {
             div().px_12().pt_4().child(notice(
                 format!("The engine is not running: {error}"),
@@ -1074,7 +1228,8 @@ impl Render for Root {
             ))
         });
         let toasts = self.toast_stack(cx);
-        let top_bar = self.top_bar(window, cx);
+        // The player has the whole window.
+        let top_bar = (!playing).then(|| self.top_bar(window, cx));
         let content = self.content(cx);
         div()
             .track_focus(&self.focus)
@@ -1082,7 +1237,15 @@ impl Render for Root {
                 this.go(Route::Search, cx);
                 this.focus_search(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &GoBack, _window, cx| this.back(cx)))
+            // Esc leaves full screen first when the player is open.
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                if this.nav.current() == &Route::Player && window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                } else {
+                    this.back(cx);
+                }
+            }))
+            .on_key_down(cx.listener(Self::player_key))
             .on_action(cx.listener(|this, _: &Refresh, _window, cx| this.reload(cx)))
             // The mouse's side "back" button.
             .on_mouse_down(
@@ -1097,11 +1260,25 @@ impl Render for Root {
             .font_family(theme::SANS)
             .text_color(theme::text())
             .text_size(px(14.))
-            .child(top_bar)
-            .children(banner)
+            .children(top_bar)
+            .children(banner.filter(|_| !playing))
             .child(div().flex().flex_col().flex_1().min_h_0().child(content))
             .child(toasts)
     }
+}
+
+/// Language tags as the built-in player takes them.
+fn tags(langs: &[LangTag]) -> Vec<String> {
+    langs.iter().map(|tag| tag.as_str().to_owned()).collect()
+}
+
+/// A frame from the built-in player as an image GPUI can draw (the bytes are already in
+/// GPUI's order, blue-green-red-alpha), with its size.
+fn frame_image(frame: VideoFrame) -> Option<(Arc<RenderImage>, u32, u32)> {
+    let (width, height) = (frame.width, frame.height);
+    let buffer = image::RgbaImage::from_raw(width, height, frame.bgra)?;
+    let image = RenderImage::new(vec![image::Frame::new(buffer)]);
+    Some((Arc::new(image), width, height))
 }
 
 /// A screen entity as an element of the root.
@@ -1175,6 +1352,7 @@ fn apply_library(root: &mut Root, view: &View, cx: &mut Context<Root>) {
 fn apply_preferences(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let View::Preferences(prefs) = view {
         let prefs = prefs.clone();
+        root.preferences = Some(prefs.clone());
         root.settings
             .update(cx, |screen, cx| screen.preferences_arrived(prefs, cx));
     }

@@ -1,6 +1,6 @@
 # 004: Which player gets a stream
 
-- **Status:** accepted
+- **Status:** accepted. Since decision 012 the built-in player comes first when libmpv is installed; this order applies to the external players.
 - **Context:** Spec section 7 and decision D5: IINA, then mpv, then the system default; never a shell; only http/https; warn instead of dropping request headers silently.
 - **Decision:**
   1. Order IINA → mpv → system default, as D5 says, **except** when the stream asks for request headers and mpv is installed: then mpv goes first, because it is the only one of the three that can send them (`--http-header-fields-append=Name: value`, one argument per header, then `--`, then the URL). Otherwise the chosen player gets the URL and the screen shows a warning that the headers could not be sent.

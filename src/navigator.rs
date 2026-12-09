@@ -19,12 +19,15 @@ pub enum Route {
     Settings,
     /// Details of one title, with the streams of the chosen video beside them.
     Detail(MediaRef),
+    /// The built-in player, over the whole window (decision 012). Back returns to where
+    /// the video was started.
+    Player,
 }
 
 impl Route {
     /// Root routes are the top bar entries and search. Going to one clears the history.
     pub fn is_root(&self) -> bool {
-        !matches!(self, Self::Detail(_))
+        !matches!(self, Self::Detail(_) | Self::Player)
     }
 
     /// Short name, as the top bar writes it.
@@ -37,6 +40,7 @@ impl Route {
             Self::Downloads => "Downloads",
             Self::Settings => "Settings",
             Self::Detail(_) => "Details",
+            Self::Player => "Player",
         }
     }
 }
@@ -149,6 +153,17 @@ mod tests {
         assert_eq!(nav.current().title(), "Settings");
         assert!(Route::Library.is_root() && Route::Settings.is_root());
         assert!(!detail("a").is_root());
+    }
+
+    #[test]
+    fn the_player_is_pushed_and_back_returns_to_the_detail() {
+        let mut nav = Navigator::new(Route::Home);
+        nav.navigate(detail("a"));
+        nav.navigate(Route::Player);
+        assert!(!Route::Player.is_root());
+        assert_eq!(nav.active_root(), &Route::Home);
+        assert!(nav.back());
+        assert_eq!(nav.current(), &detail("a"));
     }
 
     #[test]

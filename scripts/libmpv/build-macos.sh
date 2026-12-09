@@ -22,6 +22,10 @@ export PKG_CONFIG_PATH=$PKG_CONFIG_LIBDIR
 export CFLAGS="-mmacosx-version-min=$MACOS_MIN -I$PREFIX/include"
 export CXXFLAGS=$CFLAGS
 export LDFLAGS="-mmacosx-version-min=$MACOS_MIN -L$PREFIX/lib"
+# Homebrew installs GNU libtoolize as glibtoolize (macOS has its own libtool).
+if command -v glibtoolize >/dev/null 2>&1; then
+  export LIBTOOLIZE=glibtoolize
+fi
 
 fetch dav1d "$DAV1D_REPO" "$DAV1D_TAG"
 fetch freetype "$FREETYPE_REPO" "$FREETYPE_TAG"

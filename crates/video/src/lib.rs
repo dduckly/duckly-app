@@ -160,15 +160,27 @@ mod tests {
                 let _ = tx.send(end);
             }
         });
-        // Nothing listens on port 9, so the file fails to open quickly.
-        let player = Player::open(
-            "http://127.0.0.1:9/missing.mp4",
-            &Options::default(),
-            listener,
-        )
-        .expect("mpv starts with its software renderer");
+        // A tiny local server that answers every request with 404, so the file fails to
+        // open at once on every system. (A closed port is not quick everywhere: Windows
+        // retries the connection for many seconds.)
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let port = server.local_addr().expect("its address").port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for stream in server.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut request = [0_u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/missing.mp4");
+        let player = Player::open(&url, &Options::default(), listener)
+            .expect("mpv starts with its software renderer");
         let end = rx
-            .recv_timeout(Duration::from_secs(30))
+            .recv_timeout(Duration::from_secs(60))
             .expect("mpv reports the end");
         assert!(matches!(end, End::Failed(_)), "{end:?}");
         drop(player);

@@ -755,8 +755,9 @@ fn render_opengl(
         h: c_int::try_from(height).ok()?,
         internal_format: crate::gl::Target::internal_format(),
     };
-    // Drawn upside down, so OpenGL's bottom-up rows read back top-down.
-    let mut flip: c_int = 1;
+    // Not flipped: mpv draws into a framebuffer with its first row at the top of the
+    // picture, and that row is also the first that glReadPixels returns.
+    let mut flip: c_int = 0;
     let mut params = [
         MpvRenderParam {
             kind: ffi::RENDER_PARAM_OPENGL_FBO,

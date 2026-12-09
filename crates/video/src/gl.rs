@@ -233,7 +233,7 @@ impl Target {
     }
 
     /// Reads the drawn frame: blue, green, red, alpha per pixel, rows from the top (mpv
-    /// draws it flipped, so OpenGL's bottom-up rows come out top-down).
+    /// draws into a framebuffer row 0 first, unflipped, so the rows come out top-down).
     pub fn read(&self) -> Option<Vec<u8>> {
         let (width, height) = self.size;
         let w = c_int::try_from(width).ok()?;

@@ -63,6 +63,9 @@ pub struct ImageCache<K, T> {
     slots: HashMap<K, Slot<T>>,
     order: VecDeque<K>,
     capacity: usize,
+    /// Images dropped to stay under capacity, until `take_evicted`: the caller frees
+    /// what it keeps for them elsewhere (GPUI's decoded copy).
+    evicted: Vec<T>,
 }
 
 impl<K: Clone + Eq + Hash, T: Clone> ImageCache<K, T> {
@@ -72,7 +75,13 @@ impl<K: Clone + Eq + Hash, T: Clone> ImageCache<K, T> {
             slots: HashMap::new(),
             order: VecDeque::new(),
             capacity,
+            evicted: Vec::new(),
         }
+    }
+
+    /// The images dropped since the last call.
+    pub fn take_evicted(&mut self) -> Vec<T> {
+        std::mem::take(&mut self.evicted)
     }
 
     /// The image, if it has arrived.
@@ -122,8 +131,8 @@ impl<K: Clone + Eq + Hash, T: Clone> ImageCache<K, T> {
             if matches!(self.slots.get(&key), Some(Slot::Loading)) {
                 self.order.push_back(key);
                 checked += 1;
-            } else {
-                self.slots.remove(&key);
+            } else if let Some(Slot::Ready(image)) = self.slots.remove(&key) {
+                self.evicted.push(image);
             }
         }
     }
@@ -174,5 +183,8 @@ mod tests {
         assert_eq!(cache.get(&2), None);
         assert_eq!(cache.get(&3), Some(3));
         assert!(cache.arrived(&1, Some(1)));
+        // The dropped image is handed back once, so its decoded copy can be freed.
+        assert_eq!(cache.take_evicted(), vec![2]);
+        assert!(cache.take_evicted().is_empty());
     }
 }

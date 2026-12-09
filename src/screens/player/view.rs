@@ -91,10 +91,15 @@ impl PlayerScreen {
             width: width as f32,
             height: height as f32,
         };
-        if let Some(old) = self.picture.replace(picture) {
-            self.retired.borrow_mut().push(old.image);
+        match self.picture.replace(picture) {
+            Some(old) => self.retired.borrow_mut().push(old.image),
+            // The first frame: the controls may hide from now on, so their timer starts
+            // again (it may have run out while the stream was still opening).
+            None => {
+                self.model.update(Msg::FirstFrame);
+                self.poke(cx);
+            }
         }
-        self.model.update(Msg::FirstFrame);
         cx.notify();
     }
 

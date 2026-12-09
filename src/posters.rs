@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use duckly::model::Url;
-use gpui::{Context, EventEmitter, Image, ImageFormat};
+use gpui::{Context, EventEmitter, Image, ImageFormat, ImageSource};
 
 use crate::image_cache::{ImageCache, ImageKind, sniff};
 
@@ -41,6 +41,11 @@ impl Posters {
     /// are reported as `Wanted`; nothing is redrawn until images arrive.
     pub fn want(&mut self, urls: Vec<Url>, cx: &mut Context<Self>) {
         let new = self.cache.want(urls);
+        // GPUI keeps a decoded copy of every image it drew; posters that left our cache
+        // leave GPUI's too, or a long session would keep every poster ever seen.
+        for image in self.cache.take_evicted() {
+            ImageSource::from(image).remove_asset(cx);
+        }
         if !new.is_empty() {
             cx.emit(Wanted(new));
         }

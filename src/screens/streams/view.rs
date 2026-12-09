@@ -26,7 +26,6 @@ use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
-use crate::widgets::notice::notice;
 use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 
@@ -434,9 +433,7 @@ impl StreamsScreen {
         match entry {
             Entry::Top => {
                 let mut top = line.flex().flex_col().gap_2p5().pt(px(6.));
-                top = top
-                    .children(play_status(self.model.play(), cx))
-                    .children(why_panel(
+                top = top.children(why_panel(
                         self.model.why(),
                         "WHY THESE STREAMS",
                         Msg::CloseWhy,
@@ -969,52 +966,6 @@ fn stream_row(id: impl Into<gpui::ElementId>, row: &StreamRow, selected: bool) -
                         .child(extra)
                 })),
         )
-}
-
-fn play_status(play: &Play, cx: &mut Context<StreamsScreen>) -> Option<Div> {
-    match play {
-        Play::Idle | Play::Preparing(_) => None,
-        Play::Ask(_) => Some(
-            div()
-                .mt_3p5()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_4()
-                .rounded(px(10.))
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::border_card())
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .child("This stream is a web page, not a video. Open it in your browser?"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            button("external-open", "Open in browser", Kind::Primary).on_click(
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.send(Msg::OpenExternal, cx)
-                                }),
-                            ),
-                        )
-                        .child(button("external-cancel", "Cancel", Kind::Ghost).on_click(
-                            cx.listener(|this, _event, _window, cx| {
-                                this.send(Msg::CancelExternal, cx)
-                            }),
-                        )),
-                ),
-        ),
-        Play::Started(text) => Some(div().pt_3p5().child(notice(text.clone(), theme::ok()))),
-        Play::Failed(text) => Some(
-            div()
-                .pt_3p5()
-                .child(notice(format!("Could not play: {text}"), theme::danger())),
-        ),
-    }
 }
 
 /// One subtitle file under its language: a radio, the addon and where it came from.

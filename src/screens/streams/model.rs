@@ -371,14 +371,8 @@ pub enum Play {
     /// Nothing asked.
     #[default]
     Idle,
-    /// The engine prepares this stream.
+    /// The engine prepares this stream. How it ended is told in a toast.
     Preparing(StreamId),
-    /// The stream is a web page; the user is asked before it opens in the browser.
-    Ask(Url),
-    /// Handed to a player or the browser; the text says where and warns if needed.
-    Started(String),
-    /// It could not be played.
-    Failed(String),
 }
 
 /// Streams of one addon, as the panel groups them.
@@ -426,12 +420,8 @@ pub enum Msg {
     Played(Result<String, String>),
     /// "Try again" once every addon has answered.
     Retry,
-    /// The prepared stream is a web page and Settings say to ask first.
+    /// The prepared stream is a web page and Settings say to ask first (in a toast).
     External(Url),
-    /// "Open in browser" in that question.
-    OpenExternal,
-    /// "Cancel" in that question.
-    CancelExternal,
     /// A quality pill was clicked; `None` is "All".
     Filter(Option<String>),
     /// A tab was clicked.
@@ -707,35 +697,30 @@ impl StreamsModel {
             }
             Msg::Subtitles(msg) => self.subtitles.update(msg),
             Msg::External(url) => {
-                if matches!(self.play, Play::Preparing(_)) {
-                    self.play = Play::Ask(url);
+                if !matches!(self.play, Play::Preparing(_)) {
+                    return Action::None;
                 }
-                Action::None
-            }
-            Msg::OpenExternal => match std::mem::take(&mut self.play) {
-                Play::Ask(url) => {
-                    self.play = Play::Started("Opened in your browser.".to_owned());
-                    Action::OpenLink(url)
+                self.play = Play::Idle;
+                Action::Confirm {
+                    text: "This stream is a web page, not a video. Open it in your browser?"
+                        .to_owned(),
+                    yes: "Open in browser".to_owned(),
+                    danger: false,
+                    then: Box::new(Action::OpenLink(url)),
                 }
-                other => {
-                    self.play = other;
-                    Action::None
-                }
-            },
-            Msg::CancelExternal => {
-                if matches!(self.play, Play::Ask(_)) {
-                    self.play = Play::Idle;
-                }
-                Action::None
             }
             Msg::Played(result) => {
-                if matches!(self.play, Play::Preparing(_)) {
-                    self.play = match result {
-                        Ok(text) => Play::Started(text),
-                        Err(text) => Play::Failed(text),
-                    };
+                if !matches!(self.play, Play::Preparing(_)) {
+                    return Action::None;
                 }
-                Action::None
+                self.play = Play::Idle;
+                match result {
+                    Ok(text) => Action::Notify { error: false, text },
+                    Err(text) => Action::Notify {
+                        error: true,
+                        text: format!("Could not play: {text}"),
+                    },
+                }
             }
         }
     }
@@ -1148,8 +1133,14 @@ mod tests {
             }
         );
         assert_eq!(model.update(Msg::Play(0)), Action::None);
-        model.update(Msg::Played(Ok("Opened in mpv.".to_owned())));
-        assert_eq!(model.play(), &Play::Started("Opened in mpv.".to_owned()));
+        assert_eq!(
+            model.update(Msg::Played(Ok("Opened in mpv.".to_owned()))),
+            Action::Notify {
+                error: false,
+                text: "Opened in mpv.".to_owned(),
+            }
+        );
+        assert_eq!(model.play(), &Play::Idle);
         assert_eq!(model.update(Msg::Play(9)), Action::None);
     }
 
@@ -1296,18 +1287,15 @@ mod tests {
         let mut model = model_with(&view(vec![ranked("a", None)], Vec::new(), true));
         model.update(Msg::Play(0));
         let page = Url::parse("https://page.invalid/watch").unwrap();
-        model.update(Msg::External(page.clone()));
-        assert_eq!(model.play(), &Play::Ask(page.clone()));
-        assert_eq!(
-            model.update(Msg::OpenExternal),
-            Action::OpenLink(page.clone())
-        );
-        assert!(matches!(model.play(), Play::Started(_)));
-        assert_eq!(model.update(Msg::OpenExternal), Action::None);
-        model.update(Msg::Play(0));
-        model.update(Msg::External(page));
-        model.update(Msg::CancelExternal);
+        let Action::Confirm { then, danger, .. } = model.update(Msg::External(page.clone()))
+        else {
+            panic!("a web page should ask first");
+        };
+        assert!(!danger);
+        assert_eq!(*then, Action::OpenLink(page.clone()));
         assert_eq!(model.play(), &Play::Idle);
+        // Nothing is asked when nothing was being prepared.
+        assert_eq!(model.update(Msg::External(page)), Action::None);
     }
 
     #[test]

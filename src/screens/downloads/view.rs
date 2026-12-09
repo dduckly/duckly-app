@@ -15,7 +15,6 @@ use crate::posters::Posters;
 use crate::widgets::poster;
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::layout::heading;
 use crate::widgets::notice::notice;
@@ -243,13 +242,11 @@ impl Render for DownloadsScreen {
         if self.model.rows().is_empty() {
             return page.child(empty());
         }
-        let removing = self.model.removing().map(str::to_owned);
         let mut list = div().flex().flex_col().gap_3();
         let rows = self.model.rows().to_vec();
         for (index, row) in rows.iter().enumerate() {
-            let asking = removing.as_deref() == Some(row.id.as_str());
             let image = self.poster(row, cx);
-            list = list.child(download_row(index, row, asking, image, cx));
+            list = list.child(download_row(index, row, image, cx));
         }
         page.child(list).child(
             div()
@@ -330,7 +327,6 @@ fn small_switch(on: bool) -> Div {
 fn download_row(
     index: usize,
     row: &DownloadRow,
-    asking: bool,
     image: Option<Arc<Image>>,
     cx: &mut Context<DownloadsScreen>,
 ) -> Div {
@@ -361,28 +357,7 @@ fn download_row(
                     theme::accent()
                 }),
         );
-    let actions: Div = if asking {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme::danger())
-                    .child("Delete the files?"),
-            )
-            .child(
-                button(("keep-files", index), "Keep them", Kind::Ghost).on_click(
-                    cx.listener(|this, _event, _window, cx| this.send(Msg::CancelRemove, cx)),
-                ),
-            )
-            .child(
-                button(("delete-yes", index), "Delete", Kind::Primary).on_click(
-                    cx.listener(|this, _event, _window, cx| this.send(Msg::ConfirmRemove, cx)),
-                ),
-            )
-    } else {
+    let actions: Div = {
         let pause_label = if row.paused { "Continue" } else { "Pause" };
         div()
             .flex()

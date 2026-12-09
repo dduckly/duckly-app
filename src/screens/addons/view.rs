@@ -166,8 +166,7 @@ impl AddonsScreen {
             .px_12()
             .pt_10()
             .pb_12()
-            .child(self.header(cx))
-            .children(self.install_status());
+            .child(self.header(cx));
         if !self.model.is_loaded() {
             page = page.child(skeleton::cards("addons-sk", 3));
         } else if self.model.is_empty() {
@@ -206,7 +205,6 @@ impl AddonsScreen {
     ) -> Stateful<Div> {
         let logo = self.logo(row, cx);
         self.want_logos(row.logo.iter().cloned().collect(), cx);
-        let removing = self.model.removing() == Some(&row.id);
         let last = index + 1 == self.model.rows().len();
         let position = format!("{} of {}", index + 1, self.model.rows().len());
         div()
@@ -225,7 +223,7 @@ impl AddonsScreen {
                     .flex()
                     .child(link("addon-back", "← Addons").on_click(Self::on(Msg::Close, cx))),
             )
-            .child(detail_hero(index, row, logo, removing, cx))
+            .child(detail_hero(index, row, logo, cx))
             .child(
                 div()
                     .flex()
@@ -293,14 +291,6 @@ impl AddonsScreen {
             )
     }
 
-    /// The result of the last install.
-    fn install_status(&self) -> Option<Div> {
-        match self.model.install() {
-            Install::Failed(message) => Some(notice(message.clone(), theme::danger())),
-            Install::Installed(name) => Some(notice(format!("{name} is installed."), theme::ok())),
-            _ => None,
-        }
-    }
 
     /// The design's 30 px pills, each with a mono count.
     fn filters(&self, cx: &mut Context<Self>) -> Div {
@@ -600,7 +590,6 @@ fn detail_hero(
     index: usize,
     row: &AddonRow,
     logo: Option<Arc<Image>>,
-    removing: bool,
     cx: &mut Context<AddonsScreen>,
 ) -> Div {
     let (color, health) = health_text(row);
@@ -620,27 +609,7 @@ fn detail_hero(
                 .on_click(AddonsScreen::on(Msg::Configure(index), cx)),
         ),
     };
-    let actions: Div = if removing {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(theme::danger())
-                    .pr_2()
-                    .child(format!("Remove {}?", row.name)),
-            )
-            .child(
-                button(("keep", index), "Keep", Kind::Ghost)
-                    .on_click(AddonsScreen::on(Msg::CancelRemove, cx)),
-            )
-            .child(
-                danger_button(("remove-yes", index), "Remove")
-                    .on_click(AddonsScreen::on(Msg::ConfirmRemove, cx)),
-            )
-    } else {
+    let actions: Div = {
         div()
             .flex()
             .items_center()
@@ -926,22 +895,6 @@ fn check_row(id: impl Into<ElementId>, checked: bool, label: &'static str) -> St
                         .child(div().size(px(6.)).rounded_full().bg(theme::ink()))
                 }),
         )
-        .child(label)
-}
-
-fn danger_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .h(px(36.))
-        .px_4()
-        .rounded_full()
-        .bg(theme::danger())
-        .text_color(theme::bg())
-        .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
         .child(label)
 }
 

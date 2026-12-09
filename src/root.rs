@@ -382,6 +382,24 @@ impl Root {
                 }
             }
             Action::Download(action) => self.download_action(action, cx),
+            Action::Notify { error, text } => {
+                let severity = if error {
+                    Severity::Error
+                } else {
+                    Severity::Info
+                };
+                self.toast(Toast::new(severity, text), cx);
+            }
+            Action::Confirm {
+                text,
+                yes,
+                danger,
+                then,
+            } => {
+                // A question stays until it is answered.
+                self.toasts.push(Toast::ask(text, yes, danger, *then));
+                cx.notify();
+            }
             Action::Video(action) => {
                 let failed = self
                     .player
@@ -535,29 +553,104 @@ impl Root {
                 Severity::Warning => theme::warn(),
                 Severity::Error => theme::danger(),
             };
+            // A question: Cancel and its button, which does what was asked.
+            let buttons = toast.question.clone().map(|question| {
+                let then = question.then.clone();
+                let yes = div()
+                    .id(("toast-yes", key))
+                    .flex()
+                    .items_center()
+                    .h(px(30.))
+                    .px_3p5()
+                    .rounded(px(15.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .map(|button| {
+                        if question.danger {
+                            button
+                                .bg(theme::danger())
+                                .text_color(theme::text())
+                                .hover(|style| style.opacity(0.9))
+                        } else {
+                            button
+                                .bg(theme::accent())
+                                .text_color(theme::ink())
+                                .hover(|style| style.bg(theme::accent_hi()))
+                        }
+                    })
+                    .child(question.yes.clone())
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.toasts.dismiss(id);
+                        this.handle(then.clone(), cx);
+                        cx.notify();
+                    }));
+                let cancel = div()
+                    .id(("toast-no", key))
+                    .flex()
+                    .items_center()
+                    .h(px(30.))
+                    .px_3p5()
+                    .rounded(px(15.))
+                    .border_1()
+                    .border_color(theme::white(0.14))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::white(0.08)))
+                    .child("Cancel")
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        if this.toasts.dismiss(id) {
+                            cx.notify();
+                        }
+                    }));
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_1()
+                    .child(cancel)
+                    .child(yes)
+            });
+            let asks = buttons.is_some();
             stack = stack.child(
                 div()
                     .id(("toast", key))
                     .flex()
-                    .items_start()
-                    .gap_3()
-                    .p_3()
-                    .rounded(px(12.))
-                    .bg(theme::surface_hi())
+                    .flex_col()
+                    .gap_2p5()
+                    .p_3p5()
+                    .rounded(px(14.))
+                    .bg(theme::bg_alpha(0.92))
                     .border_1()
-                    .border_color(theme::border())
-                    .cursor_pointer()
+                    .border_color(theme::white(0.1))
+                    .shadow_lg()
+                    .when(!asks, |toast| toast.cursor_pointer())
                     .child(
                         div()
-                            .w(px(4.))
-                            .h(px(18.))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(color),
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(4.))
+                                    .h(px(18.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(color),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
+                                    .child(toast.text.clone()),
+                            ),
                     )
-                    .child(div().flex_1().text_size(px(13.)).child(toast.text.clone()))
+                    .children(buttons)
+                    // A notice goes when clicked; a question only through its buttons.
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        if this.toasts.dismiss(id) {
+                        if !asks && this.toasts.dismiss(id) {
                             cx.notify();
                         }
                     }))

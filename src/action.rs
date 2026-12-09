@@ -68,6 +68,24 @@ pub enum Action {
     ReloadSubtitles,
     /// Send a command to the engine.
     Dispatch(Command),
+    /// Tell the user something, in a toast in the corner.
+    Notify {
+        /// It is a failure (drawn in red).
+        error: bool,
+        /// What it says.
+        text: String,
+    },
+    /// Ask before doing something, in a toast with Cancel and a button that does it.
+    Confirm {
+        /// The question.
+        text: String,
+        /// The button that does it: `Delete`, `Open in browser`.
+        yes: String,
+        /// It destroys something (the button is red).
+        danger: bool,
+        /// What the button does.
+        then: Box<Action>,
+    },
 }
 
 /// A subtitle file the user picked in the streams panel.

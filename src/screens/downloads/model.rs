@@ -59,12 +59,8 @@ pub enum Msg {
     ResumeAll,
     /// "Play" of a row.
     Play(usize),
-    /// "Delete" of a row: asks first.
+    /// "Delete" of a row: asks first, in a toast.
     AskRemove(usize),
-    /// "Keep it" in the question.
-    CancelRemove,
-    /// "Delete" in the question.
-    ConfirmRemove,
     /// "Show in Finder".
     OpenFolder,
 }
@@ -76,8 +72,6 @@ pub struct DownloadsModel {
     rows: Vec<DownloadRow>,
     /// `2 kept · 5.3 GiB on disk`.
     summary: String,
-    /// The download whose deletion is asked about.
-    removing: Option<String>,
 }
 
 impl DownloadsModel {
@@ -89,11 +83,6 @@ impl DownloadsModel {
     /// True once the engine has answered.
     pub fn is_loaded(&self) -> bool {
         self.loaded
-    }
-
-    /// The download whose deletion is asked about.
-    pub fn removing(&self) -> Option<&str> {
-        self.removing.as_deref()
     }
 
     /// Kept files and the space everything takes: `2 kept · 5.3 GiB on disk`.
@@ -122,13 +111,6 @@ impl DownloadsModel {
                     .iter()
                     .fold(0_u64, |sum, item| sum.saturating_add(item.downloaded));
                 self.summary = format!("{kept} kept · {} on disk", human_bytes(disk));
-                let gone = self
-                    .removing
-                    .as_ref()
-                    .is_some_and(|id| !self.rows.iter().any(|row| &row.id == id));
-                if gone {
-                    self.removing = None;
-                }
                 Action::None
             }
             Msg::ToggleKeep(index) => self.rows.get(index).map_or(Action::None, |row| {
@@ -152,16 +134,13 @@ impl DownloadsModel {
                     video: row.video.clone(),
                 })
             }),
-            Msg::AskRemove(index) => {
-                self.removing = self.rows.get(index).map(|row| row.id.clone());
-                Action::None
-            }
-            Msg::CancelRemove => {
-                self.removing = None;
-                Action::None
-            }
-            Msg::ConfirmRemove => self.removing.take().map_or(Action::None, |id| {
-                Action::Download(DownloadAction::Remove(id))
+            Msg::AskRemove(index) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Confirm {
+                    text: format!("Delete the files of {}?", row.title),
+                    yes: "Delete".to_owned(),
+                    danger: true,
+                    then: Box::new(Action::Download(DownloadAction::Remove(row.id.clone()))),
+                }
             }),
             Msg::OpenFolder => Action::Download(DownloadAction::OpenFolder),
         }
@@ -416,20 +395,17 @@ mod tests {
     }
 
     #[test]
-    fn delete_asks_first_and_forgets_a_download_that_is_gone() {
+    fn delete_asks_first() {
         let mut model = loaded(vec![item("a", 10, false)]);
-        assert_eq!(model.update(Msg::AskRemove(0)), Action::None);
-        assert_eq!(model.removing(), Some("a"));
-        assert_eq!(model.update(Msg::CancelRemove), Action::None);
-        assert_eq!(model.update(Msg::ConfirmRemove), Action::None);
-        model.update(Msg::AskRemove(0));
+        let Action::Confirm { yes, danger, then, .. } = model.update(Msg::AskRemove(0)) else {
+            panic!("Delete should ask first");
+        };
+        assert_eq!((yes.as_str(), danger), ("Delete", true));
         assert_eq!(
-            model.update(Msg::ConfirmRemove),
+            *then,
             Action::Download(DownloadAction::Remove("a".to_owned()))
         );
-        model.update(Msg::AskRemove(0));
-        model.update(Msg::Loaded(Vec::new()));
-        assert_eq!(model.removing(), None);
+        assert_eq!(model.update(Msg::AskRemove(7)), Action::None);
     }
 
     #[test]

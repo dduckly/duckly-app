@@ -183,12 +183,8 @@ pub enum Install {
     Fetching,
     /// The user decides.
     Preview(Box<InstallPreview>),
-    /// Confirmed; the engine installs it.
+    /// Confirmed; the engine installs it. How it ended is told in a toast.
     Installing(Box<InstallPreview>),
-    /// Something went wrong; the text is shown under the field.
-    Failed(String),
-    /// Installed; carries the addon name.
-    Installed(String),
 }
 
 /// Which addons the grid shows.
@@ -258,12 +254,8 @@ pub enum Msg {
     Installed(Result<(), String>),
     /// On/Off of a row.
     ToggleEnabled(usize),
-    /// Remove of a row was clicked: ask first.
+    /// Remove of a row was clicked: ask first, in a toast.
     AskRemove(usize),
-    /// The user confirmed the removal.
-    ConfirmRemove,
-    /// The user kept the addon.
-    CancelRemove,
     /// A card was clicked: open that addon's page.
     Open(usize),
     /// Back to the grid ("← Addons", Esc).
@@ -293,7 +285,6 @@ pub struct AddonsModel {
     url: String,
     local: bool,
     install: Install,
-    removing: Option<ProviderId>,
     expanded: Option<ProviderId>,
     /// Engine hints that several enabled addons serve the same streams.
     overlap: Vec<String>,
@@ -309,7 +300,6 @@ impl AddonsModel {
         self.loaded = true;
         let before = (
             self.rows.clone(),
-            self.removing.clone(),
             self.expanded.clone(),
             self.overlap.clone(),
         );
@@ -362,9 +352,6 @@ impl AddonsModel {
             })
             .collect();
         let still_there = |id: &ProviderId| self.rows.iter().any(|row| &row.id == id);
-        if !self.removing.as_ref().is_some_and(still_there) {
-            self.removing = None;
-        }
         if !self.expanded.as_ref().is_some_and(still_there) {
             self.expanded = None;
         }
@@ -375,9 +362,8 @@ impl AddonsModel {
             .collect();
         first
             || before.0 != self.rows
-            || before.1 != self.removing
-            || before.2 != self.expanded
-            || before.3 != self.overlap
+            || before.1 != self.expanded
+            || before.2 != self.overlap
     }
 
     /// Installed addons in priority order.
@@ -424,11 +410,6 @@ impl AddonsModel {
         &self.install
     }
 
-    /// The addon waiting for "really remove?".
-    pub fn removing(&self) -> Option<&ProviderId> {
-        self.removing.as_ref()
-    }
-
     /// "These addons serve the same streams" hints, ready to show.
     pub fn overlap(&self) -> &[String] {
         &self.overlap
@@ -455,9 +436,6 @@ impl AddonsModel {
         match msg {
             Msg::UrlChanged(text) => {
                 self.url = text;
-                if matches!(self.install, Install::Failed(_) | Install::Installed(_)) {
-                    self.install = Install::Idle;
-                }
                 Action::None
             }
             Msg::ToggleLocal => {
@@ -468,13 +446,22 @@ impl AddonsModel {
             }
             Msg::Submit => self.submit(),
             Msg::PreviewArrived(result) => {
-                if self.install == Install::Fetching {
-                    self.install = match result {
-                        Ok(preview) => Install::Preview(Box::new(preview)),
-                        Err(message) => Install::Failed(message),
-                    };
+                if self.install != Install::Fetching {
+                    return Action::None;
                 }
-                Action::None
+                match result {
+                    Ok(preview) => {
+                        self.install = Install::Preview(Box::new(preview));
+                        Action::None
+                    }
+                    Err(message) => {
+                        self.install = Install::Idle;
+                        Action::Notify {
+                            error: true,
+                            text: message,
+                        }
+                    }
+                }
             }
             Msg::Confirm => match &self.install {
                 Install::Preview(preview) if preview.errors.is_empty() => {
@@ -491,41 +478,42 @@ impl AddonsModel {
                 Action::None
             }
             Msg::Installed(result) => {
-                if let Install::Installing(preview) = &self.install {
-                    self.install = match result {
-                        Ok(()) => {
-                            self.url.clear();
-                            Install::Installed(preview.name.clone())
+                let Install::Installing(preview) = std::mem::take(&mut self.install) else {
+                    return Action::None;
+                };
+                match result {
+                    Ok(()) => {
+                        self.url.clear();
+                        Action::Notify {
+                            error: false,
+                            text: format!("{} is installed.", preview.name),
                         }
-                        Err(message) => Install::Failed(message),
-                    };
+                    }
+                    Err(message) => Action::Notify {
+                        error: true,
+                        text: message,
+                    },
                 }
-                Action::None
             }
             Msg::ToggleEnabled(index) => self.rows.get(index).map_or(Action::None, |row| {
                 Action::Dispatch(Command::EnableAddon(row.id.clone(), !row.enabled))
             }),
-            Msg::AskRemove(index) => {
-                self.removing = self.rows.get(index).map(|row| row.id.clone());
-                Action::None
-            }
-            Msg::ConfirmRemove => self.removing.take().map_or(Action::None, |id| {
-                Action::Dispatch(Command::RemoveAddon(id))
+            Msg::AskRemove(index) => self.rows.get(index).map_or(Action::None, |row| {
+                Action::Confirm {
+                    text: format!("Remove {}? Its rows, streams and subtitles go too.", row.name),
+                    yes: "Remove".to_owned(),
+                    danger: true,
+                    then: Box::new(Action::Dispatch(Command::RemoveAddon(row.id.clone()))),
+                }
             }),
-            Msg::CancelRemove => {
-                self.removing = None;
-                Action::None
-            }
             Msg::Open(index) => {
                 if let Some(row) = self.rows.get(index) {
                     self.expanded = Some(row.id.clone());
-                    self.removing = None;
                 }
                 Action::None
             }
             Msg::Close => {
                 self.expanded = None;
-                self.removing = None;
                 Action::None
             }
             Msg::Configure(index) => match self.rows.get(index).map(|row| &row.configure) {
@@ -577,8 +565,10 @@ impl AddonsModel {
         }
         let url = self.url.trim();
         if url.is_empty() {
-            self.install = Install::Failed("Enter the address of an addon manifest.".to_owned());
-            return Action::None;
+            return Action::Notify {
+                error: true,
+                text: "Enter the address of an addon manifest.".to_owned(),
+            };
         }
         let url = web_address(url, self.local);
         self.install = Install::Fetching;
@@ -787,8 +777,11 @@ mod tests {
     #[test]
     fn an_empty_url_is_not_sent() {
         let mut model = typed("   ");
-        assert_eq!(model.update(Msg::Submit), Action::None);
-        assert!(matches!(model.install(), Install::Failed(_)));
+        assert!(matches!(
+            model.update(Msg::Submit),
+            Action::Notify { error: true, .. }
+        ));
+        assert_eq!(model.install(), &Install::Idle);
     }
 
     #[test]
@@ -812,8 +805,14 @@ mod tests {
             Action::ConfirmInstall(preview(Vec::new()))
         );
         assert!(model.busy());
-        model.update(Msg::Installed(Ok(())));
-        assert_eq!(model.install(), &Install::Installed("New".to_owned()));
+        assert_eq!(
+            model.update(Msg::Installed(Ok(()))),
+            Action::Notify {
+                error: false,
+                text: "New is installed.".to_owned(),
+            }
+        );
+        assert_eq!(model.install(), &Install::Idle);
         assert_eq!(model.url(), "");
     }
 
@@ -833,16 +832,18 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_fetch_shows_the_message_until_the_url_changes() {
+    fn a_failed_fetch_is_told_and_another_can_start() {
         let mut model = typed("https://addon.test/manifest.json");
         model.update(Msg::Submit);
-        model.update(Msg::PreviewArrived(Err("not a manifest".to_owned())));
         assert_eq!(
-            model.install(),
-            &Install::Failed("not a manifest".to_owned())
+            model.update(Msg::PreviewArrived(Err("not a manifest".to_owned()))),
+            Action::Notify {
+                error: true,
+                text: "not a manifest".to_owned(),
+            }
         );
-        model.update(Msg::UrlChanged("https://addon.test/other.json".to_owned()));
         assert_eq!(model.install(), &Install::Idle);
+        assert!(matches!(model.update(Msg::Submit), Action::Install { .. }));
     }
 
     #[test]
@@ -868,22 +869,15 @@ mod tests {
     fn remove_asks_first() {
         let mut model = AddonsModel::default();
         model.apply(&view(vec![addon("one", true)]));
-        assert_eq!(model.update(Msg::AskRemove(0)), Action::None);
-        assert_eq!(model.removing(), Some(&ProviderId::new("id:one")));
+        let Action::Confirm { yes, danger, then, .. } = model.update(Msg::AskRemove(0)) else {
+            panic!("Remove should ask first");
+        };
+        assert_eq!((yes.as_str(), danger), ("Remove", true));
         assert_eq!(
-            model.update(Msg::ConfirmRemove),
+            *then,
             Action::Dispatch(Command::RemoveAddon(ProviderId::new("id:one")))
         );
-        assert_eq!(model.removing(), None);
-    }
-
-    #[test]
-    fn keeping_an_addon_sends_nothing() {
-        let mut model = AddonsModel::default();
-        model.apply(&view(vec![addon("one", true)]));
-        model.update(Msg::AskRemove(0));
-        model.update(Msg::CancelRemove);
-        assert_eq!(model.update(Msg::ConfirmRemove), Action::None);
+        assert_eq!(model.update(Msg::AskRemove(4)), Action::None);
     }
 
     #[test]
@@ -1041,12 +1035,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_pending_removal_is_dropped_when_the_addon_disappears() {
-        let mut model = AddonsModel::default();
-        model.apply(&view(vec![addon("one", true)]));
-        model.update(Msg::AskRemove(0));
-        model.apply(&view(Vec::new()));
-        assert_eq!(model.removing(), None);
-    }
 }

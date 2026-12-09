@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use duckly::model::ProviderId;
 use duckly::protocol::{Event, Level};
 
+use crate::action::Action;
+
 /// How much a toast matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -17,6 +19,17 @@ pub enum Severity {
     Error,
 }
 
+/// The button of a toast that asks something (a delete, a web page to open).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// The button's label.
+    pub yes: String,
+    /// It destroys something.
+    pub danger: bool,
+    /// What the button does.
+    pub then: Action,
+}
+
 /// One notice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
@@ -24,6 +37,8 @@ pub struct Toast {
     pub severity: Severity,
     /// What it says.
     pub text: String,
+    /// It asks something: it stays until answered, with Cancel and this button.
+    pub question: Option<Question>,
 }
 
 impl Toast {
@@ -32,6 +47,24 @@ impl Toast {
         Self {
             severity,
             text: text.into(),
+            question: None,
+        }
+    }
+
+    /// A toast that asks before doing `then`.
+    pub fn ask(text: impl Into<String>, yes: impl Into<String>, danger: bool, then: Action) -> Self {
+        Self {
+            severity: if danger {
+                Severity::Warning
+            } else {
+                Severity::Info
+            },
+            text: text.into(),
+            question: Some(Question {
+                yes: yes.into(),
+                danger,
+                then,
+            }),
         }
     }
 }
@@ -152,5 +185,14 @@ mod tests {
         assert!(queue.dismiss(ids[5]));
         assert!(!queue.dismiss(ids[0]));
         assert_eq!(queue.items().len(), ToastQueue::MAX - 1);
+    }
+
+    #[test]
+    fn a_question_carries_its_button_and_action() {
+        let toast = Toast::ask("Delete?", "Delete", true, Action::Back);
+        assert_eq!(toast.severity, Severity::Warning);
+        let question = toast.question.unwrap();
+        assert_eq!((question.yes.as_str(), question.danger), ("Delete", true));
+        assert_eq!(question.then, Action::Back);
     }
 }

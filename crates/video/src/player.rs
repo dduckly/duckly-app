@@ -1,7 +1,13 @@
-//! One playback in libmpv: an mpv instance, a thread that renders its frames into memory
-//! and a thread that reads its events.
+//! One playback in libmpv: an mpv instance, a thread that renders its frames into memory,
+//! a thread that reads its events, and a thread that hands subtitle files over.
+//!
+//! `sub-add` waits until mpv has downloaded the file. Done on the event thread it held
+//! back every event (the length, the position) for as long as dozens of addon files took
+//! to download, so the length showed and seeking worked only after 20 to 30 seconds; done
+//! on the caller's thread it would block the window. Files are queued instead, the picked
+//! one and those in the preferred language first.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -72,11 +78,13 @@ enum Value {
 /// open.
 #[derive(Default)]
 struct Subtitles {
-    /// The file is open: add new ones at once.
+    /// The file is open: files go to the subtitle thread at once.
     loaded: bool,
     /// Waiting for the file to open.
     pending: Vec<Subtitle>,
-    /// Addresses already handed over, so none is added twice.
+    /// For the subtitle thread, in the order it adds them.
+    ready: VecDeque<Subtitle>,
+    /// Addresses already queued, so none is added twice.
     seen: HashSet<String>,
 }
 
@@ -95,6 +103,8 @@ struct Shared {
     video_size: AtomicU64,
     max_size: (u32, u32),
     subtitles: Mutex<Subtitles>,
+    /// Wakes the subtitle thread: files are ready, or the player closes.
+    subtitles_ready: Condvar,
     subtitle_lang: Option<String>,
     /// The file the user picked before playing; shown as soon as it is added.
     chosen_subtitle: Option<String>,
@@ -145,36 +155,62 @@ impl Shared {
         command(self.api, self.handle, args)
     }
 
-    /// Hands subtitle files over now, or once the file is open. Known addresses are
-    /// skipped.
+    /// Queues subtitle files for the subtitle thread, now or once the file is open. Known
+    /// addresses are skipped. Never waits for mpv.
     fn queue_subtitles(&self, list: Vec<Subtitle>) {
-        let ready: Vec<Subtitle> = {
-            let mut state = lock(&self.subtitles);
-            let fresh: Vec<Subtitle> = list
-                .into_iter()
-                .filter(|sub| state.seen.insert(sub.url.clone()))
-                .collect();
-            if state.loaded {
-                fresh
-            } else {
-                state.pending.extend(fresh);
-                Vec::new()
-            }
-        };
-        for subtitle in &ready {
-            self.add_subtitle(subtitle);
+        let mut state = lock(&self.subtitles);
+        let fresh: Vec<Subtitle> = list
+            .into_iter()
+            .filter(|sub| state.seen.insert(sub.url.clone()))
+            .collect();
+        if state.loaded {
+            self.enqueue(&mut state, fresh);
+        } else {
+            state.pending.extend(fresh);
         }
     }
 
-    /// The file is open: adds the subtitles that waited for it.
+    /// The file is open: the subtitles that waited for it go to the subtitle thread.
     fn file_loaded(&self) {
-        let waiting = {
-            let mut state = lock(&self.subtitles);
-            state.loaded = true;
-            std::mem::take(&mut state.pending)
-        };
-        for subtitle in &waiting {
-            self.add_subtitle(subtitle);
+        let mut state = lock(&self.subtitles);
+        state.loaded = true;
+        let waiting = std::mem::take(&mut state.pending);
+        self.enqueue(&mut state, waiting);
+    }
+
+    /// Puts files in the subtitle thread's queue: the picked one first, then those in
+    /// the preferred language, then the rest in the order they came.
+    fn enqueue(&self, state: &mut Subtitles, files: Vec<Subtitle>) {
+        if files.is_empty() {
+            return;
+        }
+        state.ready.extend(files);
+        // A stable sort: files of the same rank keep their order.
+        state.ready.make_contiguous().sort_by_key(|sub| {
+            let picked = self.chosen_subtitle.as_deref() == Some(sub.url.as_str());
+            let preferred = self
+                .subtitle_lang
+                .as_deref()
+                .is_some_and(|lang| tracks::same_language(lang, &sub.lang));
+            (!picked, !preferred)
+        });
+        self.subtitles_ready.notify_all();
+    }
+
+    /// The next file for the subtitle thread; `None` when the player closes.
+    fn next_subtitle(&self) -> Option<Subtitle> {
+        let mut state = lock(&self.subtitles);
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return None;
+            }
+            if let Some(file) = state.ready.pop_front() {
+                return Some(file);
+            }
+            state = self
+                .subtitles_ready
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -293,6 +329,7 @@ pub struct Player {
     shared: Arc<Shared>,
     render: Option<JoinHandle<()>>,
     events: Option<JoinHandle<()>>,
+    subtitles: Option<JoinHandle<()>>,
 }
 
 impl Player {
@@ -337,6 +374,7 @@ impl Player {
             video_size: AtomicU64::new(0),
             max_size: options.max_size,
             subtitles: Mutex::default(),
+            subtitles_ready: Condvar::new(),
             subtitle_lang: options.subtitle_langs.first().cloned(),
             chosen_subtitle: options.chosen_subtitle.clone(),
             chose_subtitles: AtomicBool::new(false),
@@ -355,6 +393,7 @@ impl Player {
             shared: Arc::clone(&shared),
             render: None,
             events: None,
+            subtitles: None,
         };
         let renderer = Arc::clone(&shared);
         let spawned = std::thread::Builder::new()
@@ -379,6 +418,16 @@ impl Player {
             .spawn(move || event_loop(&reader))
             .map_err(|error| Error::Thread(error.to_string()))?;
         player.events = Some(thread);
+        let adder = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("duckly-video-subtitles".to_owned())
+            .spawn(move || {
+                while let Some(file) = adder.next_subtitle() {
+                    adder.add_subtitle(&file);
+                }
+            })
+            .map_err(|error| Error::Thread(error.to_string()))?;
+        player.subtitles = Some(thread);
         for (name, value) in &options.headers {
             if let Some(field) = options::header_field(name, value) {
                 shared.command(&["change-list", "http-header-fields", "append", &field])?;
@@ -473,15 +522,25 @@ impl Drop for Player {
         let _ = self.shared.command(&["stop"]);
         self.shared.stop.store(true, Ordering::Release);
         self.shared.wake();
+        {
+            // Under the lock, so the subtitle thread cannot miss the wake-up.
+            let _state = lock(&self.shared.subtitles);
+            self.shared.subtitles_ready.notify_all();
+        }
         // SAFETY: the handle is alive until `terminate_destroy` below.
         unsafe { (self.shared.api.wakeup)(self.shared.handle.0) };
-        for thread in [self.render.take(), self.events.take()]
-            .into_iter()
-            .flatten()
+        // A `sub-add` in progress ends with the `stop` above (mpv aborts it with the file).
+        for thread in [
+            self.render.take(),
+            self.events.take(),
+            self.subtitles.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             let _ = thread.join();
         }
-        // SAFETY: both threads have ended and the render context is freed (by the render
+        // SAFETY: all three threads have ended and the render context is freed (by the render
         // thread, or never created a thread), so nothing else uses the handle.
         unsafe { (self.shared.api.terminate_destroy)(self.shared.handle.0) };
     }

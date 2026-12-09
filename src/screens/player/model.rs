@@ -65,6 +65,8 @@ pub enum Msg {
     Seeking(bool),
     /// While buffering: how full the cache is, 0 to 100.
     CacheFill(u8),
+    /// How fast the video arrives, in bytes per second.
+    Speed(u64),
     /// Volume, 0 to 100.
     Volume(f64),
     /// Muted or not.
@@ -138,6 +140,7 @@ pub struct PlayerModel {
     buffering: bool,
     seeking: bool,
     cache_fill: Option<u8>,
+    speed: u64,
     started: bool,
     volume: f64,
     muted: bool,
@@ -159,6 +162,7 @@ impl PlayerModel {
             buffering: false,
             seeking: false,
             cache_fill: None,
+            speed: 0,
             started: false,
             volume: 100.0,
             muted: false,
@@ -195,6 +199,7 @@ impl PlayerModel {
             }
             Msg::Seeking(seeking) => self.seeking = seeking,
             Msg::CacheFill(percent) => self.cache_fill = Some(percent.min(100)),
+            Msg::Speed(bytes) => self.speed = bytes,
             Msg::Volume(volume) => {
                 if volume.is_finite() {
                     self.volume = volume.clamp(0.0, 100.0);
@@ -302,21 +307,28 @@ impl PlayerModel {
         self.paused
     }
 
-    /// What the box in the middle says while the player waits; `None` while it plays.
+    /// What the box in the middle says while the player waits, with how fast the video
+    /// arrives, as IINA shows it: `Buffering… 42% · 2.4 MB/s`. `None` while it plays.
     pub fn waiting_text(&self) -> Option<String> {
         if self.ending.is_some() {
             return None;
         }
-        if !self.started {
-            return Some("Loading…".to_owned());
-        }
-        if self.buffering {
-            return Some(match self.cache_fill {
+        let what = if !self.started {
+            "Loading…".to_owned()
+        } else if self.buffering {
+            match self.cache_fill {
                 Some(percent) => format!("Buffering… {percent}%"),
                 None => "Buffering…".to_owned(),
-            });
-        }
-        self.seeking.then(|| "Seeking…".to_owned())
+            }
+        } else if self.seeking {
+            "Seeking…".to_owned()
+        } else {
+            return None;
+        };
+        Some(match speed(self.speed) {
+            Some(speed) => format!("{what} · {speed}"),
+            None => what,
+        })
     }
 
     /// Show the controls.
@@ -383,6 +395,18 @@ impl PlayerModel {
             .tracks
             .iter()
             .any(|track| track.kind == TrackKind::Subtitle && track.selected)
+    }
+}
+
+/// A network speed as people read it: `850 KB/s`, `2.4 MB/s`; `None` for nothing.
+pub fn speed(bytes_per_second: u64) -> Option<String> {
+    const KB: f64 = 1000.0;
+    let bytes = bytes_per_second as f64;
+    match bytes_per_second {
+        0 => None,
+        1..1_000 => Some(format!("{bytes_per_second} B/s")),
+        1_000..1_000_000 => Some(format!("{:.0} KB/s", bytes / KB)),
+        _ => Some(format!("{:.1} MB/s", bytes / (KB * KB))),
     }
 }
 
@@ -621,6 +645,12 @@ mod tests {
         assert_eq!(model.waiting_text().as_deref(), Some("Buffering…"));
         model.update(Msg::CacheFill(42));
         assert_eq!(model.waiting_text().as_deref(), Some("Buffering… 42%"));
+        model.update(Msg::Speed(2_400_000));
+        assert_eq!(
+            model.waiting_text().as_deref(),
+            Some("Buffering… 42% · 2.4 MB/s")
+        );
+        model.update(Msg::Speed(0));
         model.update(Msg::Buffering(false));
         assert_eq!(model.waiting_text(), None);
         // A failure is shown instead.
@@ -648,6 +678,15 @@ mod tests {
         assert_eq!(key("left"), Some(KeyCommand::Msg(Msg::SeekBy(-SEEK_STEP))));
         assert_eq!(key("f"), Some(KeyCommand::Fullscreen));
         assert_eq!(key("q"), None);
+    }
+
+    #[test]
+    fn speeds_read_like_iina_writes_them() {
+        assert_eq!(speed(0), None);
+        assert_eq!(speed(512).as_deref(), Some("512 B/s"));
+        assert_eq!(speed(850_000).as_deref(), Some("850 KB/s"));
+        assert_eq!(speed(2_449_999).as_deref(), Some("2.4 MB/s"));
+        assert_eq!(speed(12_000_000).as_deref(), Some("12.0 MB/s"));
     }
 
     #[test]

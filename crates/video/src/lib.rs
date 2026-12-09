@@ -74,6 +74,8 @@ pub enum Event {
     Seeking(bool),
     /// While buffering: how full the cache is that playback waits for, 0 to 100.
     CacheFill(u8),
+    /// How fast the video arrives over the network, in bytes per second.
+    Speed(u64),
     /// Volume, 0 to 100.
     Volume(f64),
     /// Muted or not.

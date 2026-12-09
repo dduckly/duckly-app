@@ -17,7 +17,7 @@ use crate::tracks::{self, FIELD_NAMES, Fields, Track, TrackKind};
 use crate::{End, Error, Event, Frame, Listener};
 
 /// Properties followed while playing: the id mpv reports back, the name and the format.
-const OBSERVED: [(u64, &CStr, c_int); 11] = [
+const OBSERVED: [(u64, &CStr, c_int); 12] = [
     (1, c"time-pos", ffi::FORMAT_DOUBLE),
     (2, c"duration", ffi::FORMAT_DOUBLE),
     (3, c"pause", ffi::FORMAT_FLAG),
@@ -30,6 +30,7 @@ const OBSERVED: [(u64, &CStr, c_int); 11] = [
     (9, c"track-list", ffi::FORMAT_NONE),
     (10, c"seeking", ffi::FORMAT_FLAG),
     (11, c"cache-buffering-state", ffi::FORMAT_INT64),
+    (12, c"cache-speed", ffi::FORMAT_INT64),
 ];
 
 /// How long the event thread waits for mpv before it checks whether to stop (seconds).
@@ -669,6 +670,7 @@ fn observed(id: u64, value: Value) -> Option<Event> {
         (9, _) => Some(Event::TracksChanged),
         (10, Value::Flag(seeking)) => Some(Event::Seeking(seeking)),
         (11, Value::Int(percent)) => Some(Event::CacheFill(percent.clamp(0, 100) as u8)),
+        (12, Value::Int(speed)) => Some(Event::Speed(u64::try_from(speed).unwrap_or(0))),
         _ => None,
     }
 }
@@ -701,6 +703,7 @@ mod tests {
         assert_eq!(observed(9, Value::None), Some(Event::TracksChanged));
         assert_eq!(observed(10, Value::Flag(true)), Some(Event::Seeking(true)));
         assert_eq!(observed(11, Value::Int(140)), Some(Event::CacheFill(100)));
+        assert_eq!(observed(12, Value::Int(-1)), Some(Event::Speed(0)));
         // Unavailable values (before a file is open) say nothing.
         assert_eq!(observed(1, Value::None), None);
         assert_eq!(observed(42, Value::Flag(true)), None);

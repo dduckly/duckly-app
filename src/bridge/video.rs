@@ -43,6 +43,7 @@ struct Inbox {
     buffering: Option<bool>,
     seeking: Option<bool>,
     cache_fill: Option<u8>,
+    speed: Option<u64>,
     volume: Option<f64>,
     muted: Option<bool>,
     tracks: bool,
@@ -62,6 +63,7 @@ impl Inbox {
             Event::Buffering(waiting) => self.buffering = Some(*waiting),
             Event::Seeking(seeking) => self.seeking = Some(*seeking),
             Event::CacheFill(percent) => self.cache_fill = Some(*percent),
+            Event::Speed(bytes) => self.speed = Some(*bytes),
             Event::Volume(volume) => self.volume = Some(*volume),
             Event::Mute(muted) => self.muted = Some(*muted),
             Event::Ended(End::Finished) => self.ending = Some(Ending::Finished),
@@ -83,6 +85,7 @@ impl Inbox {
         msgs.extend(self.buffering.take().map(Msg::Buffering));
         msgs.extend(self.seeking.take().map(Msg::Seeking));
         msgs.extend(self.cache_fill.take().map(Msg::CacheFill));
+        msgs.extend(self.speed.take().map(Msg::Speed));
         msgs.extend(self.volume.take().map(Msg::Volume));
         msgs.extend(self.muted.take().map(Msg::Muted));
         msgs.extend(self.ending.take().map(Msg::Ended));

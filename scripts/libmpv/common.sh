@@ -26,11 +26,17 @@ need() {
   fi
 }
 
-# fetch NAME REPO TAG [submodules]: a shallow clone of one tag, kept between runs.
+# fetch NAME REPO TAG [submodules]: a shallow clone of one tag, kept between runs. When
+# versions.env names another tag, the old sources and their build go, so a local build
+# never mixes versions.
 fetch() {
   local name=$1 repo=$2 tag=$3 submodules=${4:-}
   if [ -d "$SRC/$name/.git" ]; then
-    return
+    if [ "$(cat "$SRC/$name.tag" 2>/dev/null)" = "$tag" ]; then
+      return
+    fi
+    step "$name changed to $tag: fetching again"
+    rm -rf "$SRC/$name" "$WORK/build-$name" "$WORK/stamp-$name" "$WORK/stamp-mpv"
   fi
   step "fetch $name $tag"
   # Line endings exactly as upstream: Git for Windows would turn them into CRLF, and the
@@ -41,6 +47,7 @@ fetch() {
   else
     git -c core.autocrlf=false clone --depth 1 --branch "$tag" "$repo" "$SRC/$name"
   fi
+  echo "$tag" >"$SRC/$name.tag"
 }
 
 # done_before NAME: true when NAME was built and installed in an earlier run.

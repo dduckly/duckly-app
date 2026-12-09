@@ -102,8 +102,10 @@ jobs:
         run: |
           name="duckly-app-${VERSION}-${TARGET}"
           mkdir -p out
-          tar -C "target/${TARGET}/release" -czf "out/${name}.tar.gz" duckly-app
-          (cd out && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
+          # A .app bundle, so Finder opens it as an app and not in Terminal.
+          scripts/bundle-macos.sh "target/${TARGET}/release/duckly-app" out/Duckly.app
+          (cd out && ditto -c -k --keepParent Duckly.app "${name}.zip" && rm -rf Duckly.app)
+          (cd out && shasum -a 256 "${name}.zip" > "${name}.zip.sha256")
 
       - name: Package (Windows)
         if: runner.os == 'Windows'

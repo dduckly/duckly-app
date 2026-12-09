@@ -4,6 +4,9 @@
 //! `cargo run -- --demo` shows the screens with synthetic data instead.
 
 #![forbid(unsafe_code)]
+// A window app, not a console program: Windows opens no console window next to it. Logs
+// then go nowhere on Windows; run from a terminal on macOS or Linux to see them.
+#![windows_subsystem = "windows"]
 
 mod action;
 mod assets;

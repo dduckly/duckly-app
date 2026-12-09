@@ -66,6 +66,7 @@ fi
 if ! done_before mpv; then
   step "build libmpv (LGPL)"
   rm -rf "$WORK/build-mpv"
+  apply_patches mpv
   meson setup "$WORK/build-mpv" "$SRC/mpv" \
     --prefix="$PREFIX" --libdir=lib --buildtype=release --wrap-mode=nodownload \
     --default-library=shared --auto-features=disabled \

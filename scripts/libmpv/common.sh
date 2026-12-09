@@ -66,6 +66,21 @@ meson_build() {
   mark_done "$name"
 }
 
+# apply_patches PROJECT: applies packaging/libmpv/patches/PROJECT-*.patch to its sources,
+# once. A patch that neither applies nor is applied already stops the build (the sources
+# changed under it). The patches ship with the build (licenses/patches), as the LGPL asks.
+apply_patches() {
+  local project=$1
+  for patch in "$ROOT"/packaging/libmpv/patches/"$project"-*.patch; do
+    [ -e "$patch" ] || continue
+    if git -C "$SRC/$project" apply --reverse --check "$patch" 2>/dev/null; then
+      continue
+    fi
+    step "patch $project: $(basename "$patch")"
+    git -C "$SRC/$project" apply "$patch"
+  done
+}
+
 # check_lgpl: refuse to package anything built with GPL or non-free parts.
 check_lgpl() {
   step "check that nothing is GPL"
@@ -111,6 +126,8 @@ licenses() {
   copy_license "$out" mpv LICENSE.LGPL Copyright
   copy_license "$out" ffmpeg COPYING.LGPLv2.1 LICENSE.md
   cp "$ROOT/THIRD-PARTY-NOTICES.md" "$out/licenses/"
+  mkdir -p "$out/licenses/patches"
+  cp "$ROOT"/packaging/libmpv/patches/* "$out/licenses/patches/"
 }
 
 # build_info OUT: what was built from what, for the notices and for debugging.

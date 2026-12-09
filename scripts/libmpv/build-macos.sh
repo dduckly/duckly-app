@@ -83,6 +83,7 @@ fi
 if ! done_before mpv; then
   step "build libmpv (LGPL)"
   rm -rf "$WORK/build-mpv"
+  apply_patches mpv
   # Our libraries exist only as static ones, so their own dependencies must be named too:
   # pkg-config answers with --static. (Meson's prefer_static would do that, but it also
   # asks for a static iconv, which macOS does not have.)
@@ -118,6 +119,10 @@ if otool -L "$OUT/libmpv.2.dylib" | tail -n +2 |
   exit 1
 fi
 codesign --force --sign - "$OUT/libmpv.2.dylib"
+# mpv links with undefined symbols allowed, so a missing one shows only when the library is
+# loaded: load it now, resolving everything, as the app will.
+python3 -c 'import ctypes, os, sys; ctypes.CDLL(sys.argv[1], mode=os.RTLD_NOW)' \
+  "$OUT/libmpv.2.dylib"
 
 licenses "$OUT"
 copy_license "$OUT" libplacebo LICENSE

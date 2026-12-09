@@ -25,6 +25,12 @@
      - Minimum macOS 11. TLS through SecureTransport, hardware decoding through
        VideoToolbox, audio through CoreAudio.
      - Signed ad hoc.
+     - mpv is built without Cocoa (which would need Swift). mpv 0.40 then leaves out
+       `osdep/utils-mac.c`, which its CoreAudio output needs. One small patch
+       (`packaging/libmpv/patches/`) adds that file back. The patch ships with the build,
+       as the LGPL asks.
+     - The script loads the finished library once (`ctypes`, resolving every symbol),
+       because mpv links with undefined symbols allowed.
   4. **Windows x64 and arm64** (`scripts/libmpv/build-windows.sh`, in MSYS2 UCRT64 or
      CLANGARM64):
      - FFmpeg and mpv are built here, as DLLs.

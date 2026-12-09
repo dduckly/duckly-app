@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 
 use duckly::model::{
-    Codec, Hdr, ProviderId, Resolution, SourceKind, StreamId, Unsupported, Url, VideoRef,
+    AudioChannels, AudioFormat, Codec, Hdr, ProviderId, Resolution, SourceKind, StreamId,
+    Unsupported, Url, VideoRef,
 };
 use duckly::protocol::{RankedStream, StreamsView};
 
@@ -479,6 +480,17 @@ fn tags(ranked: &RankedStream) -> Vec<String> {
             .to_owned(),
         );
     }
+    // Audio (engine decision 050): `DD+ Atmos`, `TrueHD`, `Atmos`, then `5.1`.
+    let format = attrs.audio.and_then(audio_label);
+    match (format, attrs.atmos) {
+        (Some(format), true) => tags.push(format!("{format} Atmos")),
+        (Some(format), false) => tags.push(format.to_owned()),
+        (None, true) => tags.push("Atmos".to_owned()),
+        (None, false) => {}
+    }
+    if let Some(channels) = attrs.channels.and_then(channels_label) {
+        tags.push(channels.to_owned());
+    }
     if let Some(bytes) = attrs.size_bytes.or(ranked.stream.hints.video_size) {
         tags.push(human_size(bytes));
     }
@@ -491,6 +503,34 @@ fn tags(ranked: &RankedStream) -> Vec<String> {
         tags.push(langs.join("/"));
     }
     tags
+}
+
+/// How a stream row names an audio format.
+fn audio_label(format: AudioFormat) -> Option<&'static str> {
+    Some(match format {
+        AudioFormat::TrueHd => "TrueHD",
+        AudioFormat::DtsX => "DTS:X",
+        AudioFormat::DtsHdMa => "DTS-HD MA",
+        AudioFormat::Dts => "DTS",
+        AudioFormat::Eac3 => "DD+",
+        AudioFormat::Ac3 => "DD",
+        AudioFormat::Flac => "FLAC",
+        AudioFormat::Aac => "AAC",
+        AudioFormat::Opus => "Opus",
+        AudioFormat::Mp3 => "MP3",
+        _ => return None,
+    })
+}
+
+/// How a stream row names a channel layout.
+fn channels_label(channels: AudioChannels) -> Option<&'static str> {
+    Some(match channels {
+        AudioChannels::Mono => "1.0",
+        AudioChannels::Stereo => "2.0",
+        AudioChannels::Surround51 => "5.1",
+        AudioChannels::Surround71 => "7.1",
+        _ => return None,
+    })
 }
 
 /// The quality label of a resolution; none for resolutions without a pill.
@@ -741,6 +781,24 @@ mod tests {
         model.update(Msg::External(page));
         model.update(Msg::CancelExternal);
         assert_eq!(model.play(), &Play::Idle);
+    }
+
+    #[test]
+    fn audio_reads_like_the_design() {
+        let mut stream = ranked("a", None);
+        stream.stream.attrs.hdr = Some(Hdr::Hdr10);
+        stream.stream.attrs.audio = Some(AudioFormat::Eac3);
+        stream.stream.attrs.atmos = true;
+        stream.stream.attrs.channels = Some(AudioChannels::Surround51);
+        let model = model_with(&view(vec![stream], Vec::new(), true));
+        assert_eq!(
+            model.items()[0].facts(),
+            "HDR10 · HEVC · DD+ Atmos · 5.1 · 1.4 GB"
+        );
+        let mut atmos_only = ranked("b", None);
+        atmos_only.stream.attrs.atmos = true;
+        let model = model_with(&view(vec![atmos_only], Vec::new(), true));
+        assert_eq!(model.items()[0].facts(), "HEVC · Atmos · 1.4 GB");
     }
 
     #[test]

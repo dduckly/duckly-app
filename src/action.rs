@@ -48,8 +48,8 @@ pub enum Action {
     SaveSettings(AppSettings),
     /// Something on the Downloads screen.
     Download(DownloadAction),
-    /// Open a web page in the browser (an addon's settings page). The address may carry
-    /// an addon's token: it is never logged or shown.
+    /// Open a web page in the browser (an addon's settings page, a trailer). The address
+    /// may carry an addon's token: it is never logged or shown.
     OpenLink(Url),
     /// Ask again: drop the current screen's query and start a new one.
     Reload,

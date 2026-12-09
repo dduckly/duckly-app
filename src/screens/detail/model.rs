@@ -50,6 +50,9 @@ pub struct Details {
     pub poster: Option<Url>,
     /// Background address; drawn behind the title (the poster stands in without one).
     pub background: Option<Url>,
+    /// The first trailer: a YouTube page the engine built from a checked id (engine
+    /// decision 051), opened in the browser.
+    pub trailer: Option<Url>,
 }
 
 /// Loading state of the screen.
@@ -164,6 +167,7 @@ impl DetailModel {
                     movie: details.videos.is_empty().then(|| details.movie_video()),
                     poster: details.poster.clone(),
                     background: details.background.clone(),
+                    trailer: details.trailers.first().map(|trailer| trailer.url.clone()),
                 }))
             }
         };
@@ -454,6 +458,29 @@ mod tests {
         model.set_names(names);
         model.apply(&series_view(Vec::new()));
         assert!(matches!(model.state(), State::Ready(d) if d.source == "Sample"));
+    }
+
+    #[test]
+    fn the_first_trailer_is_offered() {
+        let media = MediaRef::new(ContentType::movie(), "m");
+        let mut details = MediaDetails::new(media, "Film", ProviderId::new("p"));
+        let mut with_trailer = DetailModel::default();
+        with_trailer.apply(&MetaView {
+            state: Loadable::Ready(Box::new(details.clone())),
+            outcomes: Vec::new(),
+        });
+        assert!(matches!(with_trailer.state(), State::Ready(d) if d.trailer.is_none()));
+        details.trailers = duckly::model::Trailer::youtube("dQw4w9WgXcQ", None)
+            .into_iter()
+            .collect();
+        with_trailer.apply(&MetaView {
+            state: Loadable::Ready(Box::new(details)),
+            outcomes: Vec::new(),
+        });
+        assert!(matches!(
+            with_trailer.state(),
+            State::Ready(d) if d.trailer.as_ref().is_some_and(|url| url.as_str().contains("dQw4w9WgXcQ"))
+        ));
     }
 
     #[test]

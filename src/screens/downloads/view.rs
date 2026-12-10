@@ -15,7 +15,7 @@ use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::icon::{Icon, icon};
-use crate::widgets::layout::heading;
+use crate::widgets::layout::{heading, heading_counter, on_baseline, title_line};
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
@@ -191,16 +191,10 @@ impl Render for DownloadsScreen {
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
+                            .items_start()
                             .gap_3()
                             .child(heading("Downloads"))
-                            .children(count.map(|count| {
-                                div()
-                                    .font_family(theme::MONO)
-                                    .text_size(px(14.))
-                                    .text_color(theme::muted())
-                                    .child(count)
-                            })),
+                            .children(count.map(heading_counter)),
                     )
                     .child(
                         div()
@@ -469,21 +463,21 @@ fn download_row(
                 .child(
                     div()
                         .flex()
-                        .items_baseline()
+                        .items_start()
                         .gap_2p5()
                         .min_w_0()
                         .child(
                             div()
                                 .min_w_0()
+                                .line_height(px(title_line(17.)))
                                 .text_size(px(17.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(row.title.clone()),
                         )
                         .children(row.watching.then(|| {
-                            div()
+                            on_baseline(div(), 17., title_line(17.), 13.)
                                 .flex_none()
-                                .text_size(px(13.))
                                 .text_color(theme::muted())
                                 .child("Playing now")
                         }))
@@ -492,7 +486,7 @@ fn download_row(
                                 .ml_auto()
                                 .flex_none()
                                 .font_family(theme::MONO)
-                                .text_size(px(12.))
+                                .map(|size| on_baseline(size, 17., title_line(17.), 12.))
                                 .text_color(theme::text_soft())
                                 .child(row.size.clone()),
                         ),

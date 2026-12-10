@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use duckly::Playback;
-use duckly::model::{DownloadInfo, LangTag, MediaRef, Preferences, ProviderId, QueryId, StreamId, Url, VideoRef};
+use duckly::model::{
+    DownloadInfo, LangTag, MediaRef, Preferences, ProviderId, QueryId, StreamId, Url, VideoRef,
+};
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, Loadable, PlayHandle, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
@@ -754,11 +756,7 @@ impl Root {
         };
         for video in list.iter().filter_map(|item| item.video.as_ref()) {
             if self.poster_lookups.contains(video)
-                || self
-                    .downloads
-                    .read(cx)
-                    .poster_url(Some(video))
-                    .is_some()
+                || self.downloads.read(cx).poster_url(Some(video)).is_some()
             {
                 continue;
             }

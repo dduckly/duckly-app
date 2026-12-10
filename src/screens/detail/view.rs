@@ -18,6 +18,7 @@ use super::model::{DetailModel, Details, Episode, Msg, State};
 use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
+use crate::widgets::layout::{on_baseline, title_line};
 use crate::widgets::button::{Kind, button, icon_button, pill, tag};
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::notice::notice;
@@ -462,17 +463,17 @@ fn episodes(
         .child(
             div()
                 .flex()
-                .items_baseline()
+                .items_start()
                 .justify_between()
                 .child(
                     div()
                         .text_size(px(24.))
+                        .line_height(px(title_line(24.)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Episodes"),
                 )
                 .child(
-                    div()
-                        .text_size(px(13.))
+                    on_baseline(div(), 24., title_line(24.), 13.)
                         .text_color(theme::muted())
                         .child("Pick one to see its streams"),
                 ),

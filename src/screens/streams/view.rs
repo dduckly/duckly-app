@@ -24,6 +24,7 @@ use super::model::{
 };
 use crate::action::Action;
 use crate::theme;
+use crate::widgets::layout::{on_baseline, title_line};
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
 use crate::widgets::skeleton;
@@ -164,20 +165,23 @@ fn round_button(id: &'static str) -> Stateful<Div> {
 fn panel_title(title: &'static str, count: Option<usize>) -> Div {
     div()
         .flex()
-        .items_baseline()
+        .items_start()
         .gap_2p5()
         .child(
             div()
                 .text_size(px(22.))
+                .line_height(px(title_line(22.)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
         .children(count.map(|count| {
-            div()
-                .font_family(theme::MONO)
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .child(count.to_string())
+            on_baseline(
+                div().font_family(theme::MONO).text_color(theme::muted()),
+                22.,
+                title_line(22.),
+                12.,
+            )
+            .child(count.to_string())
         }))
 }
 

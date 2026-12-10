@@ -22,7 +22,7 @@ use crate::screens::library::ContinueCard;
 use crate::splice;
 use crate::theme;
 use crate::widgets::button::{Kind, button, loading_button};
-use crate::widgets::layout::section_title;
+use crate::widgets::layout::{on_baseline, section_title, title_line};
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
@@ -169,10 +169,10 @@ impl HomeScreen {
             div()
                 .id(("see-all", index))
                 .ml_auto()
-                .text_size(px(13.))
                 .text_color(theme::accent())
                 .cursor_pointer()
                 .hover(|style| style.text_color(theme::accent_hi()))
+                .map(|link| on_baseline(link, 24., title_line(24.), 13.))
                 .child("See all")
                 .on_click(cx.listener(move |this, _event, _window, cx| {
                     this.send(Msg::More { row: index }, cx)
@@ -180,7 +180,7 @@ impl HomeScreen {
         });
         div()
             .flex()
-            .items_baseline()
+            .items_start()
             .gap_3()
             .child(section_title(row.title.clone(), 24., None))
             .child(source_line(&row.source))
@@ -279,14 +279,14 @@ impl HomeScreen {
         }
         let header = div()
             .flex()
-            .items_baseline()
+            .items_start()
             .gap_3()
             .child(section_title("Continue watching", 26., Some(count)))
             .child(
                 div()
                     .id("continue-all")
                     .ml_auto()
-                    .text_size(px(13.))
+                    .map(|link| on_baseline(link, 26., title_line(26.), 13.))
                     .text_color(theme::accent())
                     .cursor_pointer()
                     .hover(|style| style.text_color(theme::accent_hi()))
@@ -362,13 +362,12 @@ fn empty_state(cx: &mut Context<HomeScreen>) -> impl IntoElement {
         )
 }
 
-/// `from <addon>` beside a row title, the addon brighter.
+/// `from <addon>` beside a row title (24 px), on its baseline, the addon brighter.
 fn source_line(addon: &str) -> Div {
-    div()
+    on_baseline(div(), 24., title_line(24.), 13.)
         .flex()
         .flex_none()
         .gap_1()
-        .text_size(px(13.))
         .text_color(theme::muted())
         .child("from")
         .child(

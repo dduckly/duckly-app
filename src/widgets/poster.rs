@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    Div, ElementId, FontWeight, RenderImage, ObjectFit, Stateful, StyledImage, div, img,
+    Div, ElementId, FontWeight, ObjectFit, RenderImage, Stateful, StyledImage, div, img,
     linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 

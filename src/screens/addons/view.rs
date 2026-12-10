@@ -14,8 +14,8 @@ use std::sync::Arc;
 use duckly::model::Url;
 use duckly::protocol::{AddonsView, HealthState, InstallPreview};
 use gpui::{
-    Context, Div, ElementId, Entity, EventEmitter, FontWeight, RenderImage, IntoElement, MouseButton,
-    Render, Rgba, Stateful, Subscription, Window, div, prelude::*, px,
+    Context, Div, ElementId, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, Render,
+    RenderImage, Rgba, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use super::model::{

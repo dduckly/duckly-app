@@ -348,7 +348,11 @@ impl Bridge {
         let handle = self.handle.clone();
         self.run(async move {
             let once = handle.set_paused(&id, paused).await;
-            if !paused && once.as_ref().is_err_and(|error| still_starting(&error.message)) {
+            if !paused
+                && once
+                    .as_ref()
+                    .is_err_and(|error| still_starting(&error.message))
+            {
                 tokio::time::sleep(RESUME_RETRY).await;
                 return handle
                     .set_paused(&id, paused)
@@ -577,7 +581,6 @@ impl ViewFeed {
         }
     }
 }
-
 
 /// How long to wait before asking a download to go on a second time.
 const RESUME_RETRY: Duration = Duration::from_millis(800);

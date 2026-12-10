@@ -157,6 +157,14 @@ impl Root {
             &posters,
             |this: &mut Self, _posters, wanted: &Wanted, cx| this.fetch_posters(&wanted.0, cx),
         );
+        // Quitting ends the process without dropping the window's entities, so the engine
+        // is stopped here: librqbit then writes which pieces it has (engine decision 052).
+        // This blocks the quit for a moment (at most `SHUTDOWN_WAIT`).
+        let quit_subscription = cx.on_app_quit(|this: &mut Self, _cx| {
+            drop(this.player.take());
+            drop(this.bridge.take());
+            async {}
+        });
         let home = cx.new(|cx| HomeScreen::new(posters.clone(), cx));
         let addons = cx.new(|cx| AddonsScreen::new(posters.clone(), cx));
         let home_subscription = cx
@@ -280,6 +288,7 @@ impl Root {
                 settings_subscription,
                 downloads_subscription,
                 posters_subscription,
+                quit_subscription,
             ],
         };
         if demo {

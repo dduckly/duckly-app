@@ -16,9 +16,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use duckly::model::{
-    DownloadInfo, MediaRef, ProviderId, QueryId, StreamId, SubtitleHints, Url, VideoRef,
+    MediaRef, ProviderId, QueryId, StreamId, SubtitleHints, Url, VideoRef,
 };
 use duckly::protocol::{Command, Event, InstallPreview, PlayHandle, View};
+pub use duckly::DownloadsFeed;
 use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
@@ -27,12 +28,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::action::PickedSubtitle;
 use crate::settings::AppSettings;
 
-/// How long closing the app waits for the engine to stop.
-const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
-
-/// How often the open Downloads screen asks the engine for a fresh list. The engine has
-/// no live view of downloads, only a snapshot.
-const DOWNLOADS_EVERY: Duration = Duration::from_secs(2);
+/// How long closing the app waits for the engine to stop. Stopping librqbit, so it
+/// writes which pieces it has, takes about a second (engine decision 052).
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
 /// The engine could not be started.
 #[derive(Debug)]
@@ -263,24 +261,12 @@ impl Bridge {
         })
     }
 
-    /// Downloaded files (torrents), refreshed every two seconds while the feed lives.
-    /// Dropping the feed stops asking.
+    /// Downloaded files (torrents): the list at once, then each time it changes (engine
+    /// decision 052). Dropping the feed stops it.
     pub fn downloads(&self) -> DownloadsFeed {
-        let handle = self.handle.clone();
-        let (tx, rx) = watch::channel(None);
-        self.runtime.spawn(async move {
-            loop {
-                let list = handle.downloads().await;
-                if tx.send(Some(Arc::new(list))).is_err() {
-                    return;
-                }
-                tokio::select! {
-                    () = tx.closed() => return,
-                    () = tokio::time::sleep(DOWNLOADS_EVERY) => {}
-                }
-            }
-        });
-        DownloadsFeed { rx }
+        // The engine starts its watcher on the current tokio runtime.
+        let _context = self.runtime.enter();
+        self.handle.watch_downloads()
     }
 
     /// The folder torrents are downloaded to, as the engine reports it (engine decision
@@ -519,23 +505,6 @@ impl Explainer {
             answer
                 .await
                 .unwrap_or_else(|_| "This list is closed.".to_owned())
-        }
-    }
-}
-
-/// Snapshots of the downloads list for the UI. Dropping it stops the polling.
-pub struct DownloadsFeed {
-    rx: watch::Receiver<Option<Arc<Vec<DownloadInfo>>>>,
-}
-
-impl DownloadsFeed {
-    /// Waits for the next list. `None` once the engine has stopped.
-    pub async fn next(&mut self) -> Option<Arc<Vec<DownloadInfo>>> {
-        loop {
-            self.rx.changed().await.ok()?;
-            if let Some(list) = self.rx.borrow_and_update().clone() {
-                return Some(list);
-            }
         }
     }
 }

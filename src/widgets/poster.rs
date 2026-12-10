@@ -252,6 +252,30 @@ pub fn frame(
         )
 }
 
+/// A still of `width` × `height` pixels with rounded corners: the image from the engine
+/// when it has arrived, `fallback` (an episode number, say) in its place until then.
+pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<Image>>) -> Div {
+    let frame = div()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .bg(theme::surface_hi());
+    match image {
+        // Bytes from the engine, never a URL.
+        Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+        None => frame
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::muted())
+            .child(fallback.to_owned()),
+    }
+}
+
 /// A background image filling its (relative) parent, cropped to cover it.
 pub fn backdrop(image: Arc<Image>) -> Div {
     div().absolute().top_0().left_0().size_full().child(

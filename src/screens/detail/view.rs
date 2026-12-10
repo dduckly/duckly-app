@@ -10,9 +10,8 @@ use std::sync::Arc;
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, ObjectFit, Render,
-    ScrollHandle, Stateful, Subscription, Window, div, img, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, ScrollHandle,
+    Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, Episode, Msg, State};
@@ -211,7 +210,11 @@ impl Render for DetailScreen {
                     .iter()
                     .map(|e| e.thumbnail.as_ref().and_then(|url| posters.get(url)))
                     .collect();
-                let room = if self.shows_panel() { PANEL_SPACE } else { 48.0 };
+                let room = if self.shows_panel() {
+                    PANEL_SPACE
+                } else {
+                    48.0
+                };
                 page.child(hero(details, hero_height, self.in_library, room, cx))
                     .child(episodes(&self.model, stills, room, cx))
             }
@@ -498,25 +501,7 @@ fn episode_row(
     let number = episode
         .episode
         .map_or_else(|| "–".to_owned(), |number| format!("E{number}"));
-    // Bytes from the engine, never a URL; the number stands in until they arrive.
-    let picture = div()
-        .w(px(160.))
-        .h(px(90.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .overflow_hidden()
-        .bg(theme::surface_hi())
-        .map(|frame| match still {
-            Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Cover)),
-            None => frame
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::muted())
-                .child(number.clone()),
-        });
+    let picture = poster::still(160., 90., &number, still);
     div()
         .id(("episode", index))
         .flex()

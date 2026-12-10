@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use duckly::model::{ProviderId, VideoRef};
 use duckly::protocol::{StreamsView, SubtitlesView};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, EventEmitter, FontWeight, IntoElement, ListAlignment, ListState,
-    Render, Stateful, Window, div, list, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, EventEmitter, FontWeight, IntoElement, ListAlignment,
+    ListState, Render, Stateful, Window, div, list, prelude::*, px,
 };
 
 use super::model::{
@@ -24,9 +24,9 @@ use super::model::{
 };
 use crate::action::Action;
 use crate::theme;
-use crate::widgets::layout::{on_baseline, title_line};
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
+use crate::widgets::layout::{on_baseline, title_line};
 use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 

@@ -347,10 +347,15 @@ impl Bridge {
     ) -> impl Future<Output = Result<(), String>> + 'static {
         let handle = self.handle.clone();
         self.run(async move {
-            handle
-                .set_paused(&id, paused)
-                .await
-                .map_err(|error| error.message)
+            let once = handle.set_paused(&id, paused).await;
+            if !paused && once.as_ref().is_err_and(|error| still_starting(&error.message)) {
+                tokio::time::sleep(RESUME_RETRY).await;
+                return handle
+                    .set_paused(&id, paused)
+                    .await
+                    .or_else(|error| live_is_fine(error.message));
+            }
+            once.map_err(|error| error.message)
         })
     }
 
@@ -361,12 +366,19 @@ impl Bridge {
     ) -> impl Future<Output = Result<(), String>> + 'static {
         let handle = self.handle.clone();
         self.run(async move {
-            let done = if paused {
-                handle.pause_all().await
-            } else {
-                handle.resume_all().await
-            };
-            done.map_err(|error| error.message)
+            if paused {
+                return handle.pause_all().await.map_err(|error| error.message);
+            }
+            match handle.resume_all().await {
+                Err(error) if still_starting(&error.message) => {
+                    tokio::time::sleep(RESUME_RETRY).await;
+                    handle
+                        .resume_all()
+                        .await
+                        .or_else(|error| live_is_fine(error.message))
+                }
+                done => done.map_err(|error| error.message),
+            }
         })
     }
 
@@ -566,6 +578,26 @@ impl ViewFeed {
     }
 }
 
+
+/// How long to wait before asking a download to go on a second time.
+const RESUME_RETRY: Duration = Duration::from_millis(800);
+
+/// Right after start the engine is still bringing kept torrents back; for a moment
+/// librqbit refuses to let one go on, saying it is "already live", while the engine
+/// still reports it paused. The same request a little later works.
+fn still_starting(message: &str) -> bool {
+    message.contains("already live")
+}
+
+/// The second answer: "already live" now means it is going, which is what was asked.
+fn live_is_fine(message: String) -> Result<(), String> {
+    if still_starting(&message) {
+        Ok(())
+    } else {
+        Err(message)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -600,5 +632,16 @@ mod tests {
         let mut feed = bridge.home();
         let view = wait(&bridge, 5, feed.next()).expect("the engine is running");
         assert!(matches!(&*view, View::Home(home) if home.shelves.is_empty()));
+    }
+
+    #[test]
+    fn a_resume_refused_as_already_live_counts_as_done_the_second_time() {
+        let refused = "torrent: cannot resume torrent: torrent is already live";
+        assert!(still_starting(refused));
+        assert_eq!(live_is_fine(refused.to_owned()), Ok(()));
+        assert_eq!(
+            live_is_fine("no such download".to_owned()),
+            Err("no such download".to_owned())
+        );
     }
 }

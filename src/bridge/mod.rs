@@ -15,11 +15,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use duckly::model::{
-    MediaRef, ProviderId, QueryId, StreamId, SubtitleHints, Url, VideoRef,
-};
-use duckly::protocol::{Command, Event, InstallPreview, PlayHandle, View};
 pub use duckly::DownloadsFeed;
+use duckly::model::{MediaRef, ProviderId, QueryId, StreamId, SubtitleHints, Url, VideoRef};
+use duckly::protocol::{Command, Event, InstallPreview, PlayHandle, View};
 use duckly::{Engine, EngineHandle, Options, Playback, StartError, Subscription};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;

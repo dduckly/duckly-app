@@ -744,9 +744,15 @@ impl Render for PlayerScreen {
             ]
         });
         // The controls and the tracks panel fade in each time they come back.
-        let top = controls.then(|| motion::fade_in("controls-top", self.top(fullscreen, cx), motion::QUICK));
-        let bottom = (controls && failed.is_none())
-            .then(|| motion::fade_in("controls-bottom", self.bottom(fullscreen, cx), motion::QUICK));
+        let top = controls
+            .then(|| motion::fade_in("controls-top", self.top(fullscreen, cx), motion::QUICK));
+        let bottom = (controls && failed.is_none()).then(|| {
+            motion::fade_in(
+                "controls-bottom",
+                self.bottom(fullscreen, cx),
+                motion::QUICK,
+            )
+        });
         let panel = self
             .model
             .panel_open()

@@ -137,7 +137,7 @@ impl DetailModel {
                         video: VideoRef::new(details.media.content_type.clone(), video.id.clone()),
                         season: video.season.unwrap_or(0),
                         episode: video.episode,
-                        title: video.title.clone(),
+                        title: episode_name(&video.title, &video.id, video.episode),
                         overview: video.overview.clone(),
                         thumbnail: video.thumbnail.clone(),
                     })
@@ -307,6 +307,16 @@ fn year_of(unix_millis: i64) -> i64 {
 }
 
 /// `Show · S1E2 Pilot`, or without the numbers when the addon gave none.
+/// An episode's name as the list shows it. When the addon sent none, the engine passes
+/// the video id (`tt1:1:2`) as its title; "Episode 2" reads better.
+fn episode_name(title: &str, id: &str, number: Option<u32>) -> String {
+    let title = title.trim();
+    if !title.is_empty() && title != id {
+        return title.to_owned();
+    }
+    number.map_or_else(|| "Episode".to_owned(), |number| format!("Episode {number}"))
+}
+
 fn episode_title(show: &str, episode: &Episode) -> String {
     match episode.episode {
         Some(number) => format!("{show} · S{}E{number} {}", episode.season, episode.title),
@@ -603,5 +613,18 @@ mod tests {
             outcomes: Vec::new(),
         });
         assert_eq!(model.state(), &State::Failed("gone".to_owned()));
+    }
+
+    #[test]
+    fn an_episode_without_a_name_is_called_by_its_number() {
+        let mut nameless = episode(Some(1), 2);
+        nameless.title = nameless.id.clone();
+        let model = model(vec![nameless, episode(Some(1), 3)]);
+        let titles: Vec<_> = model
+            .visible_episodes()
+            .iter()
+            .map(|e| e.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["Episode 2", "Ep 3"]);
     }
 }

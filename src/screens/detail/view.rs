@@ -224,7 +224,7 @@ impl Render for DetailScreen {
                     16.,
                     motion::SMOOTH,
                 ))
-                    .child(episodes(&self.model, stills, room, cx))
+                .child(episodes(&self.model, stills, room, cx))
             }
         };
         // The backdrop and its fades stay put behind the page, under the panel too.

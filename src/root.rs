@@ -13,9 +13,8 @@ use duckly::model::{
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, Loadable, PlayHandle, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage,
-    SharedString, Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint,
-    prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage, SharedString,
+    Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint, prelude::*, px,
 };
 
 use crate::action::{Action, DownloadAction, PickedSubtitle};
@@ -693,12 +692,7 @@ impl Root {
                     .with_animation(
                         ("toast-in", key),
                         Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
-                        |toast, delta| {
-                            toast
-                                .relative()
-                                .top(px(14. * (1. - delta)))
-                                .opacity(delta)
-                        },
+                        |toast, delta| toast.relative().top(px(14. * (1. - delta))).opacity(delta),
                     ),
             );
         }

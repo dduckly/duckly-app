@@ -288,12 +288,17 @@ pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<RenderIm
 
 /// A background image filling its (relative) parent, cropped to cover it.
 pub fn backdrop(image: Arc<RenderImage>) -> Div {
-    div().absolute().top_0().left_0().size_full().child(motion::fade_in(
-        "backdrop-image",
-        // Bytes from the engine, never a URL.
-        img(image).size_full().object_fit(ObjectFit::Cover),
-        motion::SLOW,
-    ))
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(motion::fade_in(
+            "backdrop-image",
+            // Bytes from the engine, never a URL.
+            img(image).size_full().object_fit(ObjectFit::Cover),
+            motion::SLOW,
+        ))
 }
 
 /// An addon logo of `size` pixels: the image from the engine when there is one, its

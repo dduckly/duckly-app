@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use duckly::model::{DownloadInfo, MediaRef, Url};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, Stateful,
+    Context, Div, Entity, EventEmitter, FontWeight, RenderImage, IntoElement, Render, Stateful,
     Subscription, Window, div, prelude::*, px, relative,
 };
 
@@ -70,7 +70,7 @@ impl DownloadsScreen {
     }
 
     /// The poster image of a download, asking for it when it is not loaded yet.
-    fn poster(&self, row: &DownloadRow, cx: &mut Context<Self>) -> Option<Arc<Image>> {
+    fn poster(&self, row: &DownloadRow, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let url = poster_for(row.video.as_ref(), &self.continue_posters)
             .or_else(|| poster_for(row.video.as_ref(), &self.library_posters))?;
         let image = self.posters.read(cx).get(&url);
@@ -327,7 +327,7 @@ fn small_switch(on: bool) -> Div {
 fn download_row(
     index: usize,
     row: &DownloadRow,
-    image: Option<Arc<Image>>,
+    image: Option<Arc<RenderImage>>,
     cx: &mut Context<DownloadsScreen>,
 ) -> Div {
     let color = match row.tone {

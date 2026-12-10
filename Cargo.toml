@@ -24,9 +24,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"
 directories = "6"
 # The built-in player (decision 012): libmpv, loaded at run time.
 duckly-video = { path = "crates/video" }
-# Frames of the built-in player become GPUI images (`image::Frame`). Already in the build
-# through GPUI; the same version, no features of its own.
-image = { version = "0.25", default-features = false }
+# Frames of the built-in player and decoded posters become GPUI images (`image::Frame`).
+# Already in the build through GPUI, with these codecs; named here because posters.rs
+# decodes with them.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 

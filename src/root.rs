@@ -293,7 +293,18 @@ impl Root {
             let url = url.clone();
             cx.spawn(async move |_this, cx| {
                 let bytes = pending.await;
-                let _ = posters.update(cx, |posters, cx| posters.arrived(&url, bytes, cx));
+                // Decoding and scaling a large image takes a few milliseconds: off the UI
+                // thread, so the window keeps its frame rate while posters stream in.
+                let image = cx
+                    .background_executor()
+                    .spawn(async move {
+                        bytes
+                            .ok()
+                            .and_then(|bytes| crate::posters::decode(&bytes))
+                            .map(Arc::new)
+                    })
+                    .await;
+                let _ = posters.update(cx, |posters, cx| posters.arrived(&url, image, cx));
             })
             .detach();
         }
@@ -1416,8 +1427,11 @@ fn logo() -> Div {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Frames the player no longer shows leave the GPU's atlas.
-        let retired: Vec<Arc<RenderImage>> = self.retired_frames.borrow_mut().drain(..).collect();
+        // Frames the player no longer shows, and posters that left the cache, leave the
+        // GPU's atlas.
+        let mut retired: Vec<Arc<RenderImage>> =
+            self.retired_frames.borrow_mut().drain(..).collect();
+        retired.extend(self.posters.update(cx, |posters, _cx| posters.take_retired()));
         for image in retired {
             // An image that was never drawn is not in the atlas; nothing to free.
             let _ = window.drop_image(image);

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    Div, ElementId, FontWeight, Image, ObjectFit, Stateful, StyledImage, div, img,
+    Div, ElementId, FontWeight, RenderImage, ObjectFit, Stateful, StyledImage, div, img,
     linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 
@@ -45,7 +45,7 @@ fn placeholder() -> Div {
 
 /// A poster as wide as its parent (a grid cell), 2:3. With no image, the initials sit in
 /// the lower left corner like the design's "poster" label.
-pub fn cover(title: &str, image: Option<Arc<Image>>) -> Div {
+pub fn cover(title: &str, image: Option<Arc<RenderImage>>) -> Div {
     let base = placeholder()
         .relative()
         .w_full()
@@ -55,7 +55,7 @@ pub fn cover(title: &str, image: Option<Arc<Image>>) -> Div {
         .border_color(theme::white(0.06))
         .overflow_hidden();
     match image {
-        // Bytes from the engine, never a URL: `img()` gets an `Arc<Image>` only here.
+        // Bytes from the engine, never a URL: `img()` gets an `Arc<RenderImage>` only here.
         Some(image) => base.child(
             img(image)
                 .absolute()
@@ -83,7 +83,7 @@ pub fn card(
     id: impl Into<ElementId>,
     title: &str,
     caption: Option<&str>,
-    image: Option<Arc<Image>>,
+    image: Option<Arc<RenderImage>>,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -129,7 +129,7 @@ pub fn frame(
     title: &str,
     caption: Option<&str>,
     left: Option<&str>,
-    image: Option<Arc<Image>>,
+    image: Option<Arc<RenderImage>>,
     fraction: Option<f32>,
 ) -> Stateful<Div> {
     let picture = placeholder()
@@ -254,7 +254,7 @@ pub fn frame(
 
 /// A still of `width` × `height` pixels with rounded corners: the image from the engine
 /// when it has arrived, `fallback` (an episode number, say) in its place until then.
-pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<Image>>) -> Div {
+pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<RenderImage>>) -> Div {
     let frame = div()
         .w(px(width))
         .h(px(height))
@@ -277,7 +277,7 @@ pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<Image>>)
 }
 
 /// A background image filling its (relative) parent, cropped to cover it.
-pub fn backdrop(image: Arc<Image>) -> Div {
+pub fn backdrop(image: Arc<RenderImage>) -> Div {
     div().absolute().top_0().left_0().size_full().child(
         // Bytes from the engine, never a URL.
         img(image).size_full().object_fit(ObjectFit::Cover),
@@ -286,7 +286,7 @@ pub fn backdrop(image: Arc<Image>) -> Div {
 
 /// An addon logo of `size` pixels: the image from the engine when there is one, its
 /// initials on a placeholder otherwise.
-pub fn logo_block(name: &str, size: f32, image: Option<Arc<Image>>) -> Div {
+pub fn logo_block(name: &str, size: f32, image: Option<Arc<RenderImage>>) -> Div {
     let base = placeholder()
         .size(px(size))
         .flex_none()

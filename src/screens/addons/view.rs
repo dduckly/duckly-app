@@ -14,7 +14,7 @@ use std::sync::Arc;
 use duckly::model::Url;
 use duckly::protocol::{AddonsView, HealthState, InstallPreview};
 use gpui::{
-    Context, Div, ElementId, Entity, EventEmitter, FontWeight, Image, IntoElement, MouseButton,
+    Context, Div, ElementId, Entity, EventEmitter, FontWeight, RenderImage, IntoElement, MouseButton,
     Render, Rgba, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
@@ -140,7 +140,7 @@ impl AddonsScreen {
         true
     }
 
-    fn logo(&self, row: &AddonRow, cx: &Context<Self>) -> Option<Arc<Image>> {
+    fn logo(&self, row: &AddonRow, cx: &Context<Self>) -> Option<Arc<RenderImage>> {
         row.logo
             .as_ref()
             .and_then(|url| self.posters.read(cx).get(url))
@@ -183,7 +183,7 @@ impl AddonsScreen {
             .iter()
             .filter_map(|(_, row)| row.logo.clone())
             .collect();
-        let cards: Vec<(usize, AddonRow, Option<Arc<Image>>)> = shown
+        let cards: Vec<(usize, AddonRow, Option<Arc<RenderImage>>)> = shown
             .into_iter()
             .map(|(index, row)| (index, row.clone(), self.logo(row, cx)))
             .collect();
@@ -470,7 +470,7 @@ fn link(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
 fn addon_card(
     index: usize,
     row: &AddonRow,
-    logo: Option<Arc<Image>>,
+    logo: Option<Arc<RenderImage>>,
     cx: &mut Context<AddonsScreen>,
 ) -> impl IntoElement {
     let (color, _) = health_text(row);
@@ -588,7 +588,7 @@ fn addon_card(
 fn detail_hero(
     index: usize,
     row: &AddonRow,
-    logo: Option<Arc<Image>>,
+    logo: Option<Arc<RenderImage>>,
     cx: &mut Context<AddonsScreen>,
 ) -> Div {
     let (color, health) = health_text(row);

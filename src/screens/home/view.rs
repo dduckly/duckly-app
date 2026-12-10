@@ -191,7 +191,10 @@ impl HomeScreen {
     fn cards(&mut self, row: usize, start: usize, cx: &mut Context<Self>) -> Div {
         let columns = self.model.columns();
         let cards = self.model.line_cards(row, start).to_vec();
-        let wanted: Vec<Url> = cards.iter().filter_map(|card| card.poster.clone()).collect();
+        let wanted: Vec<Url> = cards
+            .iter()
+            .filter_map(|card| card.poster.clone())
+            .collect();
         if !wanted.is_empty() {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));

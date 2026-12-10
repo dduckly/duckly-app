@@ -10,7 +10,7 @@ use std::sync::Arc;
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, ScrollHandle,
+    Context, Div, Entity, EventEmitter, FontWeight, RenderImage, IntoElement, Render, ScrollHandle,
     Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
@@ -404,7 +404,7 @@ fn credit(label: &'static str, names: &[String], limit: usize) -> Option<Div> {
 /// arrived; `room` is kept free on the right for the streams panel.
 fn episodes(
     model: &DetailModel,
-    stills: Vec<Option<Arc<Image>>>,
+    stills: Vec<Option<Arc<RenderImage>>>,
     room: f32,
     cx: &mut Context<DetailScreen>,
 ) -> Div {
@@ -496,7 +496,7 @@ fn episode_row(
     index: usize,
     episode: &Episode,
     chosen: bool,
-    still: Option<Arc<Image>>,
+    still: Option<Arc<RenderImage>>,
 ) -> Stateful<Div> {
     let number = episode
         .episode

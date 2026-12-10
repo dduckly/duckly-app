@@ -653,10 +653,7 @@ mod tests {
     fn rows_that_are_not_ready_take_one_line() {
         let mut model = HomeModel::default();
         model.apply(&HomeView {
-            shelves: vec![
-                shelf(Loadable::Loading),
-                shelf(Loadable::Ready(Vec::new())),
-            ],
+            shelves: vec![shelf(Loadable::Loading), shelf(Loadable::Ready(Vec::new()))],
         });
         assert_eq!(
             model.lines(),

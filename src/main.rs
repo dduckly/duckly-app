@@ -22,6 +22,7 @@ mod posters;
 mod root;
 mod screens;
 mod settings;
+mod splice;
 mod theme;
 mod toasts;
 mod widgets;

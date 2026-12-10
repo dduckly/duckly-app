@@ -1,20 +1,25 @@
 //! GPUI view of the home screen: one row per shelf, each a line of the poster grid with
 //! `from <addon>` and "See all". An opened row grows downwards; nothing scrolls sideways.
+//!
+//! The page is a lazy list of lines (a row's header, each line of its grid, "Show more"),
+//! so however far rows are opened, only the lines in sight are laid out and drawn, and
+//! only their posters are asked for.
 
 use std::collections::BTreeMap;
 
 use duckly::model::{ProviderId, Url};
 use duckly::protocol::HomeView;
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, ListAlignment,
+    ListState, Render, Subscription, Window, div, list, prelude::*, px,
 };
 
-use super::model::{HomeModel, More, Msg, Row, RowState, columns_for};
+use super::model::{HomeModel, Line, More, Msg, RowState, columns_for};
 use crate::action::Action;
 use crate::navigator::Route;
 use crate::posters::Posters;
 use crate::screens::library::ContinueCard;
+use crate::splice;
 use crate::theme;
 use crate::widgets::button::{Kind, button, loading_button};
 use crate::widgets::layout::section_title;
@@ -22,17 +27,29 @@ use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
 
-/// How close to the bottom (in pixels) scrolling must come before more rows are drawn.
-const LOOKAHEAD_Y: f32 = 480.0;
-
 /// Continue-watching frames on Home, one line of the design's four.
 const CONTINUE_COLUMNS: usize = 4;
+
+/// Space above the first line and below the last, and between rows, in pixels.
+const PAGE_TOP: f32 = 40.0;
+const PAGE_BOTTOM: f32 = 48.0;
+const ROW_GAP: f32 = 52.0;
+
+/// One item of the page's lazy list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    /// "Continue watching", at the top while there is something to continue.
+    Continue,
+    /// A line of the rows.
+    Line(Line),
+}
 
 /// The home screen entity. It owns the model and reports user input as an `Action`.
 pub struct HomeScreen {
     model: HomeModel,
-    /// Scroll position of the page, to draw more rows near its bottom.
-    page_scroll: ScrollHandle,
+    /// The page's lazy list, and the items it was last told about.
+    list: ListState,
+    items: Vec<Item>,
     /// Poster images, shared by the screens.
     posters: Entity<Posters>,
     /// Started, unfinished titles, most recent first (engine decision 043).
@@ -54,7 +71,8 @@ impl HomeScreen {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
         Self {
             model: HomeModel::default(),
-            page_scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(800.)),
+            items: Vec::new(),
             posters,
             continue_cards: Vec::new(),
             _posters_changed: posters_changed,
@@ -75,26 +93,144 @@ impl HomeScreen {
         }
     }
 
-    /// Page scrolled: near the bottom, draw the next rows.
-    fn page_scrolled(&mut self, cx: &mut Context<Self>) {
-        if self.model.hidden_rows() == 0 {
-            return;
-        }
-        let offset = self.page_scroll.offset();
-        let max = self.page_scroll.max_offset();
-        // Offsets are negative while scrolled; `max + offset` is what is left below.
-        if max.y + offset.y <= px(LOOKAHEAD_Y) {
-            self.model.update(Msg::NearBottom);
-            cx.notify();
-        }
-    }
-
     fn send(&mut self, msg: Msg, cx: &mut Context<Self>) {
         let action = self.model.update(msg);
         if action != Action::None {
             cx.emit(action);
         }
         cx.notify();
+    }
+
+    /// Tells the list which items changed, and only those, so it keeps its place.
+    fn sync_items(&mut self) {
+        let mut items = Vec::new();
+        if !self.continue_cards.is_empty() {
+            items.push(Item::Continue);
+        }
+        items.extend(self.model.lines().into_iter().map(Item::Line));
+        if let Some((range, count)) = splice::changed(&self.items, &items) {
+            self.list.splice(range, count);
+            self.items = items;
+        }
+    }
+
+    /// One item of the list, with the page's padding and the space around it.
+    fn item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.items.get(index).copied() else {
+            return div().into_any_element();
+        };
+        let (body, below) = match item {
+            Item::Continue => (
+                self.continue_row(cx)
+                    .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+                0.0,
+            ),
+            Item::Line(Line::Header(row)) => (self.header(row, cx).into_any_element(), 18.0),
+            Item::Line(Line::Cards { row, start }) => {
+                (self.cards(row, start, cx).into_any_element(), 16.0)
+            }
+            Item::Line(Line::Loading(row)) => (
+                skeleton::poster_line(("row-sk", row), self.model.columns()).into_any_element(),
+                0.0,
+            ),
+            Item::Line(Line::Failed(row)) => (failed(&self.model, row, cx).into_any_element(), 0.0),
+            Item::Line(Line::Empty(_)) => (
+                notice("This list is empty.", theme::muted()).into_any_element(),
+                0.0,
+            ),
+            Item::Line(Line::Footer(row)) => (self.footer(row, cx).into_any_element(), 0.0),
+        };
+        let above = if index == 0 {
+            PAGE_TOP
+        } else if matches!(item, Item::Line(Line::Header(_))) {
+            ROW_GAP
+        } else {
+            0.0
+        };
+        let below = if index.saturating_add(1) == self.items.len() {
+            below + PAGE_BOTTOM
+        } else {
+            below
+        };
+        div()
+            .px_12()
+            .pt(px(above))
+            .pb(px(below))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A row's title, its addon and, until it is opened, "See all".
+    fn header(&self, index: usize, cx: &mut Context<Self>) -> Div {
+        let Some(row) = self.model.row(index) else {
+            return div();
+        };
+        let see_all = (!row.opened && row.more() != More::None).then(|| {
+            div()
+                .id(("see-all", index))
+                .ml_auto()
+                .text_size(px(13.))
+                .text_color(theme::accent())
+                .cursor_pointer()
+                .hover(|style| style.text_color(theme::accent_hi()))
+                .child("See all")
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::More { row: index }, cx)
+                }))
+        });
+        div()
+            .flex()
+            .items_baseline()
+            .gap_3()
+            .child(section_title(row.title.clone(), 24., None))
+            .child(source_line(&row.source))
+            .children(see_all)
+    }
+
+    /// One line of a row's poster grid; its posters are asked for as it comes into sight.
+    fn cards(&mut self, row: usize, start: usize, cx: &mut Context<Self>) -> Div {
+        let columns = self.model.columns();
+        let cards = self.model.line_cards(row, start).to_vec();
+        let wanted: Vec<Url> = cards.iter().filter_map(|card| card.poster.clone()).collect();
+        if !wanted.is_empty() {
+            self.posters
+                .update(cx, |posters, cx| posters.want(wanted, cx));
+        }
+        let mut grid = div()
+            .grid()
+            .grid_cols(u16::try_from(columns).unwrap_or(8))
+            .gap_4();
+        for (offset, card) in cards.iter().enumerate() {
+            let index = start.saturating_add(offset);
+            let image = card
+                .poster
+                .as_ref()
+                .and_then(|url| self.posters.read(cx).get(url));
+            grid = grid.child(
+                poster::card(
+                    ("card", row.saturating_mul(10_000).saturating_add(index)),
+                    &card.title,
+                    card.year.as_deref(),
+                    image,
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::OpenCard { row, index }, cx)
+                })),
+            );
+        }
+        grid
+    }
+
+    /// "Show more" under an opened row, or its spinner while a page loads.
+    fn footer(&self, index: usize, cx: &mut Context<Self>) -> Div {
+        let more = self.model.row(index).map_or(More::None, |row| row.more());
+        let control = match more {
+            More::Loading => loading_button(("more", index), "Loading…"),
+            _ => button(("more", index), "Show more", Kind::Ghost).on_click(cx.listener(
+                move |this, _event, _window, cx| this.send(Msg::More { row: index }, cx),
+            )),
+        };
+        div().flex().justify_center().pt(px(2.)).child(control)
     }
 }
 
@@ -167,44 +303,34 @@ impl Render for HomeScreen {
         // The grid follows the window: 8 columns at the design's 1440 px.
         let width = f32::from(window.viewport_size().width);
         self.model.set_columns(columns_for(width));
-        let columns = self.model.columns();
-        let mut page = div()
-            .id("home")
-            .flex_1()
-            .overflow_y_scroll()
-            .track_scroll(&self.page_scroll)
-            .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
-            .flex()
-            .flex_col()
-            .gap(px(52.))
-            .px_12()
-            .pt_10()
-            .pb_12()
-            .children(self.continue_row(cx));
-        if !self.model.is_loaded() {
-            return page.children((0..3_usize).map(|n| skeleton::shelf(("home-sk", n), columns)));
+        if !self.model.is_loaded() || self.model.is_empty() {
+            let columns = self.model.columns();
+            let page = div()
+                .id("home")
+                .flex_1()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(ROW_GAP))
+                .px_12()
+                .pt_10()
+                .pb_12()
+                .children(self.continue_row(cx));
+            let page = if self.model.is_loaded() {
+                page.child(empty_state(cx))
+            } else {
+                page.children((0..3_usize).map(|n| skeleton::shelf(("home-sk", n), columns)))
+            };
+            return page.into_any_element();
         }
-        if self.model.is_empty() {
-            return page.child(empty_state(cx));
-        }
-        // Ask for the posters about to be drawn; the rest load when their rows are drawn.
-        let wanted: Vec<Url> = self
-            .model
-            .visible_rows()
-            .iter()
-            .flat_map(|row| row.visible().iter().filter_map(|card| card.poster.clone()))
-            .collect();
-        if !wanted.is_empty() {
-            self.posters
-                .update(cx, |posters, cx| posters.want(wanted, cx));
-        }
-        for (index, row) in self.model.visible_rows().iter().enumerate() {
-            page = page.child(render_row(index, row, columns, &self.posters, cx));
-        }
-        if self.model.hidden_rows() > 0 {
-            page = page.child(skeleton::shelf("home-more-sk", columns));
-        }
-        page
+        self.sync_items();
+        list(
+            self.list.clone(),
+            cx.processor(|this, index: usize, _window, cx| this.item(index, cx)),
+        )
+        .flex_1()
+        .min_h_0()
+        .into_any_element()
     }
 }
 
@@ -250,104 +376,25 @@ fn source_line(addon: &str) -> Div {
         )
 }
 
-fn render_row(
-    index: usize,
-    row: &Row,
-    columns: usize,
-    posters: &Entity<Posters>,
-    cx: &mut Context<HomeScreen>,
-) -> impl IntoElement {
-    let more = row.more();
-    // "See all" opens a row the first time; after that the button under the grid goes on.
-    let see_all =
-        (!row.opened && more != More::None).then(|| {
-            div()
-                .id(("see-all", index))
-                .ml_auto()
-                .text_size(px(13.))
-                .text_color(theme::accent())
-                .cursor_pointer()
-                .hover(|style| style.text_color(theme::accent_hi()))
-                .child("See all")
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.send(Msg::More { row: index }, cx)
-                }))
-        });
-    let header = div()
-        .flex()
-        .items_baseline()
-        .gap_3()
-        .child(section_title(row.title.clone(), 24., None))
-        .child(source_line(&row.source))
-        .children(see_all);
-    let body = match &row.state {
-        RowState::Loading => skeleton::poster_line(("row-sk", index), columns).into_any_element(),
-        RowState::Failed(text) => div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(notice(
-                format!("{} could not load this row: {text}", row.source),
-                theme::danger(),
-            ))
-            .child(
-                button(("retry-row", index), "Try again", Kind::Ghost)
-                    .on_click(cx.listener(|_this, _event, _window, cx| cx.emit(Action::Reload))),
-            )
-            .into_any_element(),
-        RowState::Empty => notice("This list is empty.", theme::muted()).into_any_element(),
-        RowState::Items(_) => grid(index, row, columns, posters, cx).into_any_element(),
+/// A row whose addon failed: the reason and "Try again".
+fn failed(model: &HomeModel, index: usize, cx: &mut Context<HomeScreen>) -> Div {
+    let (source, text) = match model.row(index) {
+        Some(row) => match &row.state {
+            RowState::Failed(text) => (row.source.clone(), text.clone()),
+            _ => (row.source.clone(), String::new()),
+        },
+        None => (String::new(), String::new()),
     };
-    let footer = (row.opened && more != More::None).then(|| {
-        let control = match more {
-            More::Loading => loading_button(("more", index), "Loading…"),
-            _ => button(("more", index), "Show more", Kind::Ghost).on_click(cx.listener(
-                move |this, _event, _window, cx| this.send(Msg::More { row: index }, cx),
-            )),
-        };
-        div().flex().justify_center().child(control)
-    });
     div()
         .flex()
-        .flex_col()
-        .gap(px(18.))
-        .child(header)
-        .child(body)
-        .children(footer)
-}
-
-fn grid(
-    index: usize,
-    row: &Row,
-    columns: usize,
-    posters: &Entity<Posters>,
-    cx: &mut Context<HomeScreen>,
-) -> Div {
-    let mut grid = div()
-        .grid()
-        .grid_cols(u16::try_from(columns).unwrap_or(8))
-        .gap_4();
-    for (card_index, card) in row.visible().iter().enumerate() {
-        let image = card
-            .poster
-            .as_ref()
-            .and_then(|url| posters.read(cx).get(url));
-        let poster = poster::card(
-            ("card", index * 10_000 + card_index),
-            &card.title,
-            card.year.as_deref(),
-            image,
+        .items_center()
+        .gap_3()
+        .child(notice(
+            format!("{source} could not load this row: {text}"),
+            theme::danger(),
+        ))
+        .child(
+            button(("retry-row", index), "Try again", Kind::Ghost)
+                .on_click(cx.listener(|_this, _event, _window, cx| cx.emit(Action::Reload))),
         )
-        .on_click(cx.listener(move |this, _event, _window, cx| {
-            this.send(
-                Msg::OpenCard {
-                    row: index,
-                    index: card_index,
-                },
-                cx,
-            )
-        }));
-        grid = grid.child(poster);
-    }
-    grid
 }

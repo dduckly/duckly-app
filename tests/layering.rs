@@ -112,6 +112,7 @@ fn models_and_pure_modules_know_neither_gpui_nor_io() -> Result<()> {
                         | "outcomes.rs"
                         | "toasts.rs"
                         | "languages.rs"
+                        | "splice.rs"
                 )
         })
         .collect();

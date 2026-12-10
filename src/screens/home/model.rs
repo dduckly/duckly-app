@@ -35,9 +35,6 @@ pub fn columns_for(width: f32) -> usize {
     fit.clamp(MIN_COLUMNS, MAX_COLUMNS)
 }
 
-/// Rows drawn at first, and added each time the page nears its bottom.
-pub const ROWS_STEP: usize = 6;
-
 /// One title in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
@@ -75,6 +72,29 @@ pub enum More {
     Fetch,
     /// The next page is on its way.
     Loading,
+}
+
+/// One line of the home page, as its lazy list draws it: only the lines in sight are
+/// laid out and drawn, however far rows were opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// A row's title, its addon and "See all".
+    Header(usize),
+    /// One line of a row's poster grid: the posters from `start`, a line's worth.
+    Cards {
+        /// Row index.
+        row: usize,
+        /// Index of the line's first card.
+        start: usize,
+    },
+    /// A row still loading: a line of skeleton posters.
+    Loading(usize),
+    /// A row whose addon failed.
+    Failed(usize),
+    /// A row the addon left empty.
+    Empty(usize),
+    /// "Show more", or its spinner, under an opened row.
+    Footer(usize),
 }
 
 /// One horizontal row.
@@ -145,8 +165,6 @@ pub enum Msg {
         /// Row index.
         row: usize,
     },
-    /// The page was scrolled close to its bottom: draw more rows.
-    NearBottom,
 }
 
 /// State of the home screen.
@@ -163,8 +181,6 @@ pub struct HomeModel {
     columns: usize,
     /// Addon names by id, for row headers and failure messages.
     names: BTreeMap<ProviderId, String>,
-    /// Rows drawn beyond the first `ROWS_STEP`, grown as the page is scrolled.
-    extra_rows: usize,
 }
 
 impl Default for HomeModel {
@@ -175,7 +191,6 @@ impl Default for HomeModel {
             limits: HashMap::new(),
             columns: COLUMNS,
             names: BTreeMap::new(),
-            extra_rows: 0,
         }
     }
 }
@@ -245,17 +260,41 @@ impl HomeModel {
         true
     }
 
-    /// The rows to draw now: the first ones, more as the page is scrolled.
-    pub fn visible_rows(&self) -> &[Row] {
-        let shown = ROWS_STEP.saturating_add(self.extra_rows);
-        self.rows
-            .get(..shown.min(self.rows.len()))
-            .unwrap_or_default()
+    /// The row at `index`.
+    pub fn row(&self, index: usize) -> Option<&Row> {
+        self.rows.get(index)
     }
 
-    /// Rows not drawn yet.
-    pub fn hidden_rows(&self) -> usize {
-        self.rows.len().saturating_sub(self.visible_rows().len())
+    /// The page as lines: per row its header, its grid line by line (or what it shows
+    /// instead) and "Show more" once opened.
+    pub fn lines(&self) -> Vec<Line> {
+        let mut lines = Vec::new();
+        for (index, row) in self.rows.iter().enumerate() {
+            lines.push(Line::Header(index));
+            match &row.state {
+                RowState::Loading => lines.push(Line::Loading(index)),
+                RowState::Failed(_) => lines.push(Line::Failed(index)),
+                RowState::Empty => lines.push(Line::Empty(index)),
+                RowState::Items(_) => lines.extend(
+                    (0..row.visible().len())
+                        .step_by(self.columns.max(1))
+                        .map(|start| Line::Cards { row: index, start }),
+                ),
+            }
+            if row.opened && row.more() != More::None {
+                lines.push(Line::Footer(index));
+            }
+        }
+        lines
+    }
+
+    /// The cards of the grid line starting at `start` of row `row`.
+    pub fn line_cards(&self, row: usize, start: usize) -> &[Card] {
+        let Some(cards) = self.rows.get(row).map(Row::visible) else {
+            return &[];
+        };
+        let end = start.saturating_add(self.columns).min(cards.len());
+        cards.get(start..end).unwrap_or_default()
     }
 
     /// Rows in provider priority order.
@@ -312,12 +351,6 @@ impl HomeModel {
                 row.limit = self.columns.saturating_add(extra);
                 row.opened = true;
                 action
-            }
-            Msg::NearBottom => {
-                if self.hidden_rows() > 0 {
-                    self.extra_rows = self.extra_rows.saturating_add(ROWS_STEP);
-                }
-                Action::None
             }
         }
     }
@@ -594,18 +627,46 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_drawn_a_few_at_a_time() {
+    fn the_page_is_a_list_of_lines_one_per_grid_line() {
+        let mut model = HomeModel::default();
+        model.apply(&paged(COLUMNS * 5, Some(10), false));
+        assert_eq!(
+            model.lines(),
+            vec![Line::Header(0), Line::Cards { row: 0, start: 0 }]
+        );
+        model.update(Msg::More { row: 0 });
+        let lines = model.lines();
+        // One line plus ROW_STEP more posters, then "Show more".
+        assert_eq!(lines.first(), Some(&Line::Header(0)));
+        assert_eq!(lines.last(), Some(&Line::Footer(0)));
+        let cards = lines
+            .iter()
+            .filter(|line| matches!(line, Line::Cards { .. }))
+            .count();
+        assert_eq!(cards, (COLUMNS + ROW_STEP).div_ceil(COLUMNS));
+        assert_eq!(model.line_cards(0, COLUMNS).len(), COLUMNS);
+        assert!(model.line_cards(0, COLUMNS * 9).is_empty());
+        assert!(model.line_cards(3, 0).is_empty());
+    }
+
+    #[test]
+    fn rows_that_are_not_ready_take_one_line() {
         let mut model = HomeModel::default();
         model.apply(&HomeView {
-            shelves: (0..10).map(|_| shelf(Loadable::Loading)).collect(),
+            shelves: vec![
+                shelf(Loadable::Loading),
+                shelf(Loadable::Ready(Vec::new())),
+            ],
         });
-        assert_eq!(model.visible_rows().len(), ROWS_STEP);
-        assert_eq!(model.hidden_rows(), 10 - ROWS_STEP);
-        model.update(Msg::NearBottom);
-        assert_eq!(model.visible_rows().len(), 10);
-        assert_eq!(model.hidden_rows(), 0);
-        model.update(Msg::NearBottom);
-        assert_eq!(model.visible_rows().len(), 10);
+        assert_eq!(
+            model.lines(),
+            vec![
+                Line::Header(0),
+                Line::Loading(0),
+                Line::Header(1),
+                Line::Empty(1)
+            ]
+        );
     }
 
     #[test]

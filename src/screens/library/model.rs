@@ -214,8 +214,14 @@ mod tests {
 
     #[test]
     fn an_episode_saved_with_its_id_reads_as_season_and_number() {
-        assert_eq!(episode_label(Some("tt1:1:2"), "tt1:1:2").as_deref(), Some("S1 · E2"));
-        assert_eq!(episode_label(Some("Pilot"), "tt1:1:2").as_deref(), Some("Pilot"));
+        assert_eq!(
+            episode_label(Some("tt1:1:2"), "tt1:1:2").as_deref(),
+            Some("S1 · E2")
+        );
+        assert_eq!(
+            episode_label(Some("Pilot"), "tt1:1:2").as_deref(),
+            Some("Pilot")
+        );
         assert_eq!(episode_label(Some("kitsu"), "kitsu"), None);
         assert_eq!(episode_label(Some("  "), "tt1:1:2"), None);
         assert_eq!(episode_label(None, "tt1:1:2"), None);

@@ -415,6 +415,35 @@ impl PlayerModel {
     }
 }
 
+/// The player's title. The engine sends `Show - Episode name` (or the video id in place
+/// of the name, for older downloads); for an episode, whose id ends in season and number
+/// (`tt1:2:5`), this becomes `Show · S2 E5 · Episode name`. Other titles stay as they are.
+pub fn player_title(title: &str, video_id: Option<&str>) -> String {
+    let Some((season, episode)) = video_id.and_then(season_and_episode) else {
+        return title.to_owned();
+    };
+    let mark = format!("S{season} E{episode}");
+    let (show, name) = match title.split_once(" - ") {
+        Some((show, name)) => (show.trim(), name.trim()),
+        None => (title.trim(), ""),
+    };
+    if name.is_empty() || Some(name) == video_id {
+        format!("{show} · {mark}")
+    } else {
+        format!("{show} · {mark} · {name}")
+    }
+}
+
+/// Season and episode from a video id that ends in them: `tt1:2:5` → (2, 5).
+fn season_and_episode(id: &str) -> Option<(u32, u32)> {
+    let mut parts = id.rsplit(':');
+    let episode = parts.next()?.parse().ok()?;
+    let season = parts.next()?.parse().ok()?;
+    // At least the title's own id before them.
+    parts.next().filter(|rest| !rest.is_empty())?;
+    Some((season, episode))
+}
+
 /// A network speed as people read it: `850 KB/s`, `2.4 MB/s`; `None` for nothing.
 pub fn speed(bytes_per_second: u64) -> Option<String> {
     const KB: f64 = 1000.0;
@@ -752,5 +781,21 @@ mod tests {
         assert!((fraction(25.0, 100.0) - 0.25).abs() < 1e-9);
         assert_eq!(fraction(-5.0, 100.0), 0.0);
         assert_eq!(fraction(5.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn an_episode_title_names_its_season_and_number() {
+        assert_eq!(
+            player_title("Loki - Glorious Purpose", Some("tt9140554:1:1")),
+            "Loki · S1 E1 · Glorious Purpose"
+        );
+        assert_eq!(
+            player_title("Dexter - tt32252772:1:1", Some("tt32252772:1:1")),
+            "Dexter · S1 E1"
+        );
+        assert_eq!(player_title("Loki", Some("tt9140554:2:3")), "Loki · S2 E3");
+        assert_eq!(player_title("The Film", Some("tt0000001")), "The Film");
+        assert_eq!(player_title("Anime - Ep", Some("kitsu:12")), "Anime - Ep");
+        assert_eq!(player_title("Film", None), "Film");
     }
 }

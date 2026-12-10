@@ -30,7 +30,7 @@ use crate::screens::detail::DetailScreen;
 use crate::screens::downloads::{self, DownloadsScreen};
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
-use crate::screens::player::{PlayerScreen, Retired};
+use crate::screens::player::{PlayerScreen, Retired, player_title};
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::streams::{StreamsScreen, placeholder_panel};
@@ -916,6 +916,7 @@ impl Root {
             .as_ref()
             .map(|prefs| (tags(&prefs.audio_langs), tags(&prefs.subtitle_langs)))
             .unwrap_or_default();
+        let title = player_title(&handle.title, video.as_ref().map(|video| video.id.as_str()));
         let (session, mut feed) = bridge.open_video(
             handle,
             &self.app_settings,
@@ -927,7 +928,6 @@ impl Root {
         let subtitles =
             video.map(|video| pump(bridge.subtitles(video), cx, apply_player_subtitles));
         let retired = self.retired_frames.clone();
-        let title = handle.title.clone();
         let screen = cx.new(|cx| PlayerScreen::new(title, retired, cx));
         let subscription = cx
             .subscribe(&screen, |this: &mut Self, _screen, action: &Action, cx| {

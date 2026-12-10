@@ -314,7 +314,10 @@ fn episode_name(title: &str, id: &str, number: Option<u32>) -> String {
     if !title.is_empty() && title != id {
         return title.to_owned();
     }
-    number.map_or_else(|| "Episode".to_owned(), |number| format!("Episode {number}"))
+    number.map_or_else(
+        || "Episode".to_owned(),
+        |number| format!("Episode {number}"),
+    )
 }
 
 fn episode_title(show: &str, episode: &Episode) -> String {

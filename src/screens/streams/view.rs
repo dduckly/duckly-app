@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use duckly::model::{ProviderId, VideoRef};
 use duckly::protocol::{StreamsView, SubtitlesView};
 use gpui::{
-    AnyElement, Context, Div, EventEmitter, FontWeight, IntoElement, ListAlignment, ListState,
+    AnyElement, ClickEvent, Context, Div, EventEmitter, FontWeight, IntoElement, ListAlignment, ListState,
     Render, Stateful, Window, div, list, prelude::*, px,
 };
 
@@ -39,6 +39,8 @@ pub struct StreamsScreen {
     /// The lazy list of streams and the lines it was built from.
     list: ListState,
     entries: Vec<Entry>,
+    /// The stream clicked once: highlighted; a double click or its Play button plays it.
+    chosen: Option<duckly::model::StreamId>,
 }
 
 impl EventEmitter<Action> for StreamsScreen {}
@@ -51,6 +53,7 @@ impl StreamsScreen {
             model: StreamsModel::new(video, title, show_unsupported),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             entries: Vec::new(),
+            chosen: None,
         }
     }
 
@@ -461,7 +464,7 @@ impl StreamsScreen {
                     _ => None,
                 };
                 line.pb(px(2.))
-                    .child(stream_line(index, row, preparing, cx))
+                    .child(stream_line(index, row, preparing, self.chosen.as_ref(), cx))
                     .into_any_element()
             }
             Entry::UnsupportedToggle(hidden) => {
@@ -808,16 +811,20 @@ fn group_header(addon: String, count: usize) -> Div {
         )
 }
 
-/// One playable stream with its Play button. The engine's best match is highlighted
-/// (the first stream), as is the one being prepared; the whole row plays.
+/// One playable stream with its Play button. The one clicked once is highlighted (the
+/// engine's best match, the first, until then), as is the one being prepared. A click
+/// on the row picks it; a double click or the Play button plays it, so a stray click
+/// never starts a stream.
 fn stream_line(
     index: usize,
     row: &StreamRow,
     preparing: Option<&duckly::model::StreamId>,
+    chosen: Option<&duckly::model::StreamId>,
     cx: &mut Context<StreamsScreen>,
 ) -> Stateful<Div> {
     let this_one = preparing == Some(&row.id);
-    let selected = this_one || (preparing.is_none() && index == 0);
+    let picked = chosen.map_or(index == 0, |chosen| chosen == &row.id);
+    let selected = this_one || (preparing.is_none() && picked);
     let play = if this_one {
         play_button(("play", index), true).child(spinner(("play-spin", index), 14., theme::ink()))
     } else if preparing.is_some() {
@@ -830,14 +837,28 @@ fn stream_line(
         } else {
             theme::text()
         };
-        play_button(("play", index), selected).child(icon(Icon::Play, 12., ink))
+        play_button(("play", index), selected)
+            .child(icon(Icon::Play, 12., ink))
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                // The row under it must not take this click as well.
+                cx.stop_propagation();
+                this.send(Msg::Play(index), cx);
+            }))
     };
     let line = stream_row(("stream", index), row, selected).child(play);
     if preparing.is_some() {
         return line;
     }
+    let id = row.id.clone();
     line.cursor_pointer()
-        .on_click(cx.listener(move |this, _event, _window, cx| this.send(Msg::Play(index), cx)))
+        .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+            if event.click_count() >= 2 {
+                this.send(Msg::Play(index), cx);
+            } else if this.chosen.as_ref() != Some(&id) {
+                this.chosen = Some(id.clone());
+                cx.notify();
+            }
+        }))
 }
 
 fn play_button(id: impl Into<gpui::ElementId>, selected: bool) -> Stateful<Div> {

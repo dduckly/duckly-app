@@ -79,15 +79,11 @@ pub fn cards(view: &ContinueView) -> Vec<ContinueCard> {
             let left = item
                 .duration_ms
                 .and_then(|duration| time_left(item.position_ms, duration));
-            let episode = item
-                .video_title
-                .as_deref()
-                .map(str::trim)
-                .filter(|title| !title.is_empty());
+            let episode = episode_label(item.video_title.as_deref(), &item.video.id);
             ContinueCard {
                 media: item.media.clone(),
                 title: item.title.clone(),
-                episode: episode.map(str::to_owned),
+                episode,
                 left,
                 poster: item.poster.clone(),
                 progress: item
@@ -115,6 +111,20 @@ fn time_left(position_ms: u64, duration_ms: u64) -> Option<String> {
         1..=59 => Some(format!("{minutes} min left")),
         _ => Some(format!("{} h {} min left", minutes / 60, minutes % 60)),
     }
+}
+
+/// The episode line of a card. Titles saved before the engine read episode names from
+/// `name` (engine decision 053) carry the video id instead (`tt1:1:2`); those read as
+/// `S1 · E2`, or are left out when the id says nothing.
+fn episode_label(title: Option<&str>, video_id: &str) -> Option<String> {
+    let title = title.map(str::trim).filter(|title| !title.is_empty())?;
+    if title != video_id {
+        return Some(title.to_owned());
+    }
+    let mut parts = video_id.rsplit(':');
+    let episode: u32 = parts.next()?.parse().ok()?;
+    let season: u32 = parts.next()?.parse().ok()?;
+    Some(format!("S{season} · E{episode}"))
 }
 
 #[cfg(test)]
@@ -200,5 +210,14 @@ mod tests {
         );
         assert_eq!(time_left(10, 10), None);
         assert_eq!(permille(90, 60), Some(1000));
+    }
+
+    #[test]
+    fn an_episode_saved_with_its_id_reads_as_season_and_number() {
+        assert_eq!(episode_label(Some("tt1:1:2"), "tt1:1:2").as_deref(), Some("S1 · E2"));
+        assert_eq!(episode_label(Some("Pilot"), "tt1:1:2").as_deref(), Some("Pilot"));
+        assert_eq!(episode_label(Some("kitsu"), "kitsu"), None);
+        assert_eq!(episode_label(Some("  "), "tt1:1:2"), None);
+        assert_eq!(episode_label(None, "tt1:1:2"), None);
     }
 }

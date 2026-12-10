@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use duckly::model::{DownloadInfo, MediaRef, Url};
+use duckly::model::{DownloadInfo, MediaRef, Url, VideoRef};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, RenderImage, IntoElement, Render, Stateful,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, RenderImage, Stateful,
     Subscription, Window, div, prelude::*, px, relative,
 };
 
@@ -33,6 +33,8 @@ pub struct DownloadsScreen {
     /// download shows the one of the title it was played as.
     continue_posters: Vec<(MediaRef, Url)>,
     library_posters: Vec<(MediaRef, Url)>,
+    /// Posters the root looked up from the addons, for titles the app knows nothing of.
+    found_posters: Vec<(MediaRef, Url)>,
     _posters_changed: Subscription,
 }
 
@@ -49,6 +51,7 @@ impl DownloadsScreen {
             posters,
             continue_posters: Vec::new(),
             library_posters: Vec::new(),
+            found_posters: Vec::new(),
             _posters_changed: posters_changed,
         }
     }
@@ -69,10 +72,25 @@ impl DownloadsScreen {
         }
     }
 
+    /// Posters looked up from the addons for downloads of unknown titles.
+    pub fn set_found_posters(&mut self, found: Vec<(MediaRef, Url)>, cx: &mut Context<Self>) {
+        if found != self.found_posters {
+            self.found_posters = found;
+            cx.notify();
+        }
+    }
+
+    /// The poster address for a download played as `video`, if any title the app knows
+    /// has one.
+    pub fn poster_url(&self, video: Option<&VideoRef>) -> Option<Url> {
+        poster_for(video, &self.continue_posters)
+            .or_else(|| poster_for(video, &self.library_posters))
+            .or_else(|| poster_for(video, &self.found_posters))
+    }
+
     /// The poster image of a download, asking for it when it is not loaded yet.
     fn poster(&self, row: &DownloadRow, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        let url = poster_for(row.video.as_ref(), &self.continue_posters)
-            .or_else(|| poster_for(row.video.as_ref(), &self.library_posters))?;
+        let url = self.poster_url(row.video.as_ref())?;
         let image = self.posters.read(cx).get(&url);
         if image.is_none() {
             self.posters

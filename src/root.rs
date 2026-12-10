@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use duckly::Playback;
-use duckly::model::{LangTag, MediaRef, Preferences, ProviderId, QueryId, StreamId, Url, VideoRef};
-use duckly::protocol::{AddonsView, Command, Event, InstallPreview, PlayHandle, View};
+use duckly::model::{DownloadInfo, LangTag, MediaRef, Preferences, ProviderId, QueryId, StreamId, Url, VideoRef};
+use duckly::protocol::{AddonsView, Command, Event, InstallPreview, Loadable, PlayHandle, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
     IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage, Stateful,
@@ -25,7 +25,7 @@ use crate::navigator::{Navigator, Route};
 use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
-use crate::screens::downloads::DownloadsScreen;
+use crate::screens::downloads::{self, DownloadsScreen};
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
 use crate::screens::player::{PlayerScreen, Retired};
@@ -109,6 +109,10 @@ pub struct Root {
     downloads: Entity<DownloadsScreen>,
     /// Polls the downloads list while the Downloads screen is open.
     downloads_feed: Option<Task<()>>,
+    /// Download videos whose poster was looked up from the addons (asked once each), and
+    /// the posters found that way.
+    poster_lookups: Vec<VideoRef>,
+    found_posters: Vec<(MediaRef, Url)>,
     /// Notices in the corner.
     toasts: ToastQueue,
     /// The live search. Replacing or dropping it cancels the engine query.
@@ -258,6 +262,8 @@ impl Root {
             settings,
             downloads,
             downloads_feed: None,
+            poster_lookups: Vec::new(),
+            found_posters: Vec::new(),
             search_feed: None,
             toasts: ToastQueue::default(),
             detail: None,
@@ -731,12 +737,64 @@ impl Root {
                 let applied = this.update(cx, |root, cx| {
                     root.downloads
                         .update(cx, |screen, cx| screen.apply(&list, cx));
+                    root.look_up_download_posters(&list, cx);
                 });
                 if applied.is_err() {
                     break;
                 }
             }
         }));
+    }
+
+    /// Downloads of titles the app has no poster for (not in Continue watching or the
+    /// Library): their details are asked from the addons once, for the poster.
+    fn look_up_download_posters(&mut self, list: &[DownloadInfo], cx: &mut Context<Self>) {
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        for video in list.iter().filter_map(|item| item.video.as_ref()) {
+            if self.poster_lookups.contains(video)
+                || self
+                    .downloads
+                    .read(cx)
+                    .poster_url(Some(video))
+                    .is_some()
+            {
+                continue;
+            }
+            self.poster_lookups.push(video.clone());
+            let feeds: Vec<(MediaRef, ViewFeed)> = downloads::media_candidates(video)
+                .into_iter()
+                .map(|media| (media.clone(), bridge.meta(media)))
+                .collect();
+            cx.spawn(async move |this, cx| {
+                for (media, mut feed) in feeds {
+                    let poster = loop {
+                        let Some(view) = feed.next().await else {
+                            break None;
+                        };
+                        let View::Meta(meta) = &*view else {
+                            continue;
+                        };
+                        match &meta.state {
+                            Loadable::Ready(details) => break details.poster.clone(),
+                            Loadable::Failed(_) => break None,
+                            Loadable::Idle | Loadable::Loading => {}
+                        }
+                    };
+                    if let Some(url) = poster {
+                        let _ = this.update(cx, |root, cx| {
+                            root.found_posters.push((media, url));
+                            let found = root.found_posters.clone();
+                            root.downloads
+                                .update(cx, |screen, cx| screen.set_found_posters(found, cx));
+                        });
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
     }
 
     /// Keep, Share, Delete and "Show in Finder" on the Downloads screen.
@@ -1431,7 +1489,10 @@ impl Render for Root {
         // GPU's atlas.
         let mut retired: Vec<Arc<RenderImage>> =
             self.retired_frames.borrow_mut().drain(..).collect();
-        retired.extend(self.posters.update(cx, |posters, _cx| posters.take_retired()));
+        retired.extend(
+            self.posters
+                .update(cx, |posters, _cx| posters.take_retired()),
+        );
         for image in retired {
             // An image that was never drawn is not in the atlas; nothing to free.
             let _ = window.drop_image(image);

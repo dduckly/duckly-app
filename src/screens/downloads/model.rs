@@ -2,7 +2,7 @@
 //! (torrents it fetched to play them) and answers inputs.
 
 use duckly::human_bytes;
-use duckly::model::{DownloadInfo, MediaRef, Url, VideoRef};
+use duckly::model::{ContentType, DownloadInfo, MediaRef, Url, VideoRef};
 
 use crate::action::{Action, DownloadAction};
 
@@ -274,6 +274,31 @@ pub fn poster_for(video: Option<&VideoRef>, known: &[(MediaRef, Url)]) -> Option
         .map(|(_, poster)| poster.clone())
 }
 
+/// The titles a download's video may belong to, most likely first, to ask the addons
+/// for a poster when the app knows none: a movie is its own title; an episode's title
+/// is its id without the season and episode (`tt1` for `tt1:2:5`), or without only the
+/// episode for addons that number episodes alone (`kitsu:7` for `kitsu:7:12`).
+pub fn media_candidates(video: &VideoRef) -> Vec<MediaRef> {
+    if video.content_type == ContentType::movie() {
+        return vec![MediaRef::new(video.content_type.clone(), video.id.clone())];
+    }
+    let mut candidates: Vec<MediaRef> = Vec::new();
+    let mut id = video.id.as_str();
+    for _ in 0..2 {
+        let Some((rest, last)) = id.rsplit_once(':') else {
+            break;
+        };
+        if rest.is_empty() || last.is_empty() || !last.bytes().all(|b| b.is_ascii_digit()) {
+            break;
+        }
+        id = rest;
+        candidates.push(MediaRef::new(video.content_type.clone(), rest));
+    }
+    // Two numbers off first: that is the usual `id:season:episode`.
+    candidates.reverse();
+    candidates
+}
+
 #[cfg(test)]
 mod tests {
     use duckly::model::{ContentType, DownloadActivity};
@@ -438,5 +463,25 @@ mod tests {
         let other = VideoRef::new(ContentType::series(), "tt10:1:1");
         assert_eq!(poster_for(Some(&other), &known), None);
         assert_eq!(poster_for(None, &known), None);
+    }
+
+    #[test]
+    fn a_download_names_the_titles_to_ask_for_its_poster() {
+        let ids = |video: VideoRef| -> Vec<String> {
+            media_candidates(&video)
+                .into_iter()
+                .map(|media| media.id)
+                .collect()
+        };
+        assert_eq!(
+            ids(VideoRef::new(ContentType::series(), "tt1:2:5")),
+            vec!["tt1", "tt1:2"]
+        );
+        assert_eq!(
+            ids(VideoRef::new(ContentType::series(), "kitsu:7:12")),
+            vec!["kitsu", "kitsu:7"]
+        );
+        assert_eq!(ids(VideoRef::new(ContentType::movie(), "tt9")), vec!["tt9"]);
+        assert!(ids(VideoRef::new(ContentType::series(), "tt1")).is_empty());
     }
 }

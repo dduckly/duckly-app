@@ -13,8 +13,9 @@ use duckly::model::{
 use duckly::protocol::{AddonsView, Command, Event, InstallPreview, Loadable, PlayHandle, View};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage, Stateful,
-    Subscription, Task, Window, WindowControlArea, div, prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage,
+    SharedString, Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint,
+    prelude::*, px,
 };
 
 use crate::action::{Action, DownloadAction, PickedSubtitle};
@@ -39,6 +40,7 @@ use crate::theme;
 use crate::toasts::{self, Severity, Toast, ToastQueue};
 use crate::widgets::button::tag;
 use crate::widgets::icon::{Icon, icon};
+use crate::widgets::motion;
 use crate::widgets::notice::notice;
 
 /// How long a toast stays.
@@ -687,11 +689,16 @@ impl Root {
                             cx.notify();
                         }
                     }))
-                    // Fades in once when it appears.
+                    // Rises into place and fades in once when it appears.
                     .with_animation(
                         ("toast-in", key),
-                        Animation::new(Duration::from_millis(180)),
-                        |toast, delta| toast.opacity(delta),
+                        Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
+                        |toast, delta| {
+                            toast
+                                .relative()
+                                .top(px(14. * (1. - delta)))
+                                .opacity(delta)
+                        },
                     ),
             );
         }
@@ -1440,7 +1447,13 @@ impl Root {
                             .right_0()
                             .bottom_0()
                             .flex()
-                            .child(panel),
+                            // It slides in from the right edge when the title opens, or
+                            // when a series' episode is first picked.
+                            .child(motion::slide_in_right(
+                                SharedString::from(format!("panel-{}", slot.media.id)),
+                                div().flex().child(panel),
+                                48.,
+                            )),
                     )
                     .into_any_element()
             }
@@ -1564,8 +1577,29 @@ impl Render for Root {
             .text_size(px(14.))
             .children(top_bar)
             .children(banner.filter(|_| !playing))
-            .child(div().flex().flex_col().flex_1().min_h_0().child(content))
+            // Each screen fades in and settles the last few pixels as it opens.
+            .child(motion::rise_in(
+                route_key(self.nav.current()),
+                div().flex().flex_col().flex_1().min_h_0().child(content),
+                if playing { 0. } else { 8. },
+                motion::SMOOTH,
+            ))
             .child(toasts)
+    }
+}
+
+/// The id the screen transition runs under: a new one for each screen, and for each
+/// title on the detail screen.
+fn route_key(route: &Route) -> SharedString {
+    match route {
+        Route::Home => "route-home".into(),
+        Route::Search => "route-search".into(),
+        Route::Library => "route-library".into(),
+        Route::Addons => "route-addons".into(),
+        Route::Downloads => "route-downloads".into(),
+        Route::Settings => "route-settings".into(),
+        Route::Player => "route-player".into(),
+        Route::Detail(media) => format!("route-detail-{}", media.id).into(),
     }
 }
 

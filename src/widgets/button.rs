@@ -35,13 +35,16 @@ fn shell(id: impl Into<ElementId>, kind: Kind) -> Stateful<Div> {
             .text_color(theme::ink())
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|style| style.bg(theme::accent_hi())),
+            .hover(|style| style.bg(theme::accent_hi()))
+            // A press dims it for as long as the button is held.
+            .active(|style| style.opacity(0.8)),
         Kind::Ghost => base
             .border_1()
             .border_color(theme::border_button())
             .text_color(theme::text())
             .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_hi()).border_color(theme::muted())),
+            .hover(|style| style.bg(theme::surface_hi()).border_color(theme::muted()))
+            .active(|style| style.opacity(0.8)),
         Kind::Disabled => base
             .border_1()
             .border_color(theme::border_pill())

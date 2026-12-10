@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::theme;
 use crate::widgets::icon::{Icon, icon};
+use crate::widgets::motion;
 
 /// Width over height of a poster.
 pub const POSTER_RATIO: f32 = 2.0 / 3.0;
@@ -56,7 +57,9 @@ pub fn cover(title: &str, image: Option<Arc<RenderImage>>) -> Div {
         .overflow_hidden();
     match image {
         // Bytes from the engine, never a URL: `img()` gets an `Arc<RenderImage>` only here.
-        Some(image) => base.child(
+        // It fades in when it arrives, instead of popping over the placeholder.
+        Some(image) => base.child(motion::fade_in(
+            "poster-image",
             img(image)
                 .absolute()
                 .top_0()
@@ -66,7 +69,8 @@ pub fn cover(title: &str, image: Option<Arc<RenderImage>>) -> Div {
                 // gets its own radius (the poster's minus its 1 px border).
                 .rounded(px(INNER_RADIUS))
                 .object_fit(ObjectFit::Cover),
-        ),
+            motion::SMOOTH,
+        )),
         None => base.flex().items_end().p(px(10.)).child(
             div()
                 .font_family(theme::MONO)
@@ -142,7 +146,8 @@ pub fn frame(
         .overflow_hidden();
     let picture = match image {
         // Bytes from the engine, never a URL.
-        Some(image) => picture.child(
+        Some(image) => picture.child(motion::fade_in(
+            "frame-image",
             img(image)
                 .absolute()
                 .top_0()
@@ -151,7 +156,8 @@ pub fn frame(
                 // GPUI does not clip children to a parent's rounded corners.
                 .rounded(px(FRAME_RADIUS - 1.0))
                 .object_fit(ObjectFit::Cover),
-        ),
+            motion::SMOOTH,
+        )),
         None => picture.child(
             div()
                 .absolute()
@@ -267,7 +273,11 @@ pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<RenderIm
         .bg(theme::surface_hi());
     match image {
         // Bytes from the engine, never a URL.
-        Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+        Some(image) => frame.child(motion::fade_in(
+            "still-image",
+            img(image).size_full().object_fit(ObjectFit::Cover),
+            motion::SMOOTH,
+        )),
         None => frame
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -278,10 +288,12 @@ pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<RenderIm
 
 /// A background image filling its (relative) parent, cropped to cover it.
 pub fn backdrop(image: Arc<RenderImage>) -> Div {
-    div().absolute().top_0().left_0().size_full().child(
+    div().absolute().top_0().left_0().size_full().child(motion::fade_in(
+        "backdrop-image",
         // Bytes from the engine, never a URL.
         img(image).size_full().object_fit(ObjectFit::Cover),
-    )
+        motion::SLOW,
+    ))
 }
 
 /// An addon logo of `size` pixels: the image from the engine when there is one, its

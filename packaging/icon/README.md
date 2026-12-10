@@ -7,6 +7,6 @@ with about 10 % margin).
 - **macOS:** `scripts/bundle-macos.sh` turns it into `Duckly.icns` (with `sips` and
   `iconutil`) and names it in `Info.plist`. The release workflow uses that script, so a
   release has the icon as soon as this file is committed.
-- **Windows:** not wired yet. The icon has to be compiled into the `.exe` as a resource,
-  which needs a decision (a build dependency such as `winresource`, or a resource step in
-  the release workflow).
+- **Windows:** `duckly.ico` (16 to 256 px, made from the PNG) is compiled into the
+  `.exe` by `build.rs` with `winresource` (decision 014). After changing the PNG, make
+  the `.ico` again, e.g. `magick duckly.png -define icon:auto-resize=256,128,64,48,32,24,16 duckly.ico`.

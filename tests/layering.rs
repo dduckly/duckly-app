@@ -235,6 +235,8 @@ fn only_allowlisted_crates_are_dependencies() -> Result<()> {
         // and the image type its frames are handed to GPUI in.
         "duckly-video",
         "image",
+        // Decision 014: the app icon in the Windows executable (build dependency).
+        "winresource",
     ];
     let manifest = fs::read_to_string(Path::new(ROOT).join("Cargo.toml"))?;
     let mut in_dependencies = false;

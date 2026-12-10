@@ -14,13 +14,14 @@ use gpui::{
     Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
-use super::model::{DetailModel, Details, Episode, Msg, State};
+use super::model::{DetailModel, Details, EPISODES_STEP, Episode, Msg, State};
 use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::button::{Kind, button, icon_button, pill, tag};
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::layout::{on_baseline, title_line};
+use crate::widgets::motion;
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
@@ -216,8 +217,14 @@ impl Render for DetailScreen {
                 } else {
                     48.0
                 };
-                page.child(hero(details, hero_height, self.in_library, room, cx))
-                    .child(episodes(&self.model, stills, room, cx))
+                // The title and its facts settle into place as the details arrive.
+                page.child(motion::rise_in(
+                    "hero",
+                    hero(details, hero_height, self.in_library, room, cx),
+                    16.,
+                    motion::SMOOTH,
+                ))
+                .child(episodes(&self.model, stills, room, cx))
             }
         };
         // The backdrop and its fades stay put behind the page, under the panel too.
@@ -286,7 +293,7 @@ fn hero(
     in_library: Option<bool>,
     room: f32,
     cx: &mut Context<DetailScreen>,
-) -> impl IntoElement {
+) -> Div {
     let library = match in_library {
         None => button("library", "+ Add to library", Kind::Disabled),
         // An icon, not "✓": some fonts draw that character as an emoji.
@@ -436,13 +443,21 @@ fn episodes(
             })),
         );
     }
-    let mut list = div().flex().flex_col().gap_2();
+    // One list per season, so another season's episodes come in afresh, one after
+    // another; episodes added by "Show more" come in the same way.
+    let mut list = div()
+        .id(("season-episodes", selected.unwrap_or(0)))
+        .flex()
+        .flex_col()
+        .gap_2();
     for (index, episode) in model.visible_episodes().into_iter().enumerate() {
         let chosen = model.is_selected(episode);
         let still = stills.get(index).cloned().flatten();
-        list = list.child(episode_row(index, episode, chosen, still).on_click(
+        let row = episode_row(index, episode, chosen, still).on_click(
             cx.listener(move |this, _event, _window, cx| this.send(Msg::OpenEpisode(index), cx)),
-        ));
+        );
+        let step = index % EPISODES_STEP;
+        list = list.child(motion::rise_in_nth(("episode-in", index), row, step));
     }
     let hidden = model.hidden_episodes();
     if hidden > 0 {

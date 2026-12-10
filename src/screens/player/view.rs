@@ -24,6 +24,7 @@ use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
 use crate::widgets::layout::section_label;
+use crate::widgets::motion;
 
 /// Width of the tracks panel.
 const PANEL_WIDTH: f32 = 380.0;
@@ -742,9 +743,20 @@ impl Render for PlayerScreen {
                     )),
             ]
         });
-        let top = controls.then(|| self.top(fullscreen, cx));
-        let bottom = (controls && failed.is_none()).then(|| self.bottom(fullscreen, cx));
-        let panel = self.model.panel_open().then(|| self.panel(cx));
+        // The controls and the tracks panel fade in each time they come back.
+        let top = controls
+            .then(|| motion::fade_in("controls-top", self.top(fullscreen, cx), motion::QUICK));
+        let bottom = (controls && failed.is_none()).then(|| {
+            motion::fade_in(
+                "controls-bottom",
+                self.bottom(fullscreen, cx),
+                motion::QUICK,
+            )
+        });
+        let panel = self
+            .model
+            .panel_open()
+            .then(|| motion::fade_in("tracks-panel", self.panel(cx), motion::QUICK));
         let failure = failed.map(|reason| self.failure(&reason, cx));
         div()
             .id("player")
@@ -760,7 +772,13 @@ impl Render for PlayerScreen {
             )
             .child(video)
             .child(surface)
-            .children(fades.into_iter().flatten())
+            .children(
+                fades
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(index, fade)| motion::fade_in(("fade", index), fade, motion::QUICK)),
+            )
             .children(waiting)
             .children(top)
             .children(bottom)

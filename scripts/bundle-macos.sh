@@ -50,11 +50,31 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <string>public.app-category.entertainment</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>CFBundleIconFile</key>
+  <string>Duckly</string>
 </dict>
 </plist>
 PLIST
 
 cp LICENSE THIRD-PARTY-NOTICES.md "$app/Contents/Resources/"
+
+# The app icon: one 1024 x 1024 PNG, turned into Duckly.icns with macOS' own tools.
+# Without it Finder shows the generic app icon.
+icon=packaging/icon/duckly.png
+if [ -f "$icon" ] && command -v iconutil >/dev/null 2>&1; then
+  iconset=$(mktemp -d)/Duckly.iconset
+  mkdir -p "$iconset"
+  for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$icon" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    double=$((size * 2))
+    sips -z "$double" "$double" "$icon" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$iconset" -o "$app/Contents/Resources/Duckly.icns"
+  rm -rf "$(dirname "$iconset")"
+  echo "==> icon: $icon"
+else
+  echo "==> no $icon: the app keeps the generic icon"
+fi
 if [ -n "${LIBMPV_DIR:-}" ]; then
   mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources/licenses"
   cp "$LIBMPV_DIR"/*.dylib "$app/Contents/Frameworks/"

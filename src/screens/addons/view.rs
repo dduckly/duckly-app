@@ -50,7 +50,11 @@ impl AddonsScreen {
     /// An empty screen with an empty install field, drawing logos from `posters`.
     pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
-        let input = cx.new(|cx| TextInput::new("Paste addon manifest URL…", cx).mono().bare());
+        let input = cx.new(|cx| {
+            TextInput::new("Paste addon manifest URL…", cx)
+                .mono()
+                .bare()
+        });
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
                 InputEvent::Changed(text) => Msg::UrlChanged(text.clone()),
@@ -278,12 +282,18 @@ impl AddonsScreen {
                     .on_click(Self::on(Msg::ToggleLocal, cx)),
             )
             .child(submit);
-        let hint = local.then(|| {
-            div()
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .child("Local: the addon runs on this computer or your network (http and private addresses are allowed).")
-        });
+        // Always there, so the header does not move when Local is switched; the text
+        // shows only while it is on.
+        let hint = div()
+            .h(px(16.))
+            .text_size(px(12.))
+            .text_color(theme::muted())
+            .when(local, |hint| {
+                hint.child(
+                    "Local: the addon runs on this computer or your network (http and private \
+                     addresses are allowed).",
+                )
+            });
         div()
             .flex()
             .flex_col()
@@ -304,7 +314,7 @@ impl AddonsScreen {
                             .items_end()
                             .gap_2()
                             .child(bar)
-                            .children(hint),
+                            .child(hint),
                     ),
             )
     }

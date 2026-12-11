@@ -11,11 +11,11 @@ use gpui::{
     ListAlignment, ListState, Render, Subscription, Task, Window, div, list, prelude::*, px,
 };
 
-use super::model::{DEBOUNCE, Group, Msg, Phase, SearchModel};
+use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
 use crate::action::Action;
 use crate::posters::Posters;
-use crate::splice;
 use crate::screens::home::columns_for;
+use crate::splice;
 use crate::theme;
 use crate::widgets::button::{count_pill, pill};
 use crate::widgets::icon::spinner;
@@ -216,8 +216,14 @@ impl SearchScreen {
         let (body, above, below): (AnyElement, f32, f32) = match item {
             Item::Header => (self.header(&phase, cx).into_any_element(), 40., 0.),
             Item::Group(number) => (self.group_head(number).into_any_element(), 40., 16.),
-            Item::Cards { group, start } => (self.cards(group, start, cx).into_any_element(), 0., 28.),
-            Item::Statuses => (status_list(self.model.statuses()).into_any_element(), 24., 48.),
+            Item::Cards { group, start } => {
+                (self.cards(group, start, cx).into_any_element(), 0., 28.)
+            }
+            Item::Statuses => (
+                status_list(self.model.statuses()).into_any_element(),
+                24.,
+                48.,
+            ),
         };
         div()
             .px_12()
@@ -279,11 +285,21 @@ impl SearchScreen {
                     .iter()
                     .skip(start)
                     .take(columns)
-                    .map(|(index, hit)| (*index, hit.title.clone(), hit.year.clone(), hit.poster.clone()))
+                    .map(|(index, hit)| {
+                        (
+                            *index,
+                            hit.title.clone(),
+                            hit.year.clone(),
+                            hit.poster.clone(),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
-        let wanted: Vec<Url> = line.iter().filter_map(|(_, _, _, poster)| poster.clone()).collect();
+        let wanted: Vec<Url> = line
+            .iter()
+            .filter_map(|(_, _, _, poster)| poster.clone())
+            .collect();
         if !wanted.is_empty() {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));

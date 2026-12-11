@@ -592,7 +592,9 @@ impl PlayerScreen {
                     .child("Timing"),
             )
             .child(step("subtitle-earlier", "−").on_click(cx.listener(
-                |this, _event, _window, cx| this.send(Msg::SubtitleDelayBy(-model::SUBTITLE_STEP), cx),
+                |this, _event, _window, cx| {
+                    this.send(Msg::SubtitleDelayBy(-model::SUBTITLE_STEP), cx)
+                },
             )))
             .child(
                 div()
@@ -609,7 +611,9 @@ impl PlayerScreen {
                     .child(delay.clone().unwrap_or_else(|| "0.0 s".to_owned())),
             )
             .child(step("subtitle-later", "+").on_click(cx.listener(
-                |this, _event, _window, cx| this.send(Msg::SubtitleDelayBy(model::SUBTITLE_STEP), cx),
+                |this, _event, _window, cx| {
+                    this.send(Msg::SubtitleDelayBy(model::SUBTITLE_STEP), cx)
+                },
             )))
             .children(delay.map(|_| {
                 div()
@@ -677,11 +681,9 @@ impl PlayerScreen {
                         .line_clamp(2)
                         .child(card.label),
                 )
-                .child(
-                    button("next-play", play_label, Kind::Primary).on_click(cx.listener(
-                        |this, _event, _window, cx| this.send(Msg::PlayNext, cx),
-                    )),
-                ),
+                .child(button("next-play", play_label, Kind::Primary).on_click(
+                    cx.listener(|this, _event, _window, cx| this.send(Msg::PlayNext, cx)),
+                )),
         )
     }
 

@@ -442,7 +442,11 @@ impl PlayerModel {
         if self.subtitle_delay.abs() < 0.05 {
             return None;
         }
-        let sign = if self.subtitle_delay > 0.0 { "+" } else { "−" };
+        let sign = if self.subtitle_delay > 0.0 {
+            "+"
+        } else {
+            "−"
+        };
         Some(format!("{sign}{:.1} s", self.subtitle_delay.abs()))
     }
 
@@ -984,7 +988,10 @@ mod tests {
         );
         assert_eq!(model.update(Msg::Ended(Ending::Finished)), Action::PlayNext);
         assert_eq!(model.next_card(), None);
-        assert_eq!(model.waiting_text().as_deref(), Some("Starting the next episode…"));
+        assert_eq!(
+            model.waiting_text().as_deref(),
+            Some("Starting the next episode…")
+        );
     }
 
     #[test]
@@ -1027,6 +1034,9 @@ mod tests {
             Action::Video(VideoAction::SetSubtitleDelay(0))
         );
         assert_eq!(model.subtitle_delay_text(), None);
-        assert!(matches!(key("z"), Some(KeyCommand::Msg(Msg::SubtitleDelayBy(_)))));
+        assert!(matches!(
+            key("z"),
+            Some(KeyCommand::Msg(Msg::SubtitleDelayBy(_)))
+        ));
     }
 }

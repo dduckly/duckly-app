@@ -684,7 +684,11 @@ mod tests {
         let next = model.next_after(&video("s:Some(1):2")).expect("a next one");
         assert_eq!(next.video, video("s:Some(2):1"));
         assert_eq!(next.label, "S2 E1 · Ep 1");
-        assert_eq!(model.next_after(&video("s:Some(2):1")), None, "the last one");
+        assert_eq!(
+            model.next_after(&video("s:Some(2):1")),
+            None,
+            "the last one"
+        );
         assert_eq!(model.next_after(&video("other")), None);
     }
 }

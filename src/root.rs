@@ -681,62 +681,57 @@ impl Root {
             });
             let asks = buttons.is_some();
             let card = div()
-                    .id(("toast", key))
-                    .flex()
-                    .flex_col()
-                    .gap_2p5()
-                    .p_3p5()
-                    .rounded(px(14.))
-                    .bg(theme::bg_alpha(0.92))
-                    .border_1()
-                    .border_color(theme::white(0.1))
-                    .shadow_lg()
-                    .when(!asks, |toast| toast.cursor_pointer())
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .w_full()
-                            .min_w_0()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .w(px(4.))
-                                    .h(px(18.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(color),
-                            )
-                            // `min_w_0`, or the text keeps its one-line width and runs
-                            // out of the toast instead of wrapping.
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .line_height(px(19.))
-                                    .child(toast.text.clone()),
-                            ),
-                    )
-                    .children(buttons)
-                    // A notice goes when clicked; a question only through its buttons.
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        if !asks {
-                            this.fade_toast(id, cx);
-                        }
-                    }));
+                .id(("toast", key))
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .p_3p5()
+                .rounded(px(14.))
+                .bg(theme::bg_alpha(0.92))
+                .border_1()
+                .border_color(theme::white(0.1))
+                .shadow_lg()
+                .when(!asks, |toast| toast.cursor_pointer())
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .w_full()
+                        .min_w_0()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(px(4.))
+                                .h(px(18.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(color),
+                        )
+                        // `min_w_0`, or the text keeps its one-line width and runs
+                        // out of the toast instead of wrapping.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .line_height(px(19.))
+                                .child(toast.text.clone()),
+                        ),
+                )
+                .children(buttons)
+                // A notice goes when clicked; a question only through its buttons.
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    if !asks {
+                        this.fade_toast(id, cx);
+                    }
+                }));
             let leaving = self.leaving_toasts.contains(&id);
             stack = stack.child(if leaving {
                 // Slides a little to the right as it fades away.
                 card.with_animation(
                     ("toast-out", key),
                     Animation::new(motion::QUICK),
-                    |toast, delta| {
-                        toast
-                            .relative()
-                            .left(px(24. * delta))
-                            .opacity(1. - delta)
-                    },
+                    |toast, delta| toast.relative().left(px(24. * delta)).opacity(1. - delta),
                 )
                 .into_any_element()
             } else {
@@ -744,12 +739,7 @@ impl Root {
                 card.with_animation(
                     ("toast-in", key),
                     Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
-                    |toast, delta| {
-                        toast
-                            .relative()
-                            .top(px(14. * (1. - delta)))
-                            .opacity(delta)
-                    },
+                    |toast, delta| toast.relative().top(px(14. * (1. - delta))).opacity(delta),
                 )
                 .into_any_element()
             });
@@ -1000,7 +990,11 @@ impl Root {
         let Some(autoplay) = &self.autoplay else {
             return;
         };
-        let Some(slot) = self.streams.as_ref().filter(|slot| slot.video == autoplay.video) else {
+        let Some(slot) = self
+            .streams
+            .as_ref()
+            .filter(|slot| slot.video == autoplay.video)
+        else {
             self.autoplay = None;
             return;
         };

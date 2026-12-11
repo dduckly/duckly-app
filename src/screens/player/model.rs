@@ -2,7 +2,7 @@
 //! Pure: the player's news arrives as `Msg`s from the bridge (through the root), and the
 //! user's input returns `Action`s for the root to carry out.
 
-use crate::action::{Action, VideoAction};
+use crate::action::{Action, SubtitleLook, SubtitleStyle, VideoAction};
 use crate::languages::language;
 
 /// Arrow keys and the ±10 buttons move this far (seconds).
@@ -118,6 +118,22 @@ pub enum Msg {
     SubtitleDelayBy(f64),
     /// Subtitles back in step as the file has them.
     ResetSubtitleDelay,
+    /// Sound later by this many seconds (earlier when negative).
+    AudioDelayBy(f64),
+    /// Sound back in step.
+    ResetAudioDelay,
+    /// Play at this speed, in percent.
+    Speed(u16),
+    /// The next speed up (1) or down (-1) in [`SPEEDS`].
+    SpeedStep(i8),
+    /// How subtitles look.
+    SubtitleStyle(SubtitleStyle),
+    /// Subtitles bigger or smaller by this many percent.
+    SubtitleSizeBy(i16),
+    /// Subtitles higher (negative) or lower on the picture.
+    SubtitlePositionBy(i16),
+    /// The keyboard shortcuts, shown over the video.
+    ToggleHelp,
     /// The card's close button: no next episode this time.
     DismissNext,
 }
@@ -130,6 +146,25 @@ pub struct NextCard {
     /// Seconds until it starts by itself; `None` without autoplay.
     pub in_seconds: Option<u32>,
 }
+
+/// Speeds the player offers, in percent.
+pub const SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
+
+/// The keyboard shortcuts the help lists: keys, what they do.
+pub const SHORTCUTS: [(&str, &str); 12] = [
+    ("Space / K", "Play or pause"),
+    ("← / →", "Back or forward 10 s"),
+    ("↑ / ↓", "Volume"),
+    ("M", "Mute"),
+    ("F / double click", "Full screen"),
+    ("C / S", "Subtitles and audio"),
+    ("Z / X", "Subtitles earlier or later"),
+    ("[ / ]", "Slower or faster"),
+    ("Backspace", "Normal speed"),
+    ("Esc", "Leave full screen, then close"),
+    ("?", "This list"),
+    ("⌘K", "Search"),
+];
 
 /// One step of the subtitle timing, in seconds.
 pub const SUBTITLE_STEP: f64 = 0.1;
@@ -173,6 +208,11 @@ pub fn key(name: &str) -> Option<KeyCommand> {
         // As in mpv: subtitles earlier or later by a tenth of a second.
         "z" => Msg::SubtitleDelayBy(-SUBTITLE_STEP),
         "x" => Msg::SubtitleDelayBy(SUBTITLE_STEP),
+        // Slower and faster (as in mpv), normal speed, the shortcuts.
+        "[" => Msg::SpeedStep(-1),
+        "]" => Msg::SpeedStep(1),
+        "backspace" => Msg::Speed(100),
+        "?" | "/" => Msg::ToggleHelp,
         "f" => return Some(KeyCommand::Fullscreen),
         _ => return None,
     };
@@ -207,6 +247,14 @@ pub struct PlayerModel {
     next_pending: bool,
     /// Subtitles shown this many seconds later (earlier when negative).
     subtitle_delay: f64,
+    /// Sound played this many seconds later (earlier when negative).
+    audio_delay: f64,
+    /// Playback speed in percent.
+    speed_percent: u16,
+    /// How subtitles look.
+    look: SubtitleLook,
+    /// The shortcuts are shown.
+    help: bool,
 }
 
 impl PlayerModel {
@@ -234,6 +282,10 @@ impl PlayerModel {
             next_dismissed: false,
             next_pending: false,
             subtitle_delay: 0.0,
+            audio_delay: 0.0,
+            speed_percent: 100,
+            look: SubtitleLook::default(),
+            help: false,
         }
     }
 
@@ -295,6 +347,46 @@ impl PlayerModel {
                 return self.set_subtitle_delay(delay);
             }
             Msg::ResetSubtitleDelay => return self.set_subtitle_delay(0.0),
+            Msg::AudioDelayBy(step) => {
+                let delay = ((self.audio_delay + step) * 10.0).round() / 10.0;
+                return self.set_audio_delay(delay);
+            }
+            Msg::ResetAudioDelay => return self.set_audio_delay(0.0),
+            Msg::Speed(percent) => {
+                self.speed_percent = percent.clamp(25, 400);
+                return Action::Video(VideoAction::SetSpeed(self.speed_percent));
+            }
+            Msg::SpeedStep(step) => {
+                let last = SPEEDS.len() - 1;
+                let at = SPEEDS
+                    .iter()
+                    .position(|speed| *speed >= self.speed_percent)
+                    .unwrap_or(last);
+                let next = if step > 0 {
+                    // Past the current one when it is a listed speed.
+                    let past = usize::from(SPEEDS.get(at) == Some(&self.speed_percent));
+                    at.saturating_add(past).min(last)
+                } else {
+                    at.saturating_sub(1)
+                };
+                let percent = SPEEDS.get(next).copied().unwrap_or(100);
+                return self.update(Msg::Speed(percent));
+            }
+            Msg::SubtitleStyle(style) => {
+                self.look.style = style;
+                return Action::Video(VideoAction::SetSubtitleLook(self.look));
+            }
+            Msg::SubtitleSizeBy(step) => {
+                let scale = i32::from(self.look.scale) + i32::from(step);
+                self.look.scale = u16::try_from(scale.clamp(50, 250)).unwrap_or(100);
+                return Action::Video(VideoAction::SetSubtitleLook(self.look));
+            }
+            Msg::SubtitlePositionBy(step) => {
+                let position = i32::from(self.look.position) + i32::from(step);
+                self.look.position = u8::try_from(position.clamp(50, 100)).unwrap_or(100);
+                return Action::Video(VideoAction::SetSubtitleLook(self.look));
+            }
+            Msg::ToggleHelp => self.help = !self.help,
             Msg::Ended(ending) => {
                 self.ending = Some(ending);
                 self.controls = true;
@@ -439,15 +531,35 @@ impl PlayerModel {
 
     /// The subtitle timing as the panel shows it: `+0.3 s`, `−1.2 s`; `None` in step.
     pub fn subtitle_delay_text(&self) -> Option<String> {
-        if self.subtitle_delay.abs() < 0.05 {
-            return None;
-        }
-        let sign = if self.subtitle_delay > 0.0 {
-            "+"
-        } else {
-            "−"
-        };
-        Some(format!("{sign}{:.1} s", self.subtitle_delay.abs()))
+        shift_text(self.subtitle_delay)
+    }
+
+    /// The sound's timing as the panel shows it; `None` in step.
+    pub fn audio_delay_text(&self) -> Option<String> {
+        shift_text(self.audio_delay)
+    }
+
+    /// Playback speed in percent.
+    pub fn speed_percent(&self) -> u16 {
+        self.speed_percent
+    }
+
+    /// How subtitles look now.
+    pub fn subtitle_look(&self) -> SubtitleLook {
+        self.look
+    }
+
+    /// The shortcuts are shown.
+    pub fn help_open(&self) -> bool {
+        self.help
+    }
+
+    fn set_audio_delay(&mut self, seconds: f64) -> Action {
+        self.audio_delay = seconds.clamp(-SUBTITLE_DELAY_MAX, SUBTITLE_DELAY_MAX);
+        // At most a minute: the cast to milliseconds cannot overflow.
+        Action::Video(VideoAction::SetAudioDelay(
+            (self.audio_delay * 1000.0).round() as i64,
+        ))
     }
 
     fn set_subtitle_delay(&mut self, seconds: f64) -> Action {
@@ -577,6 +689,22 @@ pub fn player_title(title: &str, video_id: Option<&str>) -> String {
     } else {
         format!("{show} · {mark} · {name}")
     }
+}
+
+/// A timing shift as the panel shows it: `+0.3 s`, `−1.2 s`; `None` for none.
+fn shift_text(seconds: f64) -> Option<String> {
+    if seconds.abs() < 0.05 {
+        return None;
+    }
+    let sign = if seconds > 0.0 { "+" } else { "−" };
+    Some(format!("{sign}{:.1} s", seconds.abs()))
+}
+
+/// A speed as players write it: `1×`, `1.25×`, `0.5×`.
+pub fn speed_text(percent: u16) -> String {
+    let speed = format!("{:.2}", f64::from(percent) / 100.0);
+    let speed = speed.trim_end_matches('0').trim_end_matches('.');
+    format!("{speed}×")
 }
 
 /// Season and episode from a video id that ends in them: `tt1:2:5` → (2, 5).
@@ -1038,5 +1166,47 @@ mod tests {
             key("z"),
             Some(KeyCommand::Msg(Msg::SubtitleDelayBy(_)))
         ));
+    }
+
+    #[test]
+    fn speed_steps_through_the_list_and_reads_like_players_write_it() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        assert_eq!(
+            model.update(Msg::SpeedStep(1)),
+            Action::Video(VideoAction::SetSpeed(125))
+        );
+        model.update(Msg::SpeedStep(1));
+        assert_eq!(model.speed_percent(), 150);
+        model.update(Msg::SpeedStep(-1));
+        model.update(Msg::SpeedStep(-1));
+        model.update(Msg::SpeedStep(-1));
+        assert_eq!(model.speed_percent(), 75);
+        assert_eq!(speed_text(100), "1×");
+        assert_eq!(speed_text(125), "1.25×");
+        assert_eq!(speed_text(50), "0.5×");
+        assert!(matches!(key("]"), Some(KeyCommand::Msg(Msg::SpeedStep(1)))));
+    }
+
+    #[test]
+    fn subtitles_change_their_look_and_sound_its_timing() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        model.update(Msg::SubtitleSizeBy(20));
+        model.update(Msg::SubtitlePositionBy(-10));
+        let action = model.update(Msg::SubtitleStyle(SubtitleStyle::Boxed));
+        let look = SubtitleLook {
+            scale: 120,
+            position: 90,
+            style: SubtitleStyle::Boxed,
+        };
+        assert_eq!(action, Action::Video(VideoAction::SetSubtitleLook(look)));
+        model.update(Msg::SubtitlePositionBy(-90));
+        assert_eq!(model.subtitle_look().position, 50, "no higher than the middle");
+        assert_eq!(
+            model.update(Msg::AudioDelayBy(-0.2)),
+            Action::Video(VideoAction::SetAudioDelay(-200))
+        );
+        assert_eq!(model.audio_delay_text().as_deref(), Some("−0.2 s"));
+        model.update(Msg::ToggleHelp);
+        assert!(model.help_open());
     }
 }

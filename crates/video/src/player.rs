@@ -20,7 +20,7 @@ use crate::ffi::{
 use crate::fit::frame_size;
 use crate::options::{self, Options, Subtitle};
 use crate::tracks::{self, FIELD_NAMES, Fields, Track, TrackKind};
-use crate::{End, Error, Event, Frame, Listener};
+use crate::{End, Error, Event, Frame, Listener, SubtitleLook, SubtitleStyle};
 
 /// Properties followed while playing: the id mpv reports back, the name and the format.
 const OBSERVED: [(u64, &CStr, c_int); 12] = [
@@ -471,7 +471,40 @@ impl Player {
     /// are out of step with the video.
     pub fn set_subtitle_delay(&self, seconds: f64) -> Result<(), Error> {
         let seconds = if seconds.is_finite() { seconds } else { 0.0 };
-        self.shared.set_string("sub-delay", &format!("{seconds:.3}"))
+        self.shared
+            .set_string("sub-delay", &format!("{seconds:.3}"))
+    }
+
+    /// Plays at this speed (1.0 is normal), between a quarter and four times.
+    pub fn set_speed(&self, speed: f64) -> Result<(), Error> {
+        let speed = if speed.is_finite() { speed.clamp(0.25, 4.0) } else { 1.0 };
+        self.shared.set_string("speed", &format!("{speed:.2}"))
+    }
+
+    /// Plays the sound this many seconds later (earlier when negative).
+    pub fn set_audio_delay(&self, seconds: f64) -> Result<(), Error> {
+        let seconds = if seconds.is_finite() { seconds } else { 0.0 };
+        self.shared.set_string("audio-delay", &format!("{seconds:.3}"))
+    }
+
+    /// Draws text subtitles this way: their size (1.0 as the file has it), where they
+    /// sit (100 is the bottom edge, 0 the top) and their look.
+    pub fn set_subtitle_look(&self, look: &SubtitleLook) -> Result<(), Error> {
+        let scale = if look.scale.is_finite() { look.scale.clamp(0.3, 3.0) } else { 1.0 };
+        self.shared.set_string("sub-scale", &format!("{scale:.2}"))?;
+        self.shared
+            .set_string("sub-pos", &look.position.min(150).to_string())?;
+        let (color, border, back, style) = match look.style {
+            SubtitleStyle::Outline => ("#FFFFFFFF", "#FF000000", "#00000000", "outline-and-shadow"),
+            SubtitleStyle::Yellow => ("#FFFFE14D", "#FF000000", "#00000000", "outline-and-shadow"),
+            SubtitleStyle::Boxed => ("#FFFFFFFF", "#00000000", "#B3000000", "background-box"),
+        };
+        self.shared.set_string("sub-color", color)?;
+        self.shared.set_string("sub-border-color", border)?;
+        self.shared.set_string("sub-back-color", back)?;
+        // An mpv without this option keeps its own border style; the colours still apply.
+        let _ = self.shared.set_string("sub-border-style", style);
+        Ok(())
     }
 
     /// Mutes or unmutes.

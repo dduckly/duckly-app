@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::mpv::{MpvEvent, Tracker};
 use super::player::{check_scheme, target_link};
-use crate::action::{PickedSubtitle, VideoAction};
+use crate::action::{PickedSubtitle, SubtitleStyle, VideoAction};
 use crate::screens::player::{Ending, Msg, Track, TrackKind};
 use crate::settings::AppSettings;
 
@@ -206,6 +206,8 @@ fn mpv_log_file() -> Option<String> {
 pub struct VideoSession {
     player: Option<Player>,
     inbox: Arc<Mutex<Inbox>>,
+    /// The subtitle size Settings started mpv with; the player's own size goes on top.
+    sub_scale: f64,
 }
 
 /// Wakes the UI when the session has news. Ends when the session is dropped.
@@ -259,6 +261,7 @@ pub fn open(
         VideoSession {
             player: Some(player),
             inbox,
+            sub_scale: options.sub_scale.unwrap_or(1.0),
         },
         VideoFeed { rx },
     ))
@@ -323,6 +326,20 @@ impl VideoSession {
             VideoAction::SetMute(muted) => player.set_mute(*muted),
             VideoAction::SetSubtitleDelay(millis) => {
                 player.set_subtitle_delay(*millis as f64 / 1000.0)
+            }
+            VideoAction::SetAudioDelay(millis) => player.set_audio_delay(*millis as f64 / 1000.0),
+            VideoAction::SetSpeed(percent) => player.set_speed(f64::from(*percent) / 100.0),
+            VideoAction::SetSubtitleLook(look) => {
+                player.set_subtitle_look(&duckly_video::SubtitleLook {
+                    // On top of the size from Settings, which mpv started with.
+                    scale: self.sub_scale * f64::from(look.scale) / 100.0,
+                    position: u32::from(look.position),
+                    style: match look.style {
+                        SubtitleStyle::Outline => duckly_video::SubtitleStyle::Outline,
+                        SubtitleStyle::Yellow => duckly_video::SubtitleStyle::Yellow,
+                        SubtitleStyle::Boxed => duckly_video::SubtitleStyle::Boxed,
+                    },
+                })
             }
             VideoAction::Select { kind, id } => {
                 let kind = match kind {

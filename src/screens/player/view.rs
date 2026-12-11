@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use super::model::{self, Ending, KeyCommand, Msg, NextCard, PlayerModel, Track, TrackKind};
-use crate::action::Action;
+use crate::action::{Action, SubtitleStyle};
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
@@ -508,7 +508,7 @@ impl PlayerScreen {
         for (index, track) in subtitles.into_iter().enumerate() {
             list = list.child(self.track_row(("subtitle", index), track, cx));
         }
-        list = list.child(self.subtitle_timing(cx));
+        list = list.child(self.subtitle_look(cx));
         list = list.child(div().pt_4().pb_1().px_2p5().child(section_label("AUDIO")));
         let audio = self.model.tracks(TrackKind::Audio);
         if audio.is_empty() {
@@ -517,6 +517,19 @@ impl PlayerScreen {
         for (index, track) in audio.into_iter().enumerate() {
             list = list.child(self.track_row(("audio", index), track, cx));
         }
+        list = list.child(stepper(
+            "audio-timing",
+            "Timing",
+            self.model.audio_delay_text(),
+            "0.0 s",
+            Msg::AudioDelayBy(-model::SUBTITLE_STEP),
+            Msg::AudioDelayBy(model::SUBTITLE_STEP),
+            Some(Msg::ResetAudioDelay),
+            cx,
+        ));
+        list = list
+            .child(div().pt_4().pb_1().px_2p5().child(section_label("SPEED")))
+            .child(self.speeds(cx));
         div()
             .id("player-tracks-panel")
             .absolute()
@@ -557,77 +570,130 @@ impl PlayerScreen {
     }
 
     /// Why the video cannot play, with Back.
-    /// Subtitle timing: earlier, later (a tenth of a second each, as `z` and `x` do)
-    /// and back in step.
-    fn subtitle_timing(&self, cx: &mut Context<Self>) -> Div {
-        let step = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .size(px(28.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
-                .border_color(theme::white(0.14))
-                .text_size(px(14.))
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::white(0.08)))
-                .active(|style| style.opacity(0.8))
-                .child(label)
-        };
-        let delay = self.model.subtitle_delay_text();
+    /// Subtitles' timing, size, height and look.
+    fn subtitle_look(&self, cx: &mut Context<Self>) -> Div {
+        let look = self.model.subtitle_look();
+        let size = (look.scale != 100).then(|| format!("{}%", look.scale));
+        let height = (look.position != 100).then(|| format!("{}%", look.position));
+        let mut styles = div().flex().gap_1p5().px_2p5().py_2();
+        for (index, (style, label)) in [
+            (SubtitleStyle::Outline, "Outline"),
+            (SubtitleStyle::Yellow, "Yellow"),
+            (SubtitleStyle::Boxed, "Box"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            styles = styles.child(
+                pill_button(("subtitle-style", index), label, look.style == style).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.send(Msg::SubtitleStyle(style), cx)
+                    }),
+                ),
+            );
+        }
         div()
             .flex()
-            .items_center()
-            .gap_2()
-            .px_2p5()
-            .py_2()
-            .child(
+            .flex_col()
+            .child(stepper(
+                "subtitle-timing",
+                "Timing",
+                self.model.subtitle_delay_text(),
+                "0.0 s",
+                Msg::SubtitleDelayBy(-model::SUBTITLE_STEP),
+                Msg::SubtitleDelayBy(model::SUBTITLE_STEP),
+                Some(Msg::ResetSubtitleDelay),
+                cx,
+            ))
+            .child(stepper(
+                "subtitle-size",
+                "Size",
+                size,
+                "100%",
+                Msg::SubtitleSizeBy(-10),
+                Msg::SubtitleSizeBy(10),
+                None,
+                cx,
+            ))
+            .child(stepper(
+                "subtitle-height",
+                "Height",
+                height,
+                "Bottom",
+                Msg::SubtitlePositionBy(5),
+                Msg::SubtitlePositionBy(-5),
+                None,
+                cx,
+            ))
+            .child(styles)
+    }
+
+    /// The playback speeds, the current one lit.
+    fn speeds(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.model.speed_percent();
+        let mut row = div().flex().flex_wrap().gap_1p5().px_2p5().py_2();
+        for (index, percent) in model::SPEEDS.into_iter().enumerate() {
+            row = row.child(
+                pill_button(("speed", index), model::speed_text(percent), current == percent)
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.send(Msg::Speed(percent), cx)
+                    })),
+            );
+        }
+        row
+    }
+
+    /// The keyboard shortcuts over the video; a click anywhere closes them.
+    fn help(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut rows = div().flex().flex_col().gap_2();
+        for (keys, what) in model::SHORTCUTS {
+            rows = rows.child(
                 div()
-                    .flex_1()
-                    .text_size(px(13.))
-                    .text_color(theme::secondary())
-                    .child("Timing"),
-            )
-            .child(step("subtitle-earlier", "−").on_click(cx.listener(
-                |this, _event, _window, cx| {
-                    this.send(Msg::SubtitleDelayBy(-model::SUBTITLE_STEP), cx)
-                },
-            )))
-            .child(
-                div()
-                    .w(px(64.))
                     .flex()
-                    .justify_center()
-                    .font_family(theme::MONO)
-                    .text_size(px(12.))
-                    .text_color(if delay.is_some() {
-                        theme::accent()
-                    } else {
-                        theme::muted()
-                    })
-                    .child(delay.clone().unwrap_or_else(|| "0.0 s".to_owned())),
-            )
-            .child(step("subtitle-later", "+").on_click(cx.listener(
-                |this, _event, _window, cx| {
-                    this.send(Msg::SubtitleDelayBy(model::SUBTITLE_STEP), cx)
-                },
-            )))
-            .children(delay.map(|_| {
+                    .gap_4()
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_none()
+                            .font_family(theme::MONO)
+                            .text_size(px(12.))
+                            .text_color(theme::accent())
+                            .child(keys),
+                    )
+                    .child(div().text_size(px(13.)).child(what)),
+            );
+        }
+        div()
+            .id("player-help")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::black(0.55))
+            .occlude()
+            .on_click(cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleHelp, cx)))
+            .child(
                 div()
-                    .id("subtitle-in-step")
-                    .pl_1()
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(theme::text()))
-                    .child("Reset")
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.send(Msg::ResetSubtitleDelay, cx)
-                    }))
-            }))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_6()
+                    .rounded(px(18.))
+                    .bg(theme::bg_alpha(0.92))
+                    .border_1()
+                    .border_color(theme::white(0.1))
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Keyboard shortcuts"),
+                    )
+                    .child(rows),
+            )
     }
 
     /// "Next episode" in the last half minute: its name, a button that plays it (with
@@ -889,6 +955,10 @@ impl Render for PlayerScreen {
             .panel_open()
             .then(|| motion::fade_in("tracks-panel", self.panel(cx), motion::QUICK));
         let failure = failed.map(|reason| self.failure(&reason, cx));
+        let help = self
+            .model
+            .help_open()
+            .then(|| motion::fade_in("player-help-in", self.help(cx), motion::QUICK));
         let next = self
             .model
             .next_card()
@@ -919,6 +989,7 @@ impl Render for PlayerScreen {
             .children(bottom)
             .children(panel)
             .children(next)
+            .children(help)
             .children(failure)
     }
 }
@@ -1069,4 +1140,104 @@ fn quiet(text: &'static str) -> Div {
         .text_size(px(13.))
         .text_color(theme::muted())
         .child(text)
+}
+
+/// A label, a value between − and + buttons, and Reset while it is not the default.
+#[allow(clippy::too_many_arguments)]
+fn stepper(
+    id: &'static str,
+    label: &'static str,
+    value: Option<String>,
+    default: &'static str,
+    minus: Msg,
+    plus: Msg,
+    reset: Option<Msg>,
+    cx: &mut Context<PlayerScreen>,
+) -> Div {
+    let mut button = |suffix: &'static str, glyph: &'static str, msg: Msg| {
+        div()
+            .id((id, if suffix == "minus" { 0_usize } else { 1 }))
+            .size(px(28.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(theme::white(0.14))
+            .text_size(px(14.))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::white(0.08)))
+            .active(|style| style.opacity(0.8))
+            .child(glyph)
+            .on_click(cx.listener(move |this, _event, _window, cx| this.send(msg.clone(), cx)))
+    };
+    let changed = value.is_some();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2p5()
+        .py_1p5()
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(13.))
+                .text_color(theme::secondary())
+                .child(label),
+        )
+        .child(button("minus", "−", minus))
+        .child(
+            div()
+                .w(px(64.))
+                .flex()
+                .justify_center()
+                .font_family(theme::MONO)
+                .text_size(px(12.))
+                .text_color(if changed {
+                    theme::accent()
+                } else {
+                    theme::muted()
+                })
+                .child(value.unwrap_or_else(|| default.to_owned())),
+        )
+        .child(button("plus", "+", plus))
+        .child(
+            div().w(px(40.)).children(reset.filter(|_| changed).map(|msg| {
+                div()
+                    .id((id, 2_usize))
+                    .pl_1()
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(theme::text()))
+                    .child("Reset")
+                    .on_click(cx.listener(move |this, _event, _window, cx| this.send(msg.clone(), cx)))
+            })),
+        )
+}
+
+/// A small pill that can be lit, for the speeds and the subtitle looks.
+fn pill_button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>, lit: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(30.))
+        .px_3()
+        .rounded(px(15.))
+        .border_1()
+        .text_size(px(12.))
+        .cursor_pointer()
+        .map(|pill| {
+            if lit {
+                pill.bg(theme::text())
+                    .text_color(theme::ink())
+                    .border_color(theme::text())
+            } else {
+                pill.border_color(theme::white(0.14))
+                    .hover(|style| style.bg(theme::white(0.08)))
+            }
+        })
+        .child(label.into())
 }

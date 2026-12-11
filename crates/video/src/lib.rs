@@ -30,6 +30,29 @@ pub use crate::options::{Options, Subtitle};
 pub use crate::player::Player;
 pub use crate::tracks::{Track, TrackKind};
 
+/// How text subtitles look.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SubtitleStyle {
+    /// White with a black outline.
+    #[default]
+    Outline,
+    /// Yellow with a black outline.
+    Yellow,
+    /// White on a dark box.
+    Boxed,
+}
+
+/// Size, place and look of text subtitles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SubtitleLook {
+    /// 1.0 as the file has it.
+    pub scale: f64,
+    /// 100 is the bottom edge, 0 the top.
+    pub position: u32,
+    /// Colours.
+    pub style: SubtitleStyle,
+}
+
 /// One rendered frame: `width * height` pixels, four bytes each in the order blue, green,
 /// red, alpha (alpha is always 255), rows packed without padding.
 #[derive(Clone, PartialEq, Eq)]

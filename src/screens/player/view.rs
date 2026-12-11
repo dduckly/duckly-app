@@ -508,6 +508,7 @@ impl PlayerScreen {
         for (index, track) in subtitles.into_iter().enumerate() {
             list = list.child(self.track_row(("subtitle", index), track, cx));
         }
+        list = list.child(self.subtitle_timing(cx));
         list = list.child(div().pt_4().pb_1().px_2p5().child(section_label("AUDIO")));
         let audio = self.model.tracks(TrackKind::Audio);
         if audio.is_empty() {
@@ -556,6 +557,75 @@ impl PlayerScreen {
     }
 
     /// Why the video cannot play, with Back.
+    /// Subtitle timing: earlier, later (a tenth of a second each, as `z` and `x` do)
+    /// and back in step.
+    fn subtitle_timing(&self, cx: &mut Context<Self>) -> Div {
+        let step = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(theme::white(0.14))
+                .text_size(px(14.))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::white(0.08)))
+                .active(|style| style.opacity(0.8))
+                .child(label)
+        };
+        let delay = self.model.subtitle_delay_text();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2p5()
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(13.))
+                    .text_color(theme::secondary())
+                    .child("Timing"),
+            )
+            .child(step("subtitle-earlier", "−").on_click(cx.listener(
+                |this, _event, _window, cx| this.send(Msg::SubtitleDelayBy(-model::SUBTITLE_STEP), cx),
+            )))
+            .child(
+                div()
+                    .w(px(64.))
+                    .flex()
+                    .justify_center()
+                    .font_family(theme::MONO)
+                    .text_size(px(12.))
+                    .text_color(if delay.is_some() {
+                        theme::accent()
+                    } else {
+                        theme::muted()
+                    })
+                    .child(delay.clone().unwrap_or_else(|| "0.0 s".to_owned())),
+            )
+            .child(step("subtitle-later", "+").on_click(cx.listener(
+                |this, _event, _window, cx| this.send(Msg::SubtitleDelayBy(model::SUBTITLE_STEP), cx),
+            )))
+            .children(delay.map(|_| {
+                div()
+                    .id("subtitle-in-step")
+                    .pl_1()
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(theme::text()))
+                    .child("Reset")
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.send(Msg::ResetSubtitleDelay, cx)
+                    }))
+            }))
+    }
+
     /// "Next episode" in the last half minute: its name, a button that plays it (with
     /// the seconds until it starts by itself) and a close button.
     fn next_card(&self, card: NextCard, cx: &mut Context<Self>) -> Div {

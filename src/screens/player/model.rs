@@ -114,6 +114,10 @@ pub enum Msg {
     },
     /// The "Next episode" button.
     PlayNext,
+    /// Subtitles later by this many seconds (earlier when negative).
+    SubtitleDelayBy(f64),
+    /// Subtitles back in step as the file has them.
+    ResetSubtitleDelay,
     /// The card's close button: no next episode this time.
     DismissNext,
 }
@@ -126,6 +130,12 @@ pub struct NextCard {
     /// Seconds until it starts by itself; `None` without autoplay.
     pub in_seconds: Option<u32>,
 }
+
+/// One step of the subtitle timing, in seconds.
+pub const SUBTITLE_STEP: f64 = 0.1;
+
+/// The subtitle timing goes no further than this either way, in seconds.
+const SUBTITLE_DELAY_MAX: f64 = 60.0;
 
 /// How long before the end the card shows.
 const NEXT_CARD_AT: f64 = 30.0;
@@ -160,6 +170,9 @@ pub fn key(name: &str) -> Option<KeyCommand> {
         "down" => Msg::VolumeBy(-VOLUME_STEP),
         "m" => Msg::ToggleMute,
         "c" | "s" => Msg::TogglePanel,
+        // As in mpv: subtitles earlier or later by a tenth of a second.
+        "z" => Msg::SubtitleDelayBy(-SUBTITLE_STEP),
+        "x" => Msg::SubtitleDelayBy(SUBTITLE_STEP),
         "f" => return Some(KeyCommand::Fullscreen),
         _ => return None,
     };
@@ -192,6 +205,8 @@ pub struct PlayerModel {
     next_dismissed: bool,
     /// The next episode was asked for; its streams are being found.
     next_pending: bool,
+    /// Subtitles shown this many seconds later (earlier when negative).
+    subtitle_delay: f64,
 }
 
 impl PlayerModel {
@@ -218,6 +233,7 @@ impl PlayerModel {
             next: None,
             next_dismissed: false,
             next_pending: false,
+            subtitle_delay: 0.0,
         }
     }
 
@@ -273,6 +289,12 @@ impl PlayerModel {
                 return Action::PlayNext;
             }
             Msg::DismissNext => self.next_dismissed = true,
+            Msg::SubtitleDelayBy(step) => {
+                // Rounded to whole steps, so repeated tenths stay exact.
+                let delay = ((self.subtitle_delay + step) * 10.0).round() / 10.0;
+                return self.set_subtitle_delay(delay);
+            }
+            Msg::ResetSubtitleDelay => return self.set_subtitle_delay(0.0),
             Msg::Ended(ending) => {
                 self.ending = Some(ending);
                 self.controls = true;
@@ -413,6 +435,23 @@ impl PlayerModel {
             text = format!("{text} · {speed}");
         }
         Some(text)
+    }
+
+    /// The subtitle timing as the panel shows it: `+0.3 s`, `−1.2 s`; `None` in step.
+    pub fn subtitle_delay_text(&self) -> Option<String> {
+        if self.subtitle_delay.abs() < 0.05 {
+            return None;
+        }
+        let sign = if self.subtitle_delay > 0.0 { "+" } else { "−" };
+        Some(format!("{sign}{:.1} s", self.subtitle_delay.abs()))
+    }
+
+    fn set_subtitle_delay(&mut self, seconds: f64) -> Action {
+        self.subtitle_delay = seconds.clamp(-SUBTITLE_DELAY_MAX, SUBTITLE_DELAY_MAX);
+        // At most a minute: the cast to milliseconds cannot overflow.
+        Action::Video(VideoAction::SetSubtitleDelay(
+            (self.subtitle_delay * 1000.0).round() as i64,
+        ))
     }
 
     /// The "Next episode" card: in the last half minute of an episode that has a next
@@ -968,5 +1007,26 @@ mod tests {
         });
         closed.update(Msg::DismissNext);
         assert_eq!(closed.update(Msg::Ended(Ending::Finished)), Action::Back);
+    }
+
+    #[test]
+    fn subtitles_move_in_tenths_and_come_back_in_step() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        assert_eq!(model.subtitle_delay_text(), None);
+        for _ in 0..3 {
+            model.update(Msg::SubtitleDelayBy(SUBTITLE_STEP));
+        }
+        assert_eq!(model.subtitle_delay_text().as_deref(), Some("+0.3 s"));
+        assert_eq!(
+            model.update(Msg::SubtitleDelayBy(-1.0)),
+            Action::Video(VideoAction::SetSubtitleDelay(-700))
+        );
+        assert_eq!(model.subtitle_delay_text().as_deref(), Some("−0.7 s"));
+        assert_eq!(
+            model.update(Msg::ResetSubtitleDelay),
+            Action::Video(VideoAction::SetSubtitleDelay(0))
+        );
+        assert_eq!(model.subtitle_delay_text(), None);
+        assert!(matches!(key("z"), Some(KeyCommand::Msg(Msg::SubtitleDelayBy(_)))));
     }
 }

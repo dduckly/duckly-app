@@ -467,6 +467,13 @@ impl Player {
         self.shared.set_string("volume", &volume)
     }
 
+    /// Shows subtitles this many seconds later (earlier when negative), for files that
+    /// are out of step with the video.
+    pub fn set_subtitle_delay(&self, seconds: f64) -> Result<(), Error> {
+        let seconds = if seconds.is_finite() { seconds } else { 0.0 };
+        self.shared.set_string("sub-delay", &format!("{seconds:.3}"))
+    }
+
     /// Mutes or unmutes.
     pub fn set_mute(&self, muted: bool) -> Result<(), Error> {
         self.shared

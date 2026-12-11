@@ -321,6 +321,9 @@ impl VideoSession {
             VideoAction::SeekTo(millis) => player.seek_to(*millis as f64 / 1000.0),
             VideoAction::SetVolume(volume) => player.set_volume(f64::from(*volume)),
             VideoAction::SetMute(muted) => player.set_mute(*muted),
+            VideoAction::SetSubtitleDelay(millis) => {
+                player.set_subtitle_delay(*millis as f64 / 1000.0)
+            }
             VideoAction::Select { kind, id } => {
                 let kind = match kind {
                     TrackKind::Audio => duckly_video::TrackKind::Audio,

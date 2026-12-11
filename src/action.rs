@@ -112,6 +112,8 @@ pub enum VideoAction {
     SetVolume(u8),
     /// Mute or unmute.
     SetMute(bool),
+    /// Show subtitles this many milliseconds later (earlier when negative).
+    SetSubtitleDelay(i64),
     /// Play (or show) a track; `None` turns that kind off.
     Select {
         /// Audio or subtitles.

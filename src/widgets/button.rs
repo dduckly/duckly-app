@@ -70,6 +70,19 @@ pub fn icon_button(
         .child(label.into())
 }
 
+/// An outlined button for something that deletes, icon and label in red. The caller
+/// adds `.on_click(..)`.
+pub fn danger_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    shell(id, Kind::Ghost)
+        .text_color(theme::danger())
+        .child(icon(glyph, 16., theme::danger()))
+        .child(label.into())
+}
+
 /// A pill button with a label. The caller adds `.on_click(..)`.
 pub fn button(
     id: impl Into<ElementId>,

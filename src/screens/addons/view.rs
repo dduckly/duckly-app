@@ -25,7 +25,7 @@ use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
 use crate::widgets::button::{
-    Kind, button, chip, count_pill, icon_button, loading_button, pill, switch, tag,
+    Kind, button, chip, count_pill, danger_button, loading_button, pill, switch, tag,
 };
 use crate::widgets::icon::Icon;
 use crate::widgets::layout::heading_count;
@@ -50,7 +50,7 @@ impl AddonsScreen {
     /// An empty screen with an empty install field, drawing logos from `posters`.
     pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
-        let input = cx.new(|cx| TextInput::new("Paste addon manifest URL…", cx).mono());
+        let input = cx.new(|cx| TextInput::new("Paste addon manifest URL…", cx).mono().bare());
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
                 InputEvent::Changed(text) => Msg::UrlChanged(text.clone()),
@@ -192,7 +192,9 @@ impl AddonsScreen {
             .collect();
         self.want_logos(logos, cx);
         // Cards in a row share its height (the grid stretches them), as in the design.
-        let columns = (f32::from(window.viewport_size().width) / 400.0).floor().clamp(1.0, 4.0) as u16;
+        let columns = (f32::from(window.viewport_size().width) / 400.0)
+            .floor()
+            .clamp(1.0, 4.0) as u16;
         let mut grid = div().grid().grid_cols(columns).gap_4();
         for (index, row, logo) in cards {
             grid = grid.child(addon_card(index, &row, logo, cx));
@@ -270,11 +272,7 @@ impl AddonsScreen {
                     .gap_2()
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .text_color(if local {
-                        theme::text()
-                    } else {
-                        theme::muted()
-                    })
+                    .text_color(if local { theme::text() } else { theme::muted() })
                     .child(switch(local))
                     .child("Local")
                     .on_click(Self::on(Msg::ToggleLocal, cx)),
@@ -299,7 +297,15 @@ impl AddonsScreen {
                     .justify_between()
                     .gap_4()
                     .child(self.filters(cx))
-                    .child(div().flex().flex_col().items_end().gap_2().child(bar).children(hint)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap_2()
+                            .child(bar)
+                            .children(hint),
+                    ),
             )
     }
 
@@ -342,13 +348,7 @@ fn overlap_card(warnings: &[String]) -> Div {
         .bg(theme::surface())
         .border_1()
         .border_color(theme::border_card())
-        .child(
-            div()
-                .w(px(4.))
-                .flex_none()
-                .rounded_full()
-                .bg(theme::warn()),
-        )
+        .child(div().w(px(4.)).flex_none().rounded_full().bg(theme::warn()))
         .child(
             div()
                 .flex()
@@ -545,7 +545,11 @@ fn addon_card(
         .border_1()
         .border_color(theme::border_card())
         .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_hi()).border_color(theme::border_button()))
+        .hover(|style| {
+            style
+                .bg(theme::surface_hi())
+                .border_color(theme::border_button())
+        })
         .active(|style| style.opacity(0.9))
         .on_click(AddonsScreen::on(Msg::Open(index), cx))
         .child(top.when(!row.enabled, |top| top.opacity(0.6)))
@@ -586,18 +590,25 @@ fn detail_hero(
             .child(
                 button(
                     ("toggle", index),
-                    if row.enabled { "Switch off" } else { "Switch on" },
-                    if row.enabled { Kind::Ghost } else { Kind::Primary },
+                    if row.enabled {
+                        "Switch off"
+                    } else {
+                        "Switch on"
+                    },
+                    if row.enabled {
+                        Kind::Ghost
+                    } else {
+                        Kind::Primary
+                    },
                 )
                 .h(px(44.))
                 .px_5()
                 .on_click(AddonsScreen::on(Msg::ToggleEnabled(index), cx)),
             )
             .child(
-                icon_button(("remove", index), Icon::Trash, "Remove", Kind::Ghost)
+                danger_button(("remove", index), Icon::Trash, "Remove")
                     .h(px(44.))
                     .px_5()
-                    .text_color(theme::danger())
                     .on_click(AddonsScreen::on(Msg::AskRemove(index), cx)),
             )
     };

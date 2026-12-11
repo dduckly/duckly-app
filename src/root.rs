@@ -14,7 +14,8 @@ use duckly::protocol::{AddonsView, Command, Event, InstallPreview, Loadable, Pla
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
     IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage, SharedString,
-    Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px,
+    Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::{Action, DownloadAction, PickedSubtitle};

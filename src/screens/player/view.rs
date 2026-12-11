@@ -456,12 +456,12 @@ impl PlayerScreen {
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let subtitles = self.model.tracks(TrackKind::Subtitle);
         let audio = self.model.tracks(TrackKind::Audio);
-        // Icons for the tabs, the count of tracks beside them.
+        // An icon and a short word per tab.
         let mut tabs = div().flex().items_center().gap_1p5();
-        for (index, (tab, glyph, count)) in [
-            (PanelTab::Subtitles, Icon::Subtitles, Some(subtitles.len())),
-            (PanelTab::Audio, Icon::Volume, Some(audio.len())),
-            (PanelTab::Settings, Icon::Settings, None),
+        for (index, (tab, glyph, label)) in [
+            (PanelTab::Subtitles, Icon::Subtitles, "Subtitles"),
+            (PanelTab::Audio, Icon::Volume, "Audio"),
+            (PanelTab::Settings, Icon::Settings, "Settings"),
         ]
         .into_iter()
         .enumerate()
@@ -471,13 +471,8 @@ impl PlayerScreen {
             tabs = tabs.child(
                 pill_button(("player-tab", index), "", lit)
                     .gap_1p5()
-                    .child(icon(glyph, 15., ink))
-                    .children(count.filter(|count| *count > 0).map(|count| {
-                        div()
-                            .font_family(theme::MONO)
-                            .text_size(px(11.))
-                            .child(count.to_string())
-                    }))
+                    .child(icon(glyph, 14., ink))
+                    .child(div().text_size(px(11.)).child(label))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.panel_tab = tab;
                         cx.notify();
@@ -528,6 +523,20 @@ impl PlayerScreen {
             .border_color(theme::white(0.07));
         match self.panel_tab {
             PanelTab::Subtitles => {
+                let count = subtitles.len();
+                list = list.child(
+                    div()
+                        .px_2p5()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .child(match count {
+                            0 => "No subtitles yet".to_owned(),
+                            1 => "1 subtitle".to_owned(),
+                            count => format!("{count} subtitles"),
+                        }),
+                );
                 list = list.child(
                     row(
                         ("subtitle-off", 0_usize),

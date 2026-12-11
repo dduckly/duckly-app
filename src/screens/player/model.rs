@@ -2,7 +2,7 @@
 //! Pure: the player's news arrives as `Msg`s from the bridge (through the root), and the
 //! user's input returns `Action`s for the root to carry out.
 
-use crate::action::{Action, VideoAction};
+use crate::action::{Action, SubtitleLook, SubtitleStyle, VideoAction};
 use crate::languages::language;
 
 /// Arrow keys and the ±10 buttons move this far (seconds).
@@ -67,6 +67,8 @@ pub enum Msg {
     CacheFill(u8),
     /// How fast the video arrives, in bytes per second.
     Speed(u64),
+    /// The torrent being played, from the engine's downloads list: how it fetches.
+    Torrent(TorrentState),
     /// Volume, 0 to 100.
     Volume(f64),
     /// Muted or not.
@@ -103,6 +105,85 @@ pub enum Msg {
     Idle,
     /// Back to where the video was started.
     Close,
+    /// The episode after this one, by name, and whether it starts by itself at the end.
+    Next {
+        /// `S1 E3 · Name`.
+        label: String,
+        /// Start it at the end without a click.
+        autoplay: bool,
+    },
+    /// The "Next episode" button.
+    PlayNext,
+    /// Subtitles later by this many seconds (earlier when negative).
+    SubtitleDelayBy(f64),
+    /// Subtitles back in step as the file has them.
+    ResetSubtitleDelay,
+    /// Sound later by this many seconds (earlier when negative).
+    AudioDelayBy(f64),
+    /// Sound back in step.
+    ResetAudioDelay,
+    /// Play at this speed, in percent.
+    PlaySpeed(u16),
+    /// The next speed up (1) or down (-1) in [`SPEEDS`].
+    SpeedStep(i8),
+    /// How subtitles look.
+    SubtitleStyle(SubtitleStyle),
+    /// Subtitles bigger or smaller by this many percent.
+    SubtitleSizeBy(i16),
+    /// Subtitles higher (negative) or lower on the picture.
+    SubtitlePositionBy(i16),
+    /// The keyboard shortcuts, shown over the video.
+    ToggleHelp,
+    /// The card's close button: no next episode this time.
+    DismissNext,
+}
+
+/// The "Next episode" card near the end of an episode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextCard {
+    /// `S1 E3 · Name`.
+    pub label: String,
+    /// Seconds until it starts by itself; `None` without autoplay.
+    pub in_seconds: Option<u32>,
+}
+
+/// Speeds the player offers, in percent.
+pub const SPEEDS: [u16; 6] = [50, 75, 100, 125, 150, 200];
+
+/// The keyboard shortcuts the help lists: keys, what they do.
+pub const SHORTCUTS: [(&str, &str); 12] = [
+    ("Space / K", "Play or pause"),
+    ("← / →", "Back or forward 10 s"),
+    ("↑ / ↓", "Volume"),
+    ("M", "Mute"),
+    ("F / double click", "Full screen"),
+    ("C / S", "Subtitles and audio"),
+    ("Z / X", "Subtitles earlier or later"),
+    ("[ / ]", "Slower or faster"),
+    ("Backspace", "Normal speed"),
+    ("Esc", "Leave full screen, then close"),
+    ("?", "This list"),
+    ("⌘K", "Search"),
+];
+
+/// One step of the subtitle timing, in seconds.
+pub const SUBTITLE_STEP: f64 = 0.1;
+
+/// The subtitle timing goes no further than this either way, in seconds.
+const SUBTITLE_DELAY_MAX: f64 = 60.0;
+
+/// How long before the end the card shows.
+const NEXT_CARD_AT: f64 = 30.0;
+
+/// How the torrent behind a playback fetches, while the player waits for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TorrentState {
+    /// Still checking the files already on disk.
+    pub checking: bool,
+    /// Peers connected now.
+    pub peers: u32,
+    /// Download speed, bytes per second.
+    pub down_rate: u64,
 }
 
 /// What a key does on the player screen.
@@ -124,6 +205,14 @@ pub fn key(name: &str) -> Option<KeyCommand> {
         "down" => Msg::VolumeBy(-VOLUME_STEP),
         "m" => Msg::ToggleMute,
         "c" | "s" => Msg::TogglePanel,
+        // As in mpv: subtitles earlier or later by a tenth of a second.
+        "z" => Msg::SubtitleDelayBy(-SUBTITLE_STEP),
+        "x" => Msg::SubtitleDelayBy(SUBTITLE_STEP),
+        // Slower and faster (as in mpv), normal speed, the shortcuts.
+        "[" => Msg::SpeedStep(-1),
+        "]" => Msg::SpeedStep(1),
+        "backspace" => Msg::PlaySpeed(100),
+        "?" | "/" => Msg::ToggleHelp,
         "f" => return Some(KeyCommand::Fullscreen),
         _ => return None,
     };
@@ -141,6 +230,7 @@ pub struct PlayerModel {
     seeking: bool,
     cache_fill: Option<u8>,
     speed: u64,
+    torrent: Option<TorrentState>,
     started: bool,
     volume: f64,
     muted: bool,
@@ -149,6 +239,22 @@ pub struct PlayerModel {
     panel: bool,
     controls: bool,
     scrub: Option<f64>,
+    /// The next episode's label and autoplay, when there is one.
+    next: Option<(String, bool)>,
+    /// The card was closed.
+    next_dismissed: bool,
+    /// The next episode was asked for; its streams are being found.
+    next_pending: bool,
+    /// Subtitles shown this many seconds later (earlier when negative).
+    subtitle_delay: f64,
+    /// Sound played this many seconds later (earlier when negative).
+    audio_delay: f64,
+    /// Playback speed in percent.
+    speed_percent: u16,
+    /// How subtitles look.
+    look: SubtitleLook,
+    /// The shortcuts are shown.
+    help: bool,
 }
 
 impl PlayerModel {
@@ -163,6 +269,7 @@ impl PlayerModel {
             seeking: false,
             cache_fill: None,
             speed: 0,
+            torrent: None,
             started: false,
             volume: 100.0,
             muted: false,
@@ -171,6 +278,14 @@ impl PlayerModel {
             panel: false,
             controls: true,
             scrub: None,
+            next: None,
+            next_dismissed: false,
+            next_pending: false,
+            subtitle_delay: 0.0,
+            audio_delay: 0.0,
+            speed_percent: 100,
+            look: SubtitleLook::default(),
+            help: false,
         }
     }
 
@@ -200,6 +315,7 @@ impl PlayerModel {
             Msg::Seeking(seeking) => self.seeking = seeking,
             Msg::CacheFill(percent) => self.cache_fill = Some(percent.min(100)),
             Msg::Speed(bytes) => self.speed = bytes,
+            Msg::Torrent(state) => self.torrent = Some(state),
             Msg::Volume(volume) => {
                 if volume.is_finite() {
                     self.volume = volume.clamp(0.0, 100.0);
@@ -210,8 +326,67 @@ impl PlayerModel {
             Msg::FirstFrame => self.started = true,
             Msg::Ended(Ending::Finished) => {
                 self.ending = Some(Ending::Finished);
+                if matches!(self.next, Some((_, true))) && !self.next_dismissed {
+                    self.next_pending = true;
+                    return Action::PlayNext;
+                }
                 return Action::Back;
             }
+            Msg::Next { label, autoplay } => self.next = Some((label, autoplay)),
+            Msg::PlayNext => {
+                if self.next.is_none() || self.next_pending {
+                    return Action::None;
+                }
+                self.next_pending = true;
+                return Action::PlayNext;
+            }
+            Msg::DismissNext => self.next_dismissed = true,
+            Msg::SubtitleDelayBy(step) => {
+                // Rounded to whole steps, so repeated tenths stay exact.
+                let delay = ((self.subtitle_delay + step) * 10.0).round() / 10.0;
+                return self.set_subtitle_delay(delay);
+            }
+            Msg::ResetSubtitleDelay => return self.set_subtitle_delay(0.0),
+            Msg::AudioDelayBy(step) => {
+                let delay = ((self.audio_delay + step) * 10.0).round() / 10.0;
+                return self.set_audio_delay(delay);
+            }
+            Msg::ResetAudioDelay => return self.set_audio_delay(0.0),
+            Msg::PlaySpeed(percent) => {
+                self.speed_percent = percent.clamp(25, 400);
+                return Action::Video(VideoAction::SetSpeed(self.speed_percent));
+            }
+            Msg::SpeedStep(step) => {
+                let last = SPEEDS.len() - 1;
+                let at = SPEEDS
+                    .iter()
+                    .position(|speed| *speed >= self.speed_percent)
+                    .unwrap_or(last);
+                let next = if step > 0 {
+                    // Past the current one when it is a listed speed.
+                    let past = usize::from(SPEEDS.get(at) == Some(&self.speed_percent));
+                    at.saturating_add(past).min(last)
+                } else {
+                    at.saturating_sub(1)
+                };
+                let percent = SPEEDS.get(next).copied().unwrap_or(100);
+                return self.update(Msg::PlaySpeed(percent));
+            }
+            Msg::SubtitleStyle(style) => {
+                self.look.style = style;
+                return Action::Video(VideoAction::SetSubtitleLook(self.look));
+            }
+            Msg::SubtitleSizeBy(step) => {
+                let scale = i32::from(self.look.scale) + i32::from(step);
+                self.look.scale = u16::try_from(scale.clamp(50, 250)).unwrap_or(100);
+                return Action::Video(VideoAction::SetSubtitleLook(self.look));
+            }
+            Msg::SubtitlePositionBy(step) => {
+                let position = i32::from(self.look.position) + i32::from(step);
+                self.look.position = u8::try_from(position.clamp(50, 100)).unwrap_or(100);
+                return Action::Video(VideoAction::SetSubtitleLook(self.look));
+            }
+            Msg::ToggleHelp => self.help = !self.help,
             Msg::Ended(ending) => {
                 self.ending = Some(ending);
                 self.controls = true;
@@ -310,8 +485,20 @@ impl PlayerModel {
     /// What the box in the middle says while the player waits, with how fast the video
     /// arrives, as IINA shows it: `Buffering… 42% · 2.4 MB/s`. `None` while it plays.
     pub fn waiting_text(&self) -> Option<String> {
+        if self.next_pending {
+            return Some("Starting the next episode…".to_owned());
+        }
         if self.ending.is_some() {
             return None;
+        }
+        // A torrent says what it is waiting for, as long as nothing plays yet.
+        if let (false, Some(torrent)) = (self.started, self.torrent) {
+            if torrent.checking {
+                return Some("Checking the files…".to_owned());
+            }
+            if torrent.peers == 0 {
+                return Some("Looking for peers…".to_owned());
+            }
         }
         let what = if !self.started {
             "Loading…".to_owned()
@@ -325,9 +512,79 @@ impl PlayerModel {
         } else {
             return None;
         };
-        Some(match speed(self.speed) {
-            Some(speed) => format!("{what} · {speed}"),
-            None => what,
+        // The torrent's own speed and peers when it is one: mpv only sees what the
+        // gateway hands it, which is little until the first pieces are in.
+        let (rate, peers) = match self.torrent {
+            Some(torrent) => (torrent.down_rate.max(self.speed), Some(torrent.peers)),
+            None => (self.speed, None),
+        };
+        let mut text = what;
+        if let Some(peers) = peers {
+            let noun = if peers == 1 { "peer" } else { "peers" };
+            text = format!("{text} · {peers} {noun}");
+        }
+        if let Some(speed) = speed(rate) {
+            text = format!("{text} · {speed}");
+        }
+        Some(text)
+    }
+
+    /// The subtitle timing as the panel shows it: `+0.3 s`, `−1.2 s`; `None` in step.
+    pub fn subtitle_delay_text(&self) -> Option<String> {
+        shift_text(self.subtitle_delay)
+    }
+
+    /// The sound's timing as the panel shows it; `None` in step.
+    pub fn audio_delay_text(&self) -> Option<String> {
+        shift_text(self.audio_delay)
+    }
+
+    /// Playback speed in percent.
+    pub fn speed_percent(&self) -> u16 {
+        self.speed_percent
+    }
+
+    /// How subtitles look now.
+    pub fn subtitle_look(&self) -> SubtitleLook {
+        self.look
+    }
+
+    /// The shortcuts are shown.
+    pub fn help_open(&self) -> bool {
+        self.help
+    }
+
+    fn set_audio_delay(&mut self, seconds: f64) -> Action {
+        self.audio_delay = seconds.clamp(-SUBTITLE_DELAY_MAX, SUBTITLE_DELAY_MAX);
+        // At most a minute: the cast to milliseconds cannot overflow.
+        Action::Video(VideoAction::SetAudioDelay(
+            (self.audio_delay * 1000.0).round() as i64,
+        ))
+    }
+
+    fn set_subtitle_delay(&mut self, seconds: f64) -> Action {
+        self.subtitle_delay = seconds.clamp(-SUBTITLE_DELAY_MAX, SUBTITLE_DELAY_MAX);
+        // At most a minute: the cast to milliseconds cannot overflow.
+        Action::Video(VideoAction::SetSubtitleDelay(
+            (self.subtitle_delay * 1000.0).round() as i64,
+        ))
+    }
+
+    /// The "Next episode" card: in the last half minute of an episode that has a next
+    /// one, unless it was closed or the next one is already on its way.
+    pub fn next_card(&self) -> Option<NextCard> {
+        let (label, autoplay) = self.next.as_ref()?;
+        if self.next_dismissed || self.next_pending || self.ending.is_some() {
+            return None;
+        }
+        let left = self.duration? - self.position;
+        if !(0.0..=NEXT_CARD_AT).contains(&left) {
+            return None;
+        }
+        Some(NextCard {
+            label: label.clone(),
+            // `left` is at most half a minute here.
+            in_seconds: autoplay.then(|| left.ceil() as u32),
         })
     }
 
@@ -432,6 +689,22 @@ pub fn player_title(title: &str, video_id: Option<&str>) -> String {
     } else {
         format!("{show} · {mark} · {name}")
     }
+}
+
+/// A timing shift as the panel shows it: `+0.3 s`, `−1.2 s`; `None` for none.
+fn shift_text(seconds: f64) -> Option<String> {
+    if seconds.abs() < 0.05 {
+        return None;
+    }
+    let sign = if seconds > 0.0 { "+" } else { "−" };
+    Some(format!("{sign}{:.1} s", seconds.abs()))
+}
+
+/// A speed as players write it: `1×`, `1.25×`, `0.5×`.
+pub fn speed_text(percent: u16) -> String {
+    let speed = format!("{:.2}", f64::from(percent) / 100.0);
+    let speed = speed.trim_end_matches('0').trim_end_matches('.');
+    format!("{speed}×")
 }
 
 /// Season and episode from a video id that ends in them: `tt1:2:5` → (2, 5).
@@ -797,5 +1070,147 @@ mod tests {
         assert_eq!(player_title("The Film", Some("tt0000001")), "The Film");
         assert_eq!(player_title("Anime - Ep", Some("kitsu:12")), "Anime - Ep");
         assert_eq!(player_title("Film", None), "Film");
+    }
+
+    #[test]
+    fn a_torrent_says_what_the_player_waits_for() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        model.update(Msg::Torrent(TorrentState {
+            checking: true,
+            ..TorrentState::default()
+        }));
+        assert_eq!(model.waiting_text().as_deref(), Some("Checking the files…"));
+        model.update(Msg::Torrent(TorrentState::default()));
+        assert_eq!(model.waiting_text().as_deref(), Some("Looking for peers…"));
+        model.update(Msg::Torrent(TorrentState {
+            checking: false,
+            peers: 14,
+            down_rate: 3_200_000,
+        }));
+        assert_eq!(
+            model.waiting_text().as_deref(),
+            Some("Loading… · 14 peers · 3.2 MB/s")
+        );
+        model.update(Msg::FirstFrame);
+        assert_eq!(model.waiting_text(), None, "playing: the box goes");
+    }
+
+    #[test]
+    fn the_next_episode_shows_near_the_end_and_starts_by_itself() {
+        let mut model = PlayerModel::new("Show".to_owned());
+        model.update(Msg::FirstFrame);
+        model.update(Msg::Duration(1000.0));
+        model.update(Msg::Next {
+            label: "S1 E2 · Two".to_owned(),
+            autoplay: true,
+        });
+        model.update(Msg::Position(900.0));
+        assert_eq!(model.next_card(), None, "too early");
+        model.update(Msg::Position(988.2));
+        assert_eq!(
+            model.next_card(),
+            Some(NextCard {
+                label: "S1 E2 · Two".to_owned(),
+                in_seconds: Some(12),
+            })
+        );
+        assert_eq!(model.update(Msg::Ended(Ending::Finished)), Action::PlayNext);
+        assert_eq!(model.next_card(), None);
+        assert_eq!(
+            model.waiting_text().as_deref(),
+            Some("Starting the next episode…")
+        );
+    }
+
+    #[test]
+    fn a_closed_card_or_no_autoplay_ends_as_before() {
+        let mut model = PlayerModel::new("Show".to_owned());
+        model.update(Msg::Duration(100.0));
+        model.update(Msg::Position(95.0));
+        model.update(Msg::Next {
+            label: "S1 E2".to_owned(),
+            autoplay: false,
+        });
+        assert_eq!(model.next_card().and_then(|card| card.in_seconds), None);
+        assert_eq!(model.update(Msg::PlayNext), Action::PlayNext);
+        assert_eq!(model.update(Msg::PlayNext), Action::None, "asked once");
+
+        let mut closed = PlayerModel::new("Show".to_owned());
+        closed.update(Msg::Next {
+            label: "S1 E2".to_owned(),
+            autoplay: true,
+        });
+        closed.update(Msg::DismissNext);
+        assert_eq!(closed.update(Msg::Ended(Ending::Finished)), Action::Back);
+    }
+
+    #[test]
+    fn subtitles_move_in_tenths_and_come_back_in_step() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        assert_eq!(model.subtitle_delay_text(), None);
+        for _ in 0..3 {
+            model.update(Msg::SubtitleDelayBy(SUBTITLE_STEP));
+        }
+        assert_eq!(model.subtitle_delay_text().as_deref(), Some("+0.3 s"));
+        assert_eq!(
+            model.update(Msg::SubtitleDelayBy(-1.0)),
+            Action::Video(VideoAction::SetSubtitleDelay(-700))
+        );
+        assert_eq!(model.subtitle_delay_text().as_deref(), Some("−0.7 s"));
+        assert_eq!(
+            model.update(Msg::ResetSubtitleDelay),
+            Action::Video(VideoAction::SetSubtitleDelay(0))
+        );
+        assert_eq!(model.subtitle_delay_text(), None);
+        assert!(matches!(
+            key("z"),
+            Some(KeyCommand::Msg(Msg::SubtitleDelayBy(_)))
+        ));
+    }
+
+    #[test]
+    fn speed_steps_through_the_list_and_reads_like_players_write_it() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        assert_eq!(
+            model.update(Msg::SpeedStep(1)),
+            Action::Video(VideoAction::SetSpeed(125))
+        );
+        model.update(Msg::SpeedStep(1));
+        assert_eq!(model.speed_percent(), 150);
+        model.update(Msg::SpeedStep(-1));
+        model.update(Msg::SpeedStep(-1));
+        model.update(Msg::SpeedStep(-1));
+        assert_eq!(model.speed_percent(), 75);
+        assert_eq!(speed_text(100), "1×");
+        assert_eq!(speed_text(125), "1.25×");
+        assert_eq!(speed_text(50), "0.5×");
+        assert!(matches!(key("]"), Some(KeyCommand::Msg(Msg::SpeedStep(1)))));
+    }
+
+    #[test]
+    fn subtitles_change_their_look_and_sound_its_timing() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        model.update(Msg::SubtitleSizeBy(20));
+        model.update(Msg::SubtitlePositionBy(-10));
+        let action = model.update(Msg::SubtitleStyle(SubtitleStyle::Boxed));
+        let look = SubtitleLook {
+            scale: 120,
+            position: 90,
+            style: SubtitleStyle::Boxed,
+        };
+        assert_eq!(action, Action::Video(VideoAction::SetSubtitleLook(look)));
+        model.update(Msg::SubtitlePositionBy(-90));
+        assert_eq!(
+            model.subtitle_look().position,
+            50,
+            "no higher than the middle"
+        );
+        assert_eq!(
+            model.update(Msg::AudioDelayBy(-0.2)),
+            Action::Video(VideoAction::SetAudioDelay(-200))
+        );
+        assert_eq!(model.audio_delay_text().as_deref(), Some("−0.2 s"));
+        model.update(Msg::ToggleHelp);
+        assert!(model.help_open());
     }
 }

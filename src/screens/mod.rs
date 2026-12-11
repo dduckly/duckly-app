@@ -2,6 +2,7 @@
 
 pub mod addons;
 pub mod detail;
+pub mod discover;
 pub mod downloads;
 pub mod home;
 pub mod library;

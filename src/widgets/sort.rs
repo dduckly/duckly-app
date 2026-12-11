@@ -62,6 +62,16 @@ pub fn control(
     current: impl Into<SharedString>,
     open: bool,
 ) -> Stateful<Div> {
+    labeled(id, "Sort", current, open)
+}
+
+/// The same control for another choice: `Genre  Action ▾`.
+pub fn labeled(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    current: impl Into<SharedString>,
+    open: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -85,7 +95,7 @@ pub fn control(
             div()
                 .text_color(theme::muted())
                 .font_weight(FontWeight::NORMAL)
-                .child("Sort"),
+                .child(label),
         )
         .child(current.into())
         .child(div().text_color(theme::muted()).child("▾"))

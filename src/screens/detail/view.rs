@@ -113,6 +113,17 @@ impl DetailScreen {
         cx.notify();
     }
 
+    /// The episode after `video`, for the player's "Next episode".
+    pub fn next_after(&self, video: &duckly::model::VideoRef) -> Option<super::NextEpisode> {
+        self.model.next_after(video)
+    }
+
+    /// Marks `video` as the episode whose streams the panel shows.
+    pub fn select_episode(&mut self, video: duckly::model::VideoRef, cx: &mut Context<Self>) {
+        self.model.select(video);
+        cx.notify();
+    }
+
     /// The movie's video and title once loaded, for the streams panel.
     pub fn movie_streams(&self) -> Option<(duckly::model::VideoRef, String)> {
         self.model.movie_streams()

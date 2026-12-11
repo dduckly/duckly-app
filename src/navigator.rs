@@ -13,6 +13,8 @@ pub enum Route {
     Library,
     /// Installed addons.
     Addons,
+    /// Every catalog of the addons, by kind, catalog and genre.
+    Discover,
     /// Torrents the engine downloaded to play them.
     Downloads,
     /// Preferences (a layout only for now: the app writes nothing to disk, spec 10).
@@ -36,6 +38,7 @@ impl Route {
             Self::Home => "Home",
             Self::Search => "Search",
             Self::Library => "Library",
+            Self::Discover => "Discover",
             Self::Addons => "Addons",
             Self::Downloads => "Downloads",
             Self::Settings => "Settings",

@@ -27,10 +27,11 @@ use crate::navigator::{Navigator, Route};
 use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
+use crate::screens::discover::DiscoverScreen;
 use crate::screens::downloads::{self, DownloadsScreen};
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
-use crate::screens::player::{PlayerScreen, Retired, player_title};
+use crate::screens::player::{Msg as PlayerMsg, PlayerScreen, Retired, TorrentState, player_title};
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::streams::{StreamsScreen, placeholder_panel};
@@ -41,6 +42,9 @@ use crate::widgets::button::tag;
 use crate::widgets::icon::{Icon, icon};
 use crate::widgets::motion;
 use crate::widgets::notice::notice;
+
+/// How long the next episode waits for every addon before the best stream so far plays.
+const AUTOPLAY_WAIT: Duration = Duration::from_secs(5);
 
 /// How long a toast stays.
 const TOAST_TIME: Duration = Duration::from_secs(6);
@@ -81,11 +85,23 @@ struct StreamsSlot {
 /// The built-in player while it is open. Dropping it stops the video (decision 012).
 struct PlayerSlot {
     session: VideoSession,
+    /// What plays, when it is known (for "Next episode").
+    video: Option<VideoRef>,
     screen: Entity<PlayerScreen>,
     _feed: Task<()>,
     /// The addons' subtitles for the video; dropping it cancels the engine query.
     _subtitles: Option<Task<()>>,
+    /// Follows the torrent being played (peers, speed) for the loading box.
+    _torrent: Option<Task<()>>,
     _subscription: Subscription,
+}
+
+/// The next episode waiting for its streams.
+struct Autoplay {
+    video: VideoRef,
+    /// A few seconds have passed: the best stream found so far will do, even before
+    /// every addon has answered.
+    waited: bool,
 }
 
 /// The window's root view.
@@ -105,6 +121,12 @@ pub struct Root {
     /// Addon names by id, from the latest addons view.
     names: BTreeMap<ProviderId, String>,
     home: Entity<HomeScreen>,
+    discover: Entity<DiscoverScreen>,
+    /// The catalog Discover follows, its query (for "load more"), and a pick made while
+    /// Discover was not on screen, started when it opens.
+    discover_feed: Option<Task<()>>,
+    discover_query: Option<QueryId>,
+    discover_pending: Option<Action>,
     addons: Entity<AddonsScreen>,
     search: Entity<SearchScreen>,
     library: Entity<LibraryScreen>,
@@ -118,10 +140,14 @@ pub struct Root {
     found_posters: Vec<(MediaRef, Url)>,
     /// Notices in the corner.
     toasts: ToastQueue,
+    /// Toasts fading out, removed when the fade ends.
+    leaving_toasts: Vec<u64>,
     /// The live search. Replacing or dropping it cancels the engine query.
     search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
     streams: Option<StreamsSlot>,
+    /// The next episode the player asked for: played as soon as its streams are in.
+    autoplay: Option<Autoplay>,
     /// Poster images shared by home, search and detail.
     posters: Entity<Posters>,
     /// The app's own settings (player, start screen, …), kept in the app data folder.
@@ -167,6 +193,11 @@ impl Root {
             async {}
         });
         let home = cx.new(|cx| HomeScreen::new(posters.clone(), cx));
+        let discover = cx.new(|cx| DiscoverScreen::new(posters.clone(), cx));
+        let discover_subscription = cx.subscribe(
+            &discover,
+            |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
+        );
         let addons = cx.new(|cx| AddonsScreen::new(posters.clone(), cx));
         let home_subscription = cx
             .subscribe(&home, |this: &mut Self, _screen, action: &Action, cx| {
@@ -265,6 +296,10 @@ impl Root {
             fullscreen_before: None,
             home_query,
             home_feed,
+            discover,
+            discover_feed: None,
+            discover_query: None,
+            discover_pending: None,
             names: BTreeMap::new(),
             home,
             addons,
@@ -277,12 +312,15 @@ impl Root {
             found_posters: Vec::new(),
             search_feed: None,
             toasts: ToastQueue::default(),
+            leaving_toasts: Vec::new(),
             detail: None,
             streams: None,
+            autoplay: None,
             _feeds: feeds,
             posters,
             _subscriptions: vec![
                 home_subscription,
+                discover_subscription,
                 addons_subscription,
                 search_subscription,
                 library_subscription,
@@ -455,6 +493,20 @@ impl Root {
                 }
             }
             Action::Reload => self.reload(cx),
+            Action::PlayNext => self.play_next(cx),
+            Action::DiscoverQuery { .. } => {
+                // Followed only while Discover is open; a pick made elsewhere waits.
+                if self.nav.current() == &Route::Discover {
+                    self.follow_discover(action, cx);
+                } else {
+                    self.discover_pending = Some(action);
+                }
+            }
+            Action::DiscoverMore => {
+                if let Some(id) = self.discover_query {
+                    self.dispatch(Command::LoadMore { id, shelf: None }, cx);
+                }
+            }
             Action::Play {
                 stream,
                 video,
@@ -548,7 +600,23 @@ impl Root {
         let timer = cx.background_executor().timer(TOAST_TIME);
         cx.spawn(async move |this, cx| {
             timer.await;
+            let _ = this.update(cx, |root, cx| root.fade_toast(id, cx));
+        })
+        .detach();
+    }
+
+    /// Fades a toast out, then removes it.
+    fn fade_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.leaving_toasts.contains(&id) || !self.toasts.items().iter().any(|(i, _)| *i == id) {
+            return;
+        }
+        self.leaving_toasts.push(id);
+        cx.notify();
+        let timer = cx.background_executor().timer(motion::QUICK);
+        cx.spawn(async move |this, cx| {
+            timer.await;
             let _ = this.update(cx, |root, cx| {
+                root.leaving_toasts.retain(|leaving| *leaving != id);
                 if root.toasts.dismiss(id) {
                     cx.notify();
                 }
@@ -642,59 +710,69 @@ impl Root {
                     .child(yes)
             });
             let asks = buttons.is_some();
-            stack = stack.child(
-                div()
-                    .id(("toast", key))
-                    .flex()
-                    .flex_col()
-                    .gap_2p5()
-                    .p_3p5()
-                    .rounded(px(14.))
-                    .bg(theme::bg_alpha(0.92))
-                    .border_1()
-                    .border_color(theme::white(0.1))
-                    .shadow_lg()
-                    .when(!asks, |toast| toast.cursor_pointer())
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .w_full()
-                            .min_w_0()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .w(px(4.))
-                                    .h(px(18.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(color),
-                            )
-                            // `min_w_0`, or the text keeps its one-line width and runs
-                            // out of the toast instead of wrapping.
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .line_height(px(19.))
-                                    .child(toast.text.clone()),
-                            ),
-                    )
-                    .children(buttons)
-                    // A notice goes when clicked; a question only through its buttons.
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        if !asks && this.toasts.dismiss(id) {
-                            cx.notify();
-                        }
-                    }))
-                    // Rises into place and fades in once when it appears.
-                    .with_animation(
-                        ("toast-in", key),
-                        Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
-                        |toast, delta| toast.relative().top(px(14. * (1. - delta))).opacity(delta),
-                    ),
-            );
+            let card = div()
+                .id(("toast", key))
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .p_3p5()
+                .rounded(px(14.))
+                .bg(theme::bg_alpha(0.92))
+                .border_1()
+                .border_color(theme::white(0.1))
+                .shadow_lg()
+                .when(!asks, |toast| toast.cursor_pointer())
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .w_full()
+                        .min_w_0()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(px(4.))
+                                .h(px(18.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(color),
+                        )
+                        // `min_w_0`, or the text keeps its one-line width and runs
+                        // out of the toast instead of wrapping.
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .line_height(px(19.))
+                                .child(toast.text.clone()),
+                        ),
+                )
+                .children(buttons)
+                // A notice goes when clicked; a question only through its buttons.
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    if !asks {
+                        this.fade_toast(id, cx);
+                    }
+                }));
+            let leaving = self.leaving_toasts.contains(&id);
+            stack = stack.child(if leaving {
+                // Slides a little to the right as it fades away.
+                card.with_animation(
+                    ("toast-out", key),
+                    Animation::new(motion::QUICK),
+                    |toast, delta| toast.relative().left(px(24. * delta)).opacity(1. - delta),
+                )
+                .into_any_element()
+            } else {
+                // Rises into place and fades in once when it appears.
+                card.with_animation(
+                    ("toast-in", key),
+                    Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
+                    |toast, delta| toast.relative().top(px(14. * (1. - delta))).opacity(delta),
+                )
+                .into_any_element()
+            });
         }
         stack
     }
@@ -727,6 +805,13 @@ impl Root {
         // Leaving the player stops the video.
         if self.nav.current() != &Route::Player && self.player.take().is_some() {
             self.leave_player = true;
+            self.autoplay = None;
+        }
+        // Discover starts following its catalog when it first opens.
+        if self.nav.current() == &Route::Discover {
+            if let Some(action) = self.discover_pending.take() {
+                self.follow_discover(action, cx);
+            }
         }
         // The downloads list is polled only while it is on screen.
         if self.nav.current() == &Route::Downloads {
@@ -898,6 +983,93 @@ impl Root {
         }))
     }
 
+    /// The player asked for the next episode: its streams are asked for (in the panel,
+    /// which the series' page shows on return) and the best one plays once they are in.
+    fn play_next(&mut self, cx: &mut Context<Self>) {
+        let playing = self.player.as_ref().and_then(|slot| slot.video.clone());
+        let next = playing.and_then(|video| {
+            self.detail
+                .as_ref()
+                .and_then(|slot| slot.screen.read(cx).next_after(&video))
+        });
+        let Some(next) = next else {
+            self.back(cx);
+            return;
+        };
+        if let Some(slot) = &self.detail {
+            let video = next.video.clone();
+            slot.screen
+                .update(cx, |screen, cx| screen.select_episode(video, cx));
+        }
+        self.ensure_streams(next.video.clone(), next.title, cx);
+        self.autoplay = Some(Autoplay {
+            video: next.video,
+            waited: false,
+        });
+        // After a few seconds the best stream found so far will do.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTOPLAY_WAIT).await;
+            let _ = this.update(cx, |root, cx| {
+                if let Some(autoplay) = &mut root.autoplay {
+                    autoplay.waited = true;
+                }
+                root.try_autoplay(cx);
+            });
+        })
+        .detach();
+        self.try_autoplay(cx);
+    }
+
+    /// Plays the next episode's best stream when it is known, or gives up when no addon
+    /// has one.
+    fn try_autoplay(&mut self, cx: &mut Context<Self>) {
+        let Some(autoplay) = &self.autoplay else {
+            return;
+        };
+        let Some(slot) = self
+            .streams
+            .as_ref()
+            .filter(|slot| slot.video == autoplay.video)
+        else {
+            self.autoplay = None;
+            return;
+        };
+        let (found, complete) = slot.screen.read(cx).autoplay_state();
+        if found && (complete || autoplay.waited) {
+            self.autoplay = None;
+            slot.screen.update(cx, |screen, cx| screen.play_best(cx));
+        } else if complete {
+            self.autoplay = None;
+            self.toast(
+                Toast::new(
+                    Severity::Warning,
+                    "No addon has a playable stream for the next episode.".to_owned(),
+                ),
+                cx,
+            );
+            self.back(cx);
+        }
+    }
+
+    /// Follows the catalog Discover picked, from its first page.
+    fn follow_discover(&mut self, action: Action, cx: &mut Context<Self>) {
+        let Action::DiscoverQuery {
+            provider,
+            content_type,
+            catalog_id,
+            extras,
+        } = action
+        else {
+            return;
+        };
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        let feed = bridge.shelf(provider, content_type, catalog_id, extras);
+        self.discover_query = Some(feed.query());
+        self.discover_feed = Some(pump(feed, cx, apply_discover));
+    }
+
     /// Opens the built-in player on a prepared stream, over the whole window. With the
     /// video known, the subtitle addons are asked too, and what they find is added to the
     /// playing video as it arrives.
@@ -925,6 +1097,13 @@ impl Root {
             &self.names,
             subtitle,
         )?;
+        let playing = video.clone();
+        // The episode after this one, when it was started from a series' page.
+        let next = video.as_ref().and_then(|video| {
+            self.detail
+                .as_ref()
+                .and_then(|slot| slot.screen.read(cx).next_after(video))
+        });
         let subtitles =
             video.map(|video| pump(bridge.subtitles(video), cx, apply_player_subtitles));
         let retired = self.retired_frames.clone();
@@ -940,12 +1119,50 @@ impl Root {
                 }
             }
         });
+        if let Some(next) = next {
+            let autoplay = self.app_settings.autoplay_next;
+            screen.update(cx, |screen, cx| {
+                screen.receive(
+                    PlayerMsg::Next {
+                        label: next.label,
+                        autoplay,
+                    },
+                    cx,
+                );
+            });
+        }
+        // While a torrent is played, its peers and speed go to the loading box: the item
+        // of the downloads list that a player is reading.
+        let torrent = self.bridge.as_ref().map(|bridge| {
+            let mut downloads = bridge.downloads();
+            let screen = screen.downgrade();
+            cx.spawn(async move |_this, cx| {
+                while let Some(list) = downloads.next().await {
+                    let Some(item) = list.iter().find(|item| item.watching) else {
+                        continue;
+                    };
+                    let state = TorrentState {
+                        checking: item.activity.starting,
+                        peers: item.activity.peers,
+                        down_rate: item.activity.down_rate,
+                    };
+                    let sent = screen.update(cx, |screen, cx| {
+                        screen.receive(PlayerMsg::Torrent(state), cx);
+                    });
+                    if sent.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
         // A new video replaces one that may still be playing.
         self.player = Some(PlayerSlot {
             session,
+            video: playing,
             screen,
             _feed: news,
             _subtitles: subtitles,
+            _torrent: torrent,
             _subscription: subscription,
         });
         if self.nav.current() != &Route::Player {
@@ -976,6 +1193,18 @@ impl Root {
 
     /// Keys while the player is open go to it (space, arrows, `f`, `m`, …).
     fn player_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // On a title's page, with nothing else focused (the search field takes its own
+        // keys), the arrows and Enter move through the streams panel.
+        if matches!(self.nav.current(), Route::Detail(_)) && self.focus.is_focused(window) {
+            if let Some(slot) = &self.streams {
+                let key = event.keystroke.key.clone();
+                let used = slot.screen.update(cx, |screen, cx| screen.key(&key, cx));
+                if used {
+                    cx.stop_propagation();
+                }
+            }
+            return;
+        }
         if self.nav.current() != &Route::Player {
             return;
         }
@@ -1215,6 +1444,10 @@ impl Root {
                 self.ensure_downloads_feed(cx);
                 return;
             }
+            Route::Discover => {
+                self.discover.update(cx, |screen, cx| screen.reload(cx));
+                return;
+            }
             Route::Addons | Route::Library | Route::Settings | Route::Player => return,
             Route::Detail(_) => {
                 self.detail = None;
@@ -1333,7 +1566,7 @@ impl Root {
         };
         let left = if cfg!(target_os = "macos") { 96. } else { 48. };
         let mut nav = div().flex().gap_7().h_full();
-        for route in [Route::Home, Route::Library, Route::Addons] {
+        for route in [Route::Home, Route::Library, Route::Discover] {
             nav = nav.child(self.nav_item(route, &active, cx));
         }
         let search_box = div()
@@ -1397,6 +1630,7 @@ impl Root {
                     .flex_none()
                     .items_center()
                     .gap_2()
+                    .child(self.icon_item(Route::Addons, Icon::Addons, &active, cx))
                     .child(self.icon_item(Route::Downloads, Icon::Downloads, &active, cx))
                     .child(self.icon_item(Route::Settings, Icon::Settings, &active, cx)),
             )
@@ -1405,6 +1639,7 @@ impl Root {
     fn content(&self, cx: &App) -> AnyElement {
         match self.nav.current() {
             Route::Home => screen(&self.home),
+            Route::Discover => screen(&self.discover),
             Route::Search => screen(&self.search),
             Route::Library => screen(&self.library),
             Route::Addons => screen(&self.addons),
@@ -1592,6 +1827,7 @@ fn route_key(route: &Route) -> SharedString {
         Route::Addons => "route-addons".into(),
         Route::Downloads => "route-downloads".into(),
         Route::Settings => "route-settings".into(),
+        Route::Discover => "route-discover".into(),
         Route::Player => "route-player".into(),
         Route::Detail(media) => format!("route-detail-{}", media.id).into(),
     }
@@ -1638,6 +1874,8 @@ fn apply_addons(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     };
     root.addons
         .update(cx, |screen, cx| screen.apply(addons, cx));
+    root.discover
+        .update(cx, |screen, cx| screen.set_addons(addons, cx));
     root.set_names(names_of(addons), cx);
     if !root.started {
         root.started = true;
@@ -1657,11 +1895,19 @@ fn names_of(addons: &AddonsView) -> BTreeMap<ProviderId, String> {
         .collect()
 }
 
+fn apply_discover(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let View::Shelf(shelf) = view {
+        root.discover
+            .update(cx, |screen, cx| screen.apply(shelf, cx));
+    }
+}
+
 fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let (View::Streams(streams), Some(slot)) = (view, &root.streams) {
         slot.screen
             .update(cx, |screen, cx| screen.apply(streams, cx));
     }
+    root.try_autoplay(cx);
 }
 
 fn apply_library(root: &mut Root, view: &View, cx: &mut Context<Root>) {

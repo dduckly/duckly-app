@@ -74,6 +74,8 @@ pub struct AppSettings {
     pub show_unsupported: bool,
     /// A stream that is a web page opens only after a confirmation.
     pub ask_external: bool,
+    /// At the end of an episode, Duckly's player starts the next one.
+    pub autoplay_next: bool,
 }
 
 impl Default for AppSettings {
@@ -84,6 +86,7 @@ impl Default for AppSettings {
             subtitle_size: SubtitleSize::Medium,
             show_unsupported: false,
             ask_external: true,
+            autoplay_next: true,
         }
     }
 }
@@ -168,6 +171,11 @@ impl AppSettings {
                         settings.ask_external = on;
                     }
                 }
+                "autoplay_next" => {
+                    if let Some(on) = flag(&raw) {
+                        settings.autoplay_next = on;
+                    }
+                }
                 _ => {}
             }
         }
@@ -182,12 +190,14 @@ impl AppSettings {
              player = {}\n\
              subtitle_size = {}\n\
              show_unsupported = {}\n\
-             ask_external = {}\n",
+             ask_external = {}\n\
+             autoplay_next = {}\n",
             word(&START, self.start_screen),
             word(&PLAYER, self.player),
             word(&SIZE, self.subtitle_size),
             self.show_unsupported,
             self.ask_external,
+            self.autoplay_next,
         )
     }
 }
@@ -204,6 +214,7 @@ mod tests {
             subtitle_size: SubtitleSize::Large,
             show_unsupported: true,
             ask_external: false,
+            autoplay_next: false,
         };
         assert_eq!(AppSettings::from_text(&settings.to_text()), settings);
         let defaults = AppSettings::default();

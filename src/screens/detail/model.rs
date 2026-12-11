@@ -25,6 +25,17 @@ pub struct Episode {
     pub thumbnail: Option<Url>,
 }
 
+/// The episode after the one playing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextEpisode {
+    /// What to ask streams for.
+    pub video: VideoRef,
+    /// The streams panel's title: `Show · S1E3 Name`.
+    pub title: String,
+    /// The player's card: `S1 E3 · Name`.
+    pub label: String,
+}
+
 /// What the screen shows once loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Details {
@@ -218,6 +229,37 @@ impl DetailModel {
     pub fn waits_for_episode(&self) -> bool {
         matches!(&self.state, State::Ready(details) if details.movie.is_none())
             && self.selected.is_none()
+    }
+
+    /// The episode after `video` in season and number order (the next season's first
+    /// after a season's last), for the player's "Next episode": its video, the title the
+    /// streams panel shows, and a short label (`S1 E3 · Name`).
+    pub fn next_after(&self, video: &VideoRef) -> Option<NextEpisode> {
+        let State::Ready(details) = &self.state else {
+            return None;
+        };
+        let at = details.episodes.iter().position(|e| &e.video == video)?;
+        let next = details.episodes.get(at.checked_add(1)?)?;
+        let label = match next.episode {
+            Some(number) => format!("S{} E{number} · {}", next.season, next.title),
+            None => next.title.clone(),
+        };
+        Some(NextEpisode {
+            video: next.video.clone(),
+            title: episode_title(&details.title, next),
+            label,
+        })
+    }
+
+    /// The episode whose streams the panel shows now (the next one started from the
+    /// player, say).
+    pub fn select(&mut self, video: VideoRef) {
+        if let State::Ready(details) = &self.state {
+            if let Some(episode) = details.episodes.iter().find(|e| e.video == video) {
+                self.season = Some(episode.season);
+            }
+        }
+        self.selected = Some(video);
     }
 
     /// True for the episode whose streams the panel shows.
@@ -629,5 +671,24 @@ mod tests {
             .map(|e| e.title.clone())
             .collect();
         assert_eq!(titles, vec!["Episode 2", "Ep 3"]);
+    }
+
+    #[test]
+    fn the_next_episode_follows_into_the_next_season() {
+        let model = model(vec![
+            episode(Some(2), 1),
+            episode(Some(1), 2),
+            episode(Some(1), 1),
+        ]);
+        let video = |id: &str| VideoRef::new(ContentType::series(), id);
+        let next = model.next_after(&video("s:Some(1):2")).expect("a next one");
+        assert_eq!(next.video, video("s:Some(2):1"));
+        assert_eq!(next.label, "S2 E1 · Ep 1");
+        assert_eq!(
+            model.next_after(&video("s:Some(2):1")),
+            None,
+            "the last one"
+        );
+        assert_eq!(model.next_after(&video("other")), None);
     }
 }

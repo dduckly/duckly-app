@@ -7,16 +7,17 @@ use std::collections::BTreeMap;
 use duckly::model::{ProviderId, Url};
 use duckly::protocol::SearchView;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement, Render,
-    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement,
+    ListAlignment, ListState, Render, Subscription, Task, Window, div, list, prelude::*, px,
 };
 
-use super::model::{DEBOUNCE, Group, Msg, Phase, SearchModel};
+use super::model::{DEBOUNCE, Msg, Phase, SearchModel};
 use crate::action::Action;
 use crate::posters::Posters;
 use crate::screens::home::columns_for;
+use crate::splice;
 use crate::theme;
-use crate::widgets::button::{Kind, button, count_pill, pill};
+use crate::widgets::button::{count_pill, pill};
 use crate::widgets::icon::spinner;
 use crate::widgets::layout::{heading_count, section_label};
 use crate::widgets::poster;
@@ -24,8 +25,23 @@ use crate::widgets::skeleton;
 use crate::widgets::status_list::status_list;
 use crate::widgets::text_input::{InputEvent, TextInput};
 
-/// How close to the bottom (in pixels) scrolling must come before the next page is drawn.
-const LOOKAHEAD: f32 = 600.0;
+/// One item of the results' lazy list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    /// The title, the line under it and the kind pills.
+    Header,
+    /// A group's logo, addon, catalog and count, by its number.
+    Group(usize),
+    /// One line of a group's poster grid: the results from `start`, a line's worth.
+    Cards {
+        /// Group number.
+        group: usize,
+        /// Index of the line's first result within the group.
+        start: usize,
+    },
+    /// One status line per addon.
+    Statuses,
+}
 
 /// The search screen entity.
 pub struct SearchScreen {
@@ -33,8 +49,12 @@ pub struct SearchScreen {
     input: Entity<TextInput>,
     /// The running debounce timer. Replacing it drops (cancels) the previous one.
     debounce: Option<Task<()>>,
-    /// Scroll position of the results, to draw the next page near the bottom.
-    page_scroll: ScrollHandle,
+    /// The results as a lazy list: only the lines in sight are laid out and drawn, and
+    /// only their posters asked for, however many results come.
+    list: ListState,
+    items: Vec<Item>,
+    /// Poster columns, for the list's lines.
+    columns: usize,
     /// Poster images, shared by the screens.
     posters: Entity<Posters>,
     _input_events: Subscription,
@@ -59,7 +79,9 @@ impl SearchScreen {
             model: SearchModel::default(),
             input,
             debounce: None,
-            page_scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(800.)),
+            items: Vec::new(),
+            columns: 8,
             posters,
             _input_events: input_events,
             _posters_changed: posters_changed,
@@ -98,18 +120,6 @@ impl SearchScreen {
         }
     }
 
-    /// Results scrolled: near the bottom, draw the next page (the button stays as well).
-    fn page_scrolled(&mut self, cx: &mut Context<Self>) {
-        if self.model.hidden() == 0 {
-            return;
-        }
-        let offset = self.page_scroll.offset();
-        let max = self.page_scroll.max_offset();
-        if max.y + offset.y <= px(LOOKAHEAD) {
-            self.send(Msg::ShowMore, cx);
-        }
-    }
-
     fn send(&mut self, msg: Msg, cx: &mut Context<Self>) {
         let action = self.model.update(msg);
         // A recent search sets the text from the model side.
@@ -134,55 +144,179 @@ impl SearchScreen {
 impl Render for SearchScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let columns = columns_for(f32::from(window.viewport_size().width));
+        self.columns = columns;
         let phase = self.model.phase();
-        let mut page = div()
-            .id("search")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.page_scroll)
-            .on_scroll(cx.listener(|this, _event, _window, cx| this.page_scrolled(cx)))
-            .flex()
-            .flex_col()
-            .gap_10()
-            .px_12()
-            .pt_10()
-            .pb_12()
-            .child(self.header(&phase, cx));
-        if phase == Phase::Idle {
-            return page.children(self.recent(cx));
-        }
-        if matches!(phase, Phase::Searching | Phase::NothingFound(_)) {
+        if !matches!(phase, Phase::Results { .. }) {
+            let mut page = div()
+                .id("search")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_10()
+                .px_12()
+                .pt_10()
+                .pb_12()
+                .child(self.header(&phase, cx));
+            if phase == Phase::Idle {
+                return page.children(self.recent(cx)).into_any_element();
+            }
             page = page.child(status_list(self.model.statuses()));
+            if phase == Phase::Searching {
+                page = page.child(skeleton::poster_grid("search-sk", columns * 2, columns));
+            }
+            return page.into_any_element();
         }
-        if phase == Phase::Searching {
-            return page.child(skeleton::poster_grid("search-sk", columns * 2, columns));
+        // The list draws only what is in sight, so every result can be in it.
+        while self.model.hidden() > 0 {
+            self.model.update(Msg::ShowMore);
         }
-        let wanted: Vec<Url> = self
+        self.sync_items();
+        list(
+            self.list.clone(),
+            cx.processor(|this, index: usize, _window, cx| this.item(index, cx)),
+        )
+        .flex_1()
+        .min_h_0()
+        .into_any_element()
+    }
+}
+
+impl SearchScreen {
+    /// Tells the list which items changed, and only those, so it keeps its place as
+    /// results stream in.
+    fn sync_items(&mut self) {
+        let columns = self.columns.max(1);
+        let mut items = vec![Item::Header];
+        for (number, group) in self.model.groups().iter().enumerate() {
+            items.push(Item::Group(number));
+            items.extend(
+                (0..group.hits.len())
+                    .step_by(columns)
+                    .map(|start| Item::Cards {
+                        group: number,
+                        start,
+                    }),
+            );
+        }
+        items.push(Item::Statuses);
+        if let Some((range, count)) = splice::changed(&self.items, &items) {
+            self.list.splice(range, count);
+            self.items = items;
+        }
+    }
+
+    /// One item of the list, with the page's padding and the space around it.
+    fn item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.items.get(index).copied() else {
+            return div().into_any_element();
+        };
+        let phase = self.model.phase();
+        let (body, above, below): (AnyElement, f32, f32) = match item {
+            Item::Header => (self.header(&phase, cx).into_any_element(), 40., 0.),
+            Item::Group(number) => (self.group_head(number).into_any_element(), 40., 16.),
+            Item::Cards { group, start } => {
+                (self.cards(group, start, cx).into_any_element(), 0., 28.)
+            }
+            Item::Statuses => (
+                status_list(self.model.statuses()).into_any_element(),
+                24.,
+                48.,
+            ),
+        };
+        div()
+            .px_12()
+            .pt(px(above))
+            .pb(px(below))
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A group's head: the design's small logo, the addon, its catalog, a rule, the count.
+    fn group_head(&self, number: usize) -> Div {
+        let groups = self.model.groups();
+        let Some(group) = groups.get(number) else {
+            return div();
+        };
+        let count = group.hits.len();
+        div()
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(poster::logo_block(group.addon, 24., None))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(group.addon.to_owned()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(14.))
+                    .text_color(theme::muted())
+                    .child(format!("{} · {}", group.catalog, group.kind)),
+            )
+            .child(div().flex_1().h(px(1.)).bg(theme::white(0.07)))
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(theme::MONO)
+                    .text_size(px(12.))
+                    .text_color(theme::muted())
+                    .child(format!("{count} {}", plural(count, "result", "results"))),
+            )
+    }
+
+    /// One line of a group's poster grid; its posters are asked for as it comes into
+    /// sight.
+    fn cards(&mut self, number: usize, start: usize, cx: &mut Context<Self>) -> Div {
+        let columns = self.columns.max(1);
+        // (index into the visible results, title, year, poster)
+        let line: Vec<(usize, String, Option<String>, Option<Url>)> = self
             .model
-            .visible()
+            .groups()
+            .get(number)
+            .map(|group| {
+                group
+                    .hits
+                    .iter()
+                    .skip(start)
+                    .take(columns)
+                    .map(|(index, hit)| {
+                        (
+                            *index,
+                            hit.title.clone(),
+                            hit.year.clone(),
+                            hit.poster.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let wanted: Vec<Url> = line
             .iter()
-            .filter_map(|hit| hit.poster.clone())
+            .filter_map(|(_, _, _, poster)| poster.clone())
             .collect();
         if !wanted.is_empty() {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));
         }
-        for (number, group) in self.model.groups().into_iter().enumerate() {
-            page = page.child(render_group(number, &group, columns, &self.posters, cx));
-        }
-        let hidden = self.model.hidden();
-        if hidden > 0 {
-            page = page.child(div().flex().justify_center().child(
-                button("show-more", format!("Show {hidden} more"), Kind::Ghost).on_click(
-                    cx.listener(|this, _event, _window, cx| this.send(Msg::ShowMore, cx)),
+        let mut grid = div()
+            .grid()
+            .grid_cols(u16::try_from(columns).unwrap_or(8))
+            .gap_x_4();
+        for (index, title, year, url) in line {
+            let image = url.as_ref().and_then(|url| self.posters.read(cx).get(url));
+            grid = grid.child(
+                poster::card(("hit", index), &title, year.as_deref(), image).on_click(
+                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
                 ),
-            ));
+            );
         }
-        if matches!(phase, Phase::Results { .. }) {
-            page = page.child(status_list(self.model.statuses()));
-        }
-        page
+        grid
     }
 }
 
@@ -294,67 +428,4 @@ impl SearchScreen {
 
 fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
     if count == 1 { one } else { many }
-}
-
-fn render_group(
-    number: usize,
-    group: &Group<'_>,
-    columns: usize,
-    posters: &Entity<Posters>,
-    cx: &mut Context<SearchScreen>,
-) -> impl IntoElement {
-    let count = group.hits.len();
-    // The design: a small logo, the addon, its catalog, a rule, the count.
-    let header = div()
-        .flex()
-        .items_center()
-        .gap_2p5()
-        .child(poster::logo_block(group.addon, 24., None))
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(group.addon.to_owned()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(14.))
-                .text_color(theme::muted())
-                .child(format!("{} · {}", group.catalog, group.kind)),
-        )
-        .child(div().flex_1().h(px(1.)).bg(theme::white(0.07)))
-        .child(
-            div()
-                .flex_none()
-                .font_family(theme::MONO)
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .child(format!("{count} {}", plural(count, "result", "results"))),
-        );
-    let mut grid = div()
-        .grid()
-        .grid_cols(u16::try_from(columns).unwrap_or(8))
-        .gap_x_4()
-        .gap_y_7();
-    for (index, hit) in &group.hits {
-        let index = *index;
-        let image = hit
-            .poster
-            .as_ref()
-            .and_then(|url| posters.read(cx).get(url));
-        grid = grid.child(
-            poster::card(("hit", index), &hit.title, hit.year.as_deref(), image).on_click(
-                cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
-            ),
-        );
-    }
-    div()
-        .id(("group", number))
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(header)
-        .child(grid)
 }

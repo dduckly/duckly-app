@@ -53,6 +53,21 @@ pub enum Action {
     Download(DownloadAction),
     /// Something for the video playing in the built-in player.
     Video(VideoAction),
+    /// The player asks for the next episode (its button, or the end with autoplay on).
+    PlayNext,
+    /// Discover picked a catalog (and genre): follow it from its first page.
+    DiscoverQuery {
+        /// The addon.
+        provider: duckly::model::ProviderId,
+        /// What the catalog lists.
+        content_type: duckly::model::ContentType,
+        /// The catalog.
+        catalog_id: String,
+        /// The genre, when one is picked.
+        extras: duckly::model::Extras,
+    },
+    /// Discover reached the end of what is loaded: the next page.
+    DiscoverMore,
     /// Open a web page in the browser (an addon's settings page, a trailer). The address
     /// may carry an addon's token: it is never logged or shown.
     OpenLink(Url),
@@ -110,6 +125,14 @@ pub enum VideoAction {
     SetVolume(u8),
     /// Mute or unmute.
     SetMute(bool),
+    /// Show subtitles this many milliseconds later (earlier when negative).
+    SetSubtitleDelay(i64),
+    /// Play the sound this many milliseconds later (earlier when negative).
+    SetAudioDelay(i64),
+    /// Playback speed in percent (100 is normal).
+    SetSpeed(u16),
+    /// How text subtitles look.
+    SetSubtitleLook(SubtitleLook),
     /// Play (or show) a track; `None` turns that kind off.
     Select {
         /// Audio or subtitles.
@@ -117,6 +140,39 @@ pub enum VideoAction {
         /// The player's track id.
         id: Option<i64>,
     },
+}
+
+/// Looks of text subtitles in Duckly's player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SubtitleStyle {
+    /// White with a black outline.
+    #[default]
+    Outline,
+    /// Yellow with a black outline.
+    Yellow,
+    /// White on a dark box.
+    Boxed,
+}
+
+/// Size, place and look of text subtitles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubtitleLook {
+    /// Size in percent of the file's own (and the setting's).
+    pub scale: u16,
+    /// Height on the picture: 100 is the bottom edge, 0 the top.
+    pub position: u8,
+    /// Colours.
+    pub style: SubtitleStyle,
+}
+
+impl Default for SubtitleLook {
+    fn default() -> Self {
+        Self {
+            scale: 100,
+            position: 100,
+            style: SubtitleStyle::Outline,
+        }
+    }
 }
 
 /// What the Downloads screen asks for.

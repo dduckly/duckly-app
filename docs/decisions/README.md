@@ -18,5 +18,6 @@ Engine decisions live in `engine/docs/decisions/`.
 - [013: libmpv in the release, built by us under the LGPL](013-bundled-libmpv.md)
 - [014: The app icon (macOS bundle, Windows resource)](014-app-icon.md)
 - [015: Motion in the UI](015-motion.md)
+- [016: A Discover screen](016-discover.md)
 
 Review of the app against the spec: [`../review.md`](../review.md).

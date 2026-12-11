@@ -9,6 +9,10 @@ use gpui::{AssetSource, Result, SharedString};
 const FILES: &[(&str, &[u8])] = &[
     ("icons/home.svg", include_bytes!("../assets/icons/home.svg")),
     (
+        "icons/subtitles.svg",
+        include_bytes!("../assets/icons/subtitles.svg"),
+    ),
+    (
         "icons/search.svg",
         include_bytes!("../assets/icons/search.svg"),
     ),

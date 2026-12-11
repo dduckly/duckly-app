@@ -30,7 +30,7 @@ use crate::screens::detail::DetailScreen;
 use crate::screens::downloads::{self, DownloadsScreen};
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
-use crate::screens::player::{PlayerScreen, Retired, player_title};
+use crate::screens::player::{Msg as PlayerMsg, PlayerScreen, Retired, TorrentState, player_title};
 use crate::screens::search::SearchScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::streams::{StreamsScreen, placeholder_panel};
@@ -85,6 +85,8 @@ struct PlayerSlot {
     _feed: Task<()>,
     /// The addons' subtitles for the video; dropping it cancels the engine query.
     _subtitles: Option<Task<()>>,
+    /// Follows the torrent being played (peers, speed) for the loading box.
+    _torrent: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -940,12 +942,37 @@ impl Root {
                 }
             }
         });
+        // While a torrent is played, its peers and speed go to the loading box: the item
+        // of the downloads list that a player is reading.
+        let torrent = self.bridge.as_ref().map(|bridge| {
+            let mut downloads = bridge.downloads();
+            let screen = screen.downgrade();
+            cx.spawn(async move |_this, cx| {
+                while let Some(list) = downloads.next().await {
+                    let Some(item) = list.iter().find(|item| item.watching) else {
+                        continue;
+                    };
+                    let state = TorrentState {
+                        checking: item.activity.starting,
+                        peers: item.activity.peers,
+                        down_rate: item.activity.down_rate,
+                    };
+                    let sent = screen.update(cx, |screen, cx| {
+                        screen.receive(PlayerMsg::Torrent(state), cx);
+                    });
+                    if sent.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
         // A new video replaces one that may still be playing.
         self.player = Some(PlayerSlot {
             session,
             screen,
             _feed: news,
             _subtitles: subtitles,
+            _torrent: torrent,
             _subscription: subscription,
         });
         if self.nav.current() != &Route::Player {

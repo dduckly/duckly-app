@@ -67,6 +67,8 @@ pub enum Msg {
     CacheFill(u8),
     /// How fast the video arrives, in bytes per second.
     Speed(u64),
+    /// The torrent being played, from the engine's downloads list: how it fetches.
+    Torrent(TorrentState),
     /// Volume, 0 to 100.
     Volume(f64),
     /// Muted or not.
@@ -105,6 +107,17 @@ pub enum Msg {
     Close,
 }
 
+/// How the torrent behind a playback fetches, while the player waits for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TorrentState {
+    /// Still checking the files already on disk.
+    pub checking: bool,
+    /// Peers connected now.
+    pub peers: u32,
+    /// Download speed, bytes per second.
+    pub down_rate: u64,
+}
+
 /// What a key does on the player screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeyCommand {
@@ -141,6 +154,7 @@ pub struct PlayerModel {
     seeking: bool,
     cache_fill: Option<u8>,
     speed: u64,
+    torrent: Option<TorrentState>,
     started: bool,
     volume: f64,
     muted: bool,
@@ -163,6 +177,7 @@ impl PlayerModel {
             seeking: false,
             cache_fill: None,
             speed: 0,
+            torrent: None,
             started: false,
             volume: 100.0,
             muted: false,
@@ -200,6 +215,7 @@ impl PlayerModel {
             Msg::Seeking(seeking) => self.seeking = seeking,
             Msg::CacheFill(percent) => self.cache_fill = Some(percent.min(100)),
             Msg::Speed(bytes) => self.speed = bytes,
+            Msg::Torrent(state) => self.torrent = Some(state),
             Msg::Volume(volume) => {
                 if volume.is_finite() {
                     self.volume = volume.clamp(0.0, 100.0);
@@ -313,6 +329,15 @@ impl PlayerModel {
         if self.ending.is_some() {
             return None;
         }
+        // A torrent says what it is waiting for, as long as nothing plays yet.
+        if let (false, Some(torrent)) = (self.started, self.torrent) {
+            if torrent.checking {
+                return Some("Checking the files…".to_owned());
+            }
+            if torrent.peers == 0 {
+                return Some("Looking for peers…".to_owned());
+            }
+        }
         let what = if !self.started {
             "Loading…".to_owned()
         } else if self.buffering {
@@ -325,10 +350,21 @@ impl PlayerModel {
         } else {
             return None;
         };
-        Some(match speed(self.speed) {
-            Some(speed) => format!("{what} · {speed}"),
-            None => what,
-        })
+        // The torrent's own speed and peers when it is one: mpv only sees what the
+        // gateway hands it, which is little until the first pieces are in.
+        let (rate, peers) = match self.torrent {
+            Some(torrent) => (torrent.down_rate.max(self.speed), Some(torrent.peers)),
+            None => (self.speed, None),
+        };
+        let mut text = what;
+        if let Some(peers) = peers {
+            let noun = if peers == 1 { "peer" } else { "peers" };
+            text = format!("{text} · {peers} {noun}");
+        }
+        if let Some(speed) = speed(rate) {
+            text = format!("{text} · {speed}");
+        }
+        Some(text)
     }
 
     /// Show the controls.
@@ -797,5 +833,28 @@ mod tests {
         assert_eq!(player_title("The Film", Some("tt0000001")), "The Film");
         assert_eq!(player_title("Anime - Ep", Some("kitsu:12")), "Anime - Ep");
         assert_eq!(player_title("Film", None), "Film");
+    }
+
+    #[test]
+    fn a_torrent_says_what_the_player_waits_for() {
+        let mut model = PlayerModel::new("Film".to_owned());
+        model.update(Msg::Torrent(TorrentState {
+            checking: true,
+            ..TorrentState::default()
+        }));
+        assert_eq!(model.waiting_text().as_deref(), Some("Checking the files…"));
+        model.update(Msg::Torrent(TorrentState::default()));
+        assert_eq!(model.waiting_text().as_deref(), Some("Looking for peers…"));
+        model.update(Msg::Torrent(TorrentState {
+            checking: false,
+            peers: 14,
+            down_rate: 3_200_000,
+        }));
+        assert_eq!(
+            model.waiting_text().as_deref(),
+            Some("Loading… · 14 peers · 3.2 MB/s")
+        );
+        model.update(Msg::FirstFrame);
+        assert_eq!(model.waiting_text(), None, "playing: the box goes");
     }
 }

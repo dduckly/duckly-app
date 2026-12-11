@@ -554,9 +554,19 @@ impl PlayerScreen {
                 }
             }
             PanelTab::Audio => {
-                if audio.is_empty() {
-                    list = list.child(quiet("No audio tracks yet."));
-                }
+                list = list.child(
+                    div()
+                        .px_2p5()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .child(match audio.len() {
+                            0 => "No audio tracks yet".to_owned(),
+                            1 => "1 audio track".to_owned(),
+                            count => format!("{count} audio tracks"),
+                        }),
+                );
                 for (index, track) in audio.into_iter().enumerate() {
                     list = list.child(self.track_row(("audio", index), track, cx));
                 }
@@ -1191,16 +1201,6 @@ fn row(
                         .child(detail)
                 })),
         )
-}
-
-/// A quiet line in the panel.
-fn quiet(text: &'static str) -> Div {
-    div()
-        .px_3()
-        .py_2()
-        .text_size(px(13.))
-        .text_color(theme::muted())
-        .child(text)
 }
 
 /// A label, a value between − and + buttons, and Reset while it is not the default.

@@ -108,6 +108,52 @@ impl StreamsScreen {
         (!self.model.items().is_empty(), self.model.complete())
     }
 
+    /// Up and down pick the stream above or below (the list follows), Enter plays the
+    /// picked one. False for any other key.
+    pub fn key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        // The streams in the order they are listed: (line, index into the streams).
+        let lines: Vec<(usize, usize)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(line, entry)| match entry {
+                Entry::Stream(index) => Some((line, *index)),
+                _ => None,
+            })
+            .collect();
+        let items = self.model.items();
+        let current = self.chosen.as_ref().and_then(|id| {
+            lines
+                .iter()
+                .position(|(_, index)| items.get(*index).is_some_and(|row| &row.id == id))
+        });
+        match key {
+            "down" | "up" => {
+                let last = lines.len().saturating_sub(1);
+                let at = match (current, key) {
+                    (None, _) => 0,
+                    (Some(at), "down") => at.saturating_add(1).min(last),
+                    (Some(at), _) => at.saturating_sub(1),
+                };
+                let Some(&(line, index)) = lines.get(at) else {
+                    return false;
+                };
+                self.chosen = items.get(index).map(|row| row.id.clone());
+                self.list.scroll_to_reveal_item(line);
+                cx.notify();
+                true
+            }
+            "enter" => {
+                let Some(&(_, index)) = lines.get(current.unwrap_or(0)) else {
+                    return false;
+                };
+                self.send(Msg::Play(index), cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Plays the engine's best stream, as a click on it would.
     pub fn play_best(&mut self, cx: &mut Context<Self>) {
         self.send(Msg::Play(0), cx);

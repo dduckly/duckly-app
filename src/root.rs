@@ -133,6 +133,8 @@ pub struct Root {
     found_posters: Vec<(MediaRef, Url)>,
     /// Notices in the corner.
     toasts: ToastQueue,
+    /// Toasts fading out, removed when the fade ends.
+    leaving_toasts: Vec<u64>,
     /// The live search. Replacing or dropping it cancels the engine query.
     search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
@@ -294,6 +296,7 @@ impl Root {
             found_posters: Vec::new(),
             search_feed: None,
             toasts: ToastQueue::default(),
+            leaving_toasts: Vec::new(),
             detail: None,
             streams: None,
             autoplay: None,
@@ -567,7 +570,23 @@ impl Root {
         let timer = cx.background_executor().timer(TOAST_TIME);
         cx.spawn(async move |this, cx| {
             timer.await;
+            let _ = this.update(cx, |root, cx| root.fade_toast(id, cx));
+        })
+        .detach();
+    }
+
+    /// Fades a toast out, then removes it.
+    fn fade_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.leaving_toasts.contains(&id) || !self.toasts.items().iter().any(|(i, _)| *i == id) {
+            return;
+        }
+        self.leaving_toasts.push(id);
+        cx.notify();
+        let timer = cx.background_executor().timer(motion::QUICK);
+        cx.spawn(async move |this, cx| {
+            timer.await;
             let _ = this.update(cx, |root, cx| {
+                root.leaving_toasts.retain(|leaving| *leaving != id);
                 if root.toasts.dismiss(id) {
                     cx.notify();
                 }
@@ -661,8 +680,7 @@ impl Root {
                     .child(yes)
             });
             let asks = buttons.is_some();
-            stack = stack.child(
-                div()
+            let card = div()
                     .id(("toast", key))
                     .flex()
                     .flex_col()
@@ -703,17 +721,38 @@ impl Root {
                     .children(buttons)
                     // A notice goes when clicked; a question only through its buttons.
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        if !asks && this.toasts.dismiss(id) {
-                            cx.notify();
+                        if !asks {
+                            this.fade_toast(id, cx);
                         }
-                    }))
-                    // Rises into place and fades in once when it appears.
-                    .with_animation(
-                        ("toast-in", key),
-                        Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
-                        |toast, delta| toast.relative().top(px(14. * (1. - delta))).opacity(delta),
-                    ),
-            );
+                    }));
+            let leaving = self.leaving_toasts.contains(&id);
+            stack = stack.child(if leaving {
+                // Slides a little to the right as it fades away.
+                card.with_animation(
+                    ("toast-out", key),
+                    Animation::new(motion::QUICK),
+                    |toast, delta| {
+                        toast
+                            .relative()
+                            .left(px(24. * delta))
+                            .opacity(1. - delta)
+                    },
+                )
+                .into_any_element()
+            } else {
+                // Rises into place and fades in once when it appears.
+                card.with_animation(
+                    ("toast-in", key),
+                    Animation::new(motion::SMOOTH).with_easing(ease_out_quint()),
+                    |toast, delta| {
+                        toast
+                            .relative()
+                            .top(px(14. * (1. - delta)))
+                            .opacity(delta)
+                    },
+                )
+                .into_any_element()
+            });
         }
         stack
     }
@@ -1105,6 +1144,18 @@ impl Root {
 
     /// Keys while the player is open go to it (space, arrows, `f`, `m`, …).
     fn player_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // On a title's page, with nothing else focused (the search field takes its own
+        // keys), the arrows and Enter move through the streams panel.
+        if matches!(self.nav.current(), Route::Detail(_)) && self.focus.is_focused(window) {
+            if let Some(slot) = &self.streams {
+                let key = event.keystroke.key.clone();
+                let used = slot.screen.update(cx, |screen, cx| screen.key(&key, cx));
+                if used {
+                    cx.stop_propagation();
+                }
+            }
+            return;
+        }
         if self.nav.current() != &Route::Player {
             return;
         }

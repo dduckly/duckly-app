@@ -636,7 +636,9 @@ impl StreamsModel {
             match self.sort {
                 StreamSort::Best => {}
                 StreamSort::Quality => {
-                    group.rows.sort_by_key(|(_, row)| std::cmp::Reverse(row.height));
+                    group
+                        .rows
+                        .sort_by_key(|(_, row)| std::cmp::Reverse(row.height));
                 }
                 StreamSort::Largest => group
                     .rows
@@ -1172,7 +1174,11 @@ mod tests {
                 .map(|(_, row)| row.id.to_string())
                 .collect()
         };
-        assert_eq!(order(&model), ["unknown", "big", "small"], "the engine's order");
+        assert_eq!(
+            order(&model),
+            ["unknown", "big", "small"],
+            "the engine's order"
+        );
         model.update(Msg::Sort(StreamSort::Quality));
         assert_eq!(order(&model), ["small", "big", "unknown"]);
         model.update(Msg::Sort(StreamSort::Largest));
@@ -1198,7 +1204,11 @@ mod tests {
             ]
         );
         model.update(Msg::ToggleGroup(addon));
-        assert_eq!(model.entries().len(), 6, "open again: header and three streams");
+        assert_eq!(
+            model.entries().len(),
+            6,
+            "open again: header and three streams"
+        );
     }
 
     #[test]

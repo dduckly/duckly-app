@@ -23,11 +23,11 @@ use super::model::{
     Entry, Msg, Phase, Play, StreamRow, StreamSort, StreamsModel, SubMsg, SubtitleRow, Tab, Why,
 };
 use crate::action::Action;
+use crate::splice;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
 use crate::widgets::layout::{on_baseline, title_line};
-use crate::splice;
 use crate::widgets::skeleton;
 use crate::widgets::sort;
 use crate::widgets::status_list::status_list;
@@ -346,11 +346,15 @@ impl StreamsScreen {
                 .enumerate()
                 .map(|(index, order)| {
                     let order = *order;
-                    sort::option(("streams-sort-option", index), order.label(), order == current)
-                        .on_click(cx.listener(move |this, _event, _window, cx| {
-                            this.sort_menu.close();
-                            this.send(Msg::Sort(order), cx);
-                        }))
+                    sort::option(
+                        ("streams-sort-option", index),
+                        order.label(),
+                        order == current,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.sort_menu.close();
+                        this.send(Msg::Sort(order), cx);
+                    }))
                 })
                 .collect();
             sort::menu(

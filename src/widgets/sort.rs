@@ -57,7 +57,11 @@ impl MenuState {
 }
 
 /// The control: what it sorts by, and the arrow. `open` lights it while its menu shows.
-pub fn control(id: impl Into<ElementId>, current: impl Into<SharedString>, open: bool) -> Stateful<Div> {
+pub fn control(
+    id: impl Into<ElementId>,
+    current: impl Into<SharedString>,
+    open: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -116,7 +120,11 @@ pub fn menu(
 }
 
 /// One order in the menu; the caller adds `.on_click(..)`.
-pub fn option(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
+pub fn option(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()

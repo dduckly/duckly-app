@@ -123,7 +123,7 @@ pub enum Msg {
     /// Sound back in step.
     ResetAudioDelay,
     /// Play at this speed, in percent.
-    Speed(u16),
+    PlaySpeed(u16),
     /// The next speed up (1) or down (-1) in [`SPEEDS`].
     SpeedStep(i8),
     /// How subtitles look.
@@ -211,7 +211,7 @@ pub fn key(name: &str) -> Option<KeyCommand> {
         // Slower and faster (as in mpv), normal speed, the shortcuts.
         "[" => Msg::SpeedStep(-1),
         "]" => Msg::SpeedStep(1),
-        "backspace" => Msg::Speed(100),
+        "backspace" => Msg::PlaySpeed(100),
         "?" | "/" => Msg::ToggleHelp,
         "f" => return Some(KeyCommand::Fullscreen),
         _ => return None,
@@ -352,7 +352,7 @@ impl PlayerModel {
                 return self.set_audio_delay(delay);
             }
             Msg::ResetAudioDelay => return self.set_audio_delay(0.0),
-            Msg::Speed(percent) => {
+            Msg::PlaySpeed(percent) => {
                 self.speed_percent = percent.clamp(25, 400);
                 return Action::Video(VideoAction::SetSpeed(self.speed_percent));
             }
@@ -370,7 +370,7 @@ impl PlayerModel {
                     at.saturating_sub(1)
                 };
                 let percent = SPEEDS.get(next).copied().unwrap_or(100);
-                return self.update(Msg::Speed(percent));
+                return self.update(Msg::PlaySpeed(percent));
             }
             Msg::SubtitleStyle(style) => {
                 self.look.style = style;
@@ -1200,7 +1200,11 @@ mod tests {
         };
         assert_eq!(action, Action::Video(VideoAction::SetSubtitleLook(look)));
         model.update(Msg::SubtitlePositionBy(-90));
-        assert_eq!(model.subtitle_look().position, 50, "no higher than the middle");
+        assert_eq!(
+            model.subtitle_look().position,
+            50,
+            "no higher than the middle"
+        );
         assert_eq!(
             model.update(Msg::AudioDelayBy(-0.2)),
             Action::Video(VideoAction::SetAudioDelay(-200))

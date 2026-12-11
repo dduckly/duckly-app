@@ -477,21 +477,31 @@ impl Player {
 
     /// Plays at this speed (1.0 is normal), between a quarter and four times.
     pub fn set_speed(&self, speed: f64) -> Result<(), Error> {
-        let speed = if speed.is_finite() { speed.clamp(0.25, 4.0) } else { 1.0 };
+        let speed = if speed.is_finite() {
+            speed.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
         self.shared.set_string("speed", &format!("{speed:.2}"))
     }
 
     /// Plays the sound this many seconds later (earlier when negative).
     pub fn set_audio_delay(&self, seconds: f64) -> Result<(), Error> {
         let seconds = if seconds.is_finite() { seconds } else { 0.0 };
-        self.shared.set_string("audio-delay", &format!("{seconds:.3}"))
+        self.shared
+            .set_string("audio-delay", &format!("{seconds:.3}"))
     }
 
     /// Draws text subtitles this way: their size (1.0 as the file has it), where they
     /// sit (100 is the bottom edge, 0 the top) and their look.
     pub fn set_subtitle_look(&self, look: &SubtitleLook) -> Result<(), Error> {
-        let scale = if look.scale.is_finite() { look.scale.clamp(0.3, 3.0) } else { 1.0 };
-        self.shared.set_string("sub-scale", &format!("{scale:.2}"))?;
+        let scale = if look.scale.is_finite() {
+            look.scale.clamp(0.3, 3.0)
+        } else {
+            1.0
+        };
+        self.shared
+            .set_string("sub-scale", &format!("{scale:.2}"))?;
         self.shared
             .set_string("sub-pos", &look.position.min(150).to_string())?;
         let (color, border, back, style) = match look.style {

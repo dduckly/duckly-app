@@ -633,12 +633,17 @@ impl PlayerScreen {
         let current = self.model.speed_percent();
         let mut row = div().flex().flex_wrap().gap_1p5().px_2p5().py_2();
         for (index, percent) in model::SPEEDS.into_iter().enumerate() {
-            row = row.child(
-                pill_button(("speed", index), model::speed_text(percent), current == percent)
+            row =
+                row.child(
+                    pill_button(
+                        ("speed", index),
+                        model::speed_text(percent),
+                        current == percent,
+                    )
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::Speed(percent), cx)
+                        this.send(Msg::PlaySpeed(percent), cx)
                     })),
-            );
+                );
         }
         row
     }
@@ -1203,22 +1208,32 @@ fn stepper(
         )
         .child(button("plus", "+", plus))
         .child(
-            div().w(px(40.)).children(reset.filter(|_| changed).map(|msg| {
-                div()
-                    .id((id, 2_usize))
-                    .pl_1()
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(theme::text()))
-                    .child("Reset")
-                    .on_click(cx.listener(move |this, _event, _window, cx| this.send(msg.clone(), cx)))
-            })),
+            div()
+                .w(px(40.))
+                .children(reset.filter(|_| changed).map(|msg| {
+                    div()
+                        .id((id, 2_usize))
+                        .pl_1()
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme::text()))
+                        .child("Reset")
+                        .on_click(
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.send(msg.clone(), cx)
+                            }),
+                        )
+                })),
         )
 }
 
 /// A small pill that can be lit, for the speeds and the subtitle looks.
-fn pill_button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>, lit: bool) -> Stateful<Div> {
+fn pill_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<gpui::SharedString>,
+    lit: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()

@@ -168,7 +168,18 @@ impl Bridge {
         self.watch(move |handle| handle.subtitles(video, SubtitleHints::default()))
     }
 
-    /// Details of one title.
+    /// One catalog of one addon, live, a page at a time (`LoadMore` asks for the next).
+    pub fn shelf(
+        &self,
+        provider: ProviderId,
+        content_type: duckly::model::ContentType,
+        catalog_id: String,
+        extras: duckly::model::Extras,
+    ) -> ViewFeed {
+        self.watch(move |handle| handle.shelf(provider, content_type, &catalog_id, extras))
+    }
+
+    /// Details of one title, live.
     pub fn meta(&self, media: MediaRef) -> ViewFeed {
         self.watch(move |handle| handle.meta(media))
     }

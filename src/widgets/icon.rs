@@ -47,6 +47,8 @@ pub enum Icon {
     Refresh,
     /// A screen with lines of text (subtitles).
     Subtitles,
+    /// The addons.
+    Addons,
 }
 
 impl Icon {
@@ -70,6 +72,7 @@ impl Icon {
             Self::Forward => "icons/forward.svg",
             Self::Refresh => "icons/refresh.svg",
             Self::Subtitles => "icons/subtitles.svg",
+            Self::Addons => "icons/addons.svg",
         }
     }
 }

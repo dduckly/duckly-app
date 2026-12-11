@@ -57,8 +57,14 @@ impl MenuState {
 }
 
 /// The control: what it sorts by, and the arrow. `open` lights it while its menu shows.
-pub fn control(
+pub fn control(id: impl Into<ElementId>, current: impl Into<SharedString>, open: bool) -> Stateful<Div> {
+    labeled(id, "Sort", current, open)
+}
+
+/// The same control for another choice: `Genre  Action ▾`.
+pub fn labeled(
     id: impl Into<ElementId>,
+    label: &'static str,
     current: impl Into<SharedString>,
     open: bool,
 ) -> Stateful<Div> {
@@ -85,7 +91,7 @@ pub fn control(
             div()
                 .text_color(theme::muted())
                 .font_weight(FontWeight::NORMAL)
-                .child("Sort"),
+                .child(label),
         )
         .child(current.into())
         .child(div().text_color(theme::muted()).child("▾"))

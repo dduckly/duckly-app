@@ -55,6 +55,19 @@ pub enum Action {
     Video(VideoAction),
     /// The player asks for the next episode (its button, or the end with autoplay on).
     PlayNext,
+    /// Discover picked a catalog (and genre): follow it from its first page.
+    DiscoverQuery {
+        /// The addon.
+        provider: duckly::model::ProviderId,
+        /// What the catalog lists.
+        content_type: duckly::model::ContentType,
+        /// The catalog.
+        catalog_id: String,
+        /// The genre, when one is picked.
+        extras: duckly::model::Extras,
+    },
+    /// Discover reached the end of what is loaded: the next page.
+    DiscoverMore,
     /// Open a web page in the browser (an addon's settings page, a trailer). The address
     /// may carry an addon's token: it is never logged or shown.
     OpenLink(Url),

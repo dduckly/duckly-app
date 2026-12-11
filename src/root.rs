@@ -27,6 +27,7 @@ use crate::navigator::{Navigator, Route};
 use crate::posters::{Posters, Wanted};
 use crate::screens::addons::AddonsScreen;
 use crate::screens::detail::DetailScreen;
+use crate::screens::discover::DiscoverScreen;
 use crate::screens::downloads::{self, DownloadsScreen};
 use crate::screens::home::HomeScreen;
 use crate::screens::library::{self, LibraryScreen};
@@ -120,6 +121,12 @@ pub struct Root {
     /// Addon names by id, from the latest addons view.
     names: BTreeMap<ProviderId, String>,
     home: Entity<HomeScreen>,
+    discover: Entity<DiscoverScreen>,
+    /// The catalog Discover follows, its query (for "load more"), and a pick made while
+    /// Discover was not on screen, started when it opens.
+    discover_feed: Option<Task<()>>,
+    discover_query: Option<QueryId>,
+    discover_pending: Option<Action>,
     addons: Entity<AddonsScreen>,
     search: Entity<SearchScreen>,
     library: Entity<LibraryScreen>,
@@ -186,6 +193,11 @@ impl Root {
             async {}
         });
         let home = cx.new(|cx| HomeScreen::new(posters.clone(), cx));
+        let discover = cx.new(|cx| DiscoverScreen::new(posters.clone(), cx));
+        let discover_subscription = cx
+            .subscribe(&discover, |this: &mut Self, _screen, action: &Action, cx| {
+                this.handle(action.clone(), cx)
+            });
         let addons = cx.new(|cx| AddonsScreen::new(posters.clone(), cx));
         let home_subscription = cx
             .subscribe(&home, |this: &mut Self, _screen, action: &Action, cx| {
@@ -284,6 +296,10 @@ impl Root {
             fullscreen_before: None,
             home_query,
             home_feed,
+            discover,
+            discover_feed: None,
+            discover_query: None,
+            discover_pending: None,
             names: BTreeMap::new(),
             home,
             addons,
@@ -304,6 +320,7 @@ impl Root {
             posters,
             _subscriptions: vec![
                 home_subscription,
+                discover_subscription,
                 addons_subscription,
                 search_subscription,
                 library_subscription,
@@ -477,6 +494,19 @@ impl Root {
             }
             Action::Reload => self.reload(cx),
             Action::PlayNext => self.play_next(cx),
+            Action::DiscoverQuery { .. } => {
+                // Followed only while Discover is open; a pick made elsewhere waits.
+                if self.nav.current() == &Route::Discover {
+                    self.follow_discover(action, cx);
+                } else {
+                    self.discover_pending = Some(action);
+                }
+            }
+            Action::DiscoverMore => {
+                if let Some(id) = self.discover_query {
+                    self.dispatch(Command::LoadMore { id, shelf: None }, cx);
+                }
+            }
             Action::Play {
                 stream,
                 video,
@@ -777,6 +807,12 @@ impl Root {
             self.leave_player = true;
             self.autoplay = None;
         }
+        // Discover starts following its catalog when it first opens.
+        if self.nav.current() == &Route::Discover {
+            if let Some(action) = self.discover_pending.take() {
+                self.follow_discover(action, cx);
+            }
+        }
         // The downloads list is polled only while it is on screen.
         if self.nav.current() == &Route::Downloads {
             self.ensure_downloads_feed(cx);
@@ -1013,6 +1049,25 @@ impl Root {
             );
             self.back(cx);
         }
+    }
+
+    /// Follows the catalog Discover picked, from its first page.
+    fn follow_discover(&mut self, action: Action, cx: &mut Context<Self>) {
+        let Action::DiscoverQuery {
+            provider,
+            content_type,
+            catalog_id,
+            extras,
+        } = action
+        else {
+            return;
+        };
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        let feed = bridge.shelf(provider, content_type, catalog_id, extras);
+        self.discover_query = Some(feed.query());
+        self.discover_feed = Some(pump(feed, cx, apply_discover));
     }
 
     /// Opens the built-in player on a prepared stream, over the whole window. With the
@@ -1389,6 +1444,10 @@ impl Root {
                 self.ensure_downloads_feed(cx);
                 return;
             }
+            Route::Discover => {
+                self.discover.update(cx, |screen, cx| screen.reload(cx));
+                return;
+            }
             Route::Addons | Route::Library | Route::Settings | Route::Player => return,
             Route::Detail(_) => {
                 self.detail = None;
@@ -1507,7 +1566,7 @@ impl Root {
         };
         let left = if cfg!(target_os = "macos") { 96. } else { 48. };
         let mut nav = div().flex().gap_7().h_full();
-        for route in [Route::Home, Route::Library, Route::Addons] {
+        for route in [Route::Home, Route::Library, Route::Discover] {
             nav = nav.child(self.nav_item(route, &active, cx));
         }
         let search_box = div()
@@ -1571,6 +1630,7 @@ impl Root {
                     .flex_none()
                     .items_center()
                     .gap_2()
+                    .child(self.icon_item(Route::Addons, Icon::Addons, &active, cx))
                     .child(self.icon_item(Route::Downloads, Icon::Downloads, &active, cx))
                     .child(self.icon_item(Route::Settings, Icon::Settings, &active, cx)),
             )
@@ -1579,6 +1639,7 @@ impl Root {
     fn content(&self, cx: &App) -> AnyElement {
         match self.nav.current() {
             Route::Home => screen(&self.home),
+            Route::Discover => screen(&self.discover),
             Route::Search => screen(&self.search),
             Route::Library => screen(&self.library),
             Route::Addons => screen(&self.addons),
@@ -1766,6 +1827,7 @@ fn route_key(route: &Route) -> SharedString {
         Route::Addons => "route-addons".into(),
         Route::Downloads => "route-downloads".into(),
         Route::Settings => "route-settings".into(),
+        Route::Discover => "route-discover".into(),
         Route::Player => "route-player".into(),
         Route::Detail(media) => format!("route-detail-{}", media.id).into(),
     }
@@ -1812,6 +1874,8 @@ fn apply_addons(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     };
     root.addons
         .update(cx, |screen, cx| screen.apply(addons, cx));
+    root.discover
+        .update(cx, |screen, cx| screen.set_addons(addons, cx));
     root.set_names(names_of(addons), cx);
     if !root.started {
         root.started = true;
@@ -1829,6 +1893,13 @@ fn names_of(addons: &AddonsView) -> BTreeMap<ProviderId, String> {
         .iter()
         .map(|addon| (addon.id.clone(), addon.name.clone()))
         .collect()
+}
+
+fn apply_discover(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let View::Shelf(shelf) = view {
+        root.discover
+            .update(cx, |screen, cx| screen.apply(shelf, cx));
+    }
 }
 
 fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {

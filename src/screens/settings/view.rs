@@ -20,7 +20,7 @@ use crate::keys;
 use crate::navigator::Route;
 use crate::settings::{AppSettings, PlayerChoice, StartScreen, SubtitleSize};
 use crate::theme;
-use crate::widgets::button::{Kind, button, pill, tag};
+use crate::widgets::button::{Kind, button, pill, switch, tag};
 use crate::widgets::layout::heading;
 
 /// The sections in the left column.
@@ -604,28 +604,6 @@ fn fixed(options: &[&'static str]) -> Div {
         });
     }
     control
-}
-
-/// An on/off switch, 44 × 26.
-fn switch(on: bool) -> Div {
-    let knob = div().absolute().top(px(3.)).size(px(20.)).rounded_full();
-    let knob = if on {
-        knob.right(px(3.)).bg(theme::text())
-    } else {
-        knob.left(px(3.)).bg(theme::secondary())
-    };
-    div()
-        .relative()
-        .flex_none()
-        .w(px(44.))
-        .h(px(26.))
-        .rounded(px(13.))
-        .bg(if on {
-            theme::accent()
-        } else {
-            theme::white(0.14)
-        })
-        .child(knob)
 }
 
 fn addons(cx: &mut Context<SettingsScreen>) -> Div {

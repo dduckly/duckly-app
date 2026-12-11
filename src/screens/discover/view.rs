@@ -131,11 +131,15 @@ impl DiscoverScreen {
             let chosen = self.model.kind() == Some(kind);
             let kind = kind.clone();
             kinds = kinds.child(
-                pill(("discover-kind", index), type_label(kind.as_str()), chosen, false).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::Kind(kind.clone()), cx)
-                    }),
-                ),
+                pill(
+                    ("discover-kind", index),
+                    type_label(kind.as_str()),
+                    chosen,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::Kind(kind.clone()), cx)
+                })),
             );
         }
         let mut catalogs = div().flex().flex_wrap().gap_1p5();
@@ -148,9 +152,9 @@ impl DiscoverScreen {
                     picked == Some(at),
                     true,
                 )
-                .on_click(cx.listener(move |this, _event, _window, cx| {
-                    this.send(Msg::Catalog(at), cx)
-                })),
+                .on_click(
+                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Catalog(at), cx)),
+                ),
             );
         }
         let genre = self.genre_picker(cx);
@@ -237,7 +241,10 @@ impl DiscoverScreen {
     fn cards(&mut self, start: usize, cx: &mut Context<Self>) -> Div {
         let columns = self.columns.max(1);
         let cards = self.model.cards(start, columns).to_vec();
-        let wanted: Vec<Url> = cards.iter().filter_map(|card| card.poster.clone()).collect();
+        let wanted: Vec<Url> = cards
+            .iter()
+            .filter_map(|card| card.poster.clone())
+            .collect();
         if !wanted.is_empty() {
             self.posters
                 .update(cx, |posters, cx| posters.want(wanted, cx));
@@ -253,10 +260,15 @@ impl DiscoverScreen {
                 .as_ref()
                 .and_then(|url| self.posters.read(cx).get(url));
             grid = grid.child(
-                poster::card(("discover-card", index), &card.title, card.year.as_deref(), image)
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::Open(index), cx)
-                    })),
+                poster::card(
+                    ("discover-card", index),
+                    &card.title,
+                    card.year.as_deref(),
+                    image,
+                )
+                .on_click(
+                    cx.listener(move |this, _event, _window, cx| this.send(Msg::Open(index), cx)),
+                ),
             );
         }
         grid
@@ -270,15 +282,21 @@ impl DiscoverScreen {
                 "No addon offers a catalog to browse. Add one with catalogs in Addons.",
                 theme::muted(),
             )),
-            Titles::Loading => div().child(skeleton::poster_grid("discover-sk", columns * 2, columns)),
-            Titles::Failed(reason) => div().flex().items_center().gap_3().child(notice(
-                format!("The addon could not list this catalog: {reason}"),
-                theme::danger(),
-            ))
-            .child(
-                button("discover-retry", "Try again", Kind::Ghost)
-                    .on_click(cx.listener(|this, _event, _window, cx| this.reload(cx))),
-            ),
+            Titles::Loading => {
+                div().child(skeleton::poster_grid("discover-sk", columns * 2, columns))
+            }
+            Titles::Failed(reason) => div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(notice(
+                    format!("The addon could not list this catalog: {reason}"),
+                    theme::danger(),
+                ))
+                .child(
+                    button("discover-retry", "Try again", Kind::Ghost)
+                        .on_click(cx.listener(|this, _event, _window, cx| this.reload(cx))),
+                ),
             Titles::Ready(cards) if cards.is_empty() => {
                 div().child(notice("This catalog is empty.", theme::muted()))
             }

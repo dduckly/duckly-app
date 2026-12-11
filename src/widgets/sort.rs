@@ -57,7 +57,11 @@ impl MenuState {
 }
 
 /// The control: what it sorts by, and the arrow. `open` lights it while its menu shows.
-pub fn control(id: impl Into<ElementId>, current: impl Into<SharedString>, open: bool) -> Stateful<Div> {
+pub fn control(
+    id: impl Into<ElementId>,
+    current: impl Into<SharedString>,
+    open: bool,
+) -> Stateful<Div> {
     labeled(id, "Sort", current, open)
 }
 

@@ -98,7 +98,9 @@ impl DiscoverModel {
     /// The addons changed. Keeps the picked catalog when it is still there; otherwise
     /// picks the first one. Returns the query to start when the pick changed.
     pub fn set_addons(&mut self, view: &AddonsView) -> Action {
-        let picked = self.selected().map(|c| (c.provider.clone(), c.id.clone(), c.content_type.clone()));
+        let picked = self
+            .selected()
+            .map(|c| (c.provider.clone(), c.id.clone(), c.content_type.clone()));
         self.catalogs = catalogs(view);
         let kept = picked.and_then(|(provider, id, kind)| {
             self.catalogs
@@ -261,7 +263,8 @@ impl DiscoverModel {
                 _ => Action::None,
             },
             Msg::More => {
-                if !self.next_page || self.loading_more || !matches!(self.titles, Titles::Ready(_)) {
+                if !self.next_page || self.loading_more || !matches!(self.titles, Titles::Ready(_))
+                {
                     return Action::None;
                 }
                 // Asked once, even if the end is reported again before the page comes.
@@ -272,10 +275,7 @@ impl DiscoverModel {
     }
 
     fn pick_kind(&mut self, kind: ContentType) -> Action {
-        let first = self
-            .catalogs
-            .iter()
-            .position(|c| c.content_type == kind);
+        let first = self.catalogs.iter().position(|c| c.content_type == kind);
         self.kind = Some(kind);
         match first {
             Some(at) => self.pick_catalog(at),
@@ -409,7 +409,12 @@ mod tests {
         addon(vec![
             CatalogDescriptor::new("top", ContentType::movie(), "Popular", vec![genres(false)]),
             CatalogDescriptor::new("top", ContentType::series(), "Popular", Vec::new()),
-            CatalogDescriptor::new("by-genre", ContentType::series(), "By genre", vec![genres(true)]),
+            CatalogDescriptor::new(
+                "by-genre",
+                ContentType::series(),
+                "By genre",
+                vec![genres(true)],
+            ),
             CatalogDescriptor::new(
                 "search",
                 ContentType::movie(),
@@ -435,9 +440,18 @@ mod tests {
     fn browsable_catalogs_are_offered_by_kind_and_the_first_is_picked() {
         let mut model = DiscoverModel::default();
         let first = model.set_addons(&view());
-        assert!(matches!(first, Action::DiscoverQuery { ref catalog_id, .. } if catalog_id == "top"));
-        assert_eq!(model.kinds(), [&ContentType::movie(), &ContentType::series()]);
-        assert_eq!(model.kind_catalogs().len(), 1, "the search-only catalog is left out");
+        assert!(
+            matches!(first, Action::DiscoverQuery { ref catalog_id, .. } if catalog_id == "top")
+        );
+        assert_eq!(
+            model.kinds(),
+            [&ContentType::movie(), &ContentType::series()]
+        );
+        assert_eq!(
+            model.kind_catalogs().len(),
+            1,
+            "the search-only catalog is left out"
+        );
         assert_eq!(
             query(&mut model, Msg::Kind(ContentType::series())),
             Some(("series".to_owned(), "top".to_owned(), None))
@@ -446,12 +460,20 @@ mod tests {
         // A catalog that needs a genre starts with its first, and keeps one.
         assert_eq!(
             query(&mut model, Msg::Catalog(2)),
-            Some(("series".to_owned(), "by-genre".to_owned(), Some("Action".to_owned())))
+            Some((
+                "series".to_owned(),
+                "by-genre".to_owned(),
+                Some("Action".to_owned())
+            ))
         );
         assert_eq!(model.update(Msg::Genre(None)), Action::None);
         assert_eq!(
             query(&mut model, Msg::Genre(Some("Drama".to_owned()))),
-            Some(("series".to_owned(), "by-genre".to_owned(), Some("Drama".to_owned())))
+            Some((
+                "series".to_owned(),
+                "by-genre".to_owned(),
+                Some("Drama".to_owned())
+            ))
         );
         // New addons keep the pick.
         assert_eq!(model.set_addons(&view()), Action::None);
@@ -481,11 +503,20 @@ mod tests {
         assert!(model.apply(&shelf));
         assert_eq!(
             model.lines(4),
-            [Line::Header, Line::Cards(0), Line::Cards(4), Line::Cards(8), Line::Footer]
+            [
+                Line::Header,
+                Line::Cards(0),
+                Line::Cards(4),
+                Line::Cards(8),
+                Line::Footer
+            ]
         );
         assert_eq!(model.cards(8, 4).len(), 2);
         assert_eq!(model.update(Msg::More), Action::DiscoverMore);
         assert_eq!(model.update(Msg::More), Action::None, "asked once");
-        assert!(matches!(model.update(Msg::Open(3)), Action::Navigate(Route::Detail(_))));
+        assert!(matches!(
+            model.update(Msg::Open(3)),
+            Action::Navigate(Route::Detail(_))
+        ));
     }
 }

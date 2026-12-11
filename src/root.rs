@@ -194,10 +194,10 @@ impl Root {
         });
         let home = cx.new(|cx| HomeScreen::new(posters.clone(), cx));
         let discover = cx.new(|cx| DiscoverScreen::new(posters.clone(), cx));
-        let discover_subscription = cx
-            .subscribe(&discover, |this: &mut Self, _screen, action: &Action, cx| {
-                this.handle(action.clone(), cx)
-            });
+        let discover_subscription = cx.subscribe(
+            &discover,
+            |this: &mut Self, _screen, action: &Action, cx| this.handle(action.clone(), cx),
+        );
         let addons = cx.new(|cx| AddonsScreen::new(posters.clone(), cx));
         let home_subscription = cx
             .subscribe(&home, |this: &mut Self, _screen, action: &Action, cx| {

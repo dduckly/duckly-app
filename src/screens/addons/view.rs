@@ -866,13 +866,15 @@ fn check_row(id: impl Into<ElementId>, checked: bool, label: &'static str) -> St
     div()
         .id(id)
         .flex()
-        .items_center()
+        .items_start()
         .gap_2()
+        .min_w_0()
         .cursor_pointer()
         .text_size(px(13.))
         .text_color(theme::muted())
         .child(
             div()
+                .mt(px(2.))
                 .size(px(16.))
                 .flex_none()
                 .flex()
@@ -890,7 +892,8 @@ fn check_row(id: impl Into<ElementId>, checked: bool, label: &'static str) -> St
                         .child(div().size(px(6.)).rounded_full().bg(theme::ink()))
                 }),
         )
-        .child(label)
+        // `min_w_0`, or a long label keeps its one-line width and runs out of the box.
+        .child(div().flex_1().min_w_0().line_height(px(19.)).child(label))
 }
 
 fn chips(label: &str, values: &[String]) -> Option<Div> {

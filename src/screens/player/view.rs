@@ -633,17 +633,16 @@ impl PlayerScreen {
         let current = self.model.speed_percent();
         let mut row = div().flex().flex_wrap().gap_1p5().px_2p5().py_2();
         for (index, percent) in model::SPEEDS.into_iter().enumerate() {
-            row =
-                row.child(
-                    pill_button(
-                        ("speed", index),
-                        model::speed_text(percent),
-                        current == percent,
-                    )
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.send(Msg::PlaySpeed(percent), cx)
-                    })),
-                );
+            row = row.child(
+                pill_button(
+                    ("speed", index),
+                    model::speed_text(percent),
+                    current == percent,
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::PlaySpeed(percent), cx)
+                })),
+            );
         }
         row
     }
@@ -1159,7 +1158,7 @@ fn stepper(
     reset: Option<Msg>,
     cx: &mut Context<PlayerScreen>,
 ) -> Div {
-    let mut button = |suffix: &'static str, glyph: &'static str, msg: Msg| {
+    let button = |suffix: &'static str, glyph: &'static str, msg: Msg| {
         div()
             .id((id, if suffix == "minus" { 0_usize } else { 1 }))
             .size(px(28.))

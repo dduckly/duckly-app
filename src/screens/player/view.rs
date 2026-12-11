@@ -456,12 +456,13 @@ impl PlayerScreen {
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let subtitles = self.model.tracks(TrackKind::Subtitle);
         let audio = self.model.tracks(TrackKind::Audio);
-        // An icon and a short word per tab.
+        // An icon per tab, with a short word for subtitles and audio; Settings is the
+        // gear alone.
         let mut tabs = div().flex().items_center().gap_1p5();
         for (index, (tab, glyph, label)) in [
-            (PanelTab::Subtitles, Icon::Subtitles, "Subtitles"),
-            (PanelTab::Audio, Icon::Volume, "Audio"),
-            (PanelTab::Settings, Icon::Settings, "Settings"),
+            (PanelTab::Subtitles, Icon::Subtitles, Some("Subtitles")),
+            (PanelTab::Audio, Icon::Volume, Some("Audio")),
+            (PanelTab::Settings, Icon::Settings, None),
         ]
         .into_iter()
         .enumerate()
@@ -472,7 +473,7 @@ impl PlayerScreen {
                 pill_button(("player-tab", index), "", lit)
                     .gap_1p5()
                     .child(icon(glyph, 14., ink))
-                    .child(div().text_size(px(11.)).child(label))
+                    .children(label.map(|label| div().text_size(px(11.)).child(label)))
                     .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.panel_tab = tab;
                         cx.notify();

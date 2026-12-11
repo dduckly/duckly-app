@@ -14,7 +14,7 @@ use duckly::protocol::{AddonsView, Command, Event, InstallPreview, Loadable, Pla
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
     IntoElement, KeyDownEvent, MouseButton, NavigationDirection, Render, RenderImage, SharedString,
-    Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint, prelude::*, px,
+    Stateful, Subscription, Task, Window, WindowControlArea, div, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use crate::action::{Action, DownloadAction, PickedSubtitle};
@@ -1610,7 +1610,6 @@ impl Root {
             .h(px(64.))
             .pl(px(left))
             .pr_12()
-            .bg(theme::bg())
             .border_b_1()
             .border_color(theme::border())
             .window_control_area(WindowControlArea::Drag)
@@ -1801,6 +1800,7 @@ impl Render for Root {
             .flex()
             .flex_col()
             .bg(theme::bg())
+            .child(background())
             .font_family(theme::SANS)
             .text_color(theme::text())
             .text_size(px(14.))
@@ -1831,6 +1831,28 @@ fn route_key(route: &Route) -> SharedString {
         Route::Player => "route-player".into(),
         Route::Detail(media) => format!("route-detail-{}", media.id).into(),
     }
+}
+
+/// The window's background over its dark colour: a faint warm glow from the top left
+/// and a fainter cool one from the bottom right, in the manner of Stremio's, quiet
+/// enough to stay behind posters and text.
+fn background() -> Div {
+    let layer = || div().absolute().top_0().left_0().size_full();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(layer().bg(linear_gradient(
+            135.,
+            linear_color_stop(theme::glow_warm(), 0.0),
+            linear_color_stop(theme::bg_clear(), 0.55),
+        )))
+        .child(layer().bg(linear_gradient(
+            315.,
+            linear_color_stop(theme::glow_cool(), 0.0),
+            linear_color_stop(theme::bg_clear(), 0.6),
+        )))
 }
 
 /// Language tags as the built-in player takes them.

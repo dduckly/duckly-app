@@ -1,6 +1,6 @@
 //! The Library screen of the design: "Continue watching" (engine decision 043) and the
-//! saved titles split into Movies and Series (engine decision 047). The sort control is
-//! shown switched off: the engine keeps one order, most recent first.
+//! saved titles split into Movies and Series (engine decision 047). The sort control
+//! orders them by time or by title; the engine gives them most recent first.
 
 use duckly::model::Url;
 use gpui::{
@@ -8,7 +8,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::model::{ContinueCard, SavedCard, Shelf};
+use super::model::{ContinueCard, LibrarySort, SavedCard, Shelf};
 use crate::action::Action;
 use crate::navigator::Route;
 use crate::posters::Posters;
@@ -17,6 +17,7 @@ use crate::theme;
 use crate::widgets::button::{Kind, button, count_pill};
 use crate::widgets::layout::heading_count;
 use crate::widgets::poster;
+use crate::widgets::sort;
 
 /// The filter pills (the design's "In progress", "Movies", "Series").
 const TABS: [&str; 3] = ["In progress", "Movies", "Series"];
@@ -31,6 +32,9 @@ pub struct LibraryScreen {
     cards: Vec<ContinueCard>,
     /// Saved titles, most recently added first.
     saved: Vec<SavedCard>,
+    /// How both grids are ordered, and whether its menu is open.
+    sort: LibrarySort,
+    sort_menu: sort::MenuState,
     /// Poster images, shared by the screens.
     posters: Entity<Posters>,
     _posters_changed: Subscription,
@@ -44,6 +48,8 @@ impl LibraryScreen {
             tab: 0,
             cards: Vec::new(),
             saved: Vec::new(),
+            sort: LibrarySort::default(),
+            sort_menu: sort::MenuState::default(),
             posters,
             _posters_changed: posters_changed,
         }
@@ -86,10 +92,17 @@ impl LibraryScreen {
     }
 
     fn saved_grid(&self, shelf: Shelf, columns: usize, cx: &mut Context<Self>) -> Div {
-        let shown: Vec<&SavedCard> = self
+        let held: Vec<&SavedCard> = self
             .saved
             .iter()
             .filter(|card| shelf.holds(&card.media))
+            .collect();
+        let titles: Vec<&str> = held.iter().map(|card| card.title.as_str()).collect();
+        let shown: Vec<&SavedCard> = self
+            .sort
+            .order(&titles)
+            .into_iter()
+            .filter_map(|index| held.get(index).copied())
             .collect();
         let wanted: Vec<Url> = shown
             .iter()
@@ -132,7 +145,13 @@ impl LibraryScreen {
                 .update(cx, |posters, cx| posters.want(wanted, cx));
         }
         let mut grid = div().grid().grid_cols(COLUMNS).gap_x_4().gap_y_7();
-        for (index, card) in self.cards.iter().enumerate() {
+        let titles: Vec<&str> = self.cards.iter().map(|card| card.title.as_str()).collect();
+        let shown = self
+            .sort
+            .order(&titles)
+            .into_iter()
+            .filter_map(|index| self.cards.get(index));
+        for (index, card) in shown.enumerate() {
             let image = card
                 .poster
                 .as_ref()
@@ -212,26 +231,48 @@ impl Render for LibraryScreen {
                 })),
             );
         }
-        // The engine keeps one order, most recent first: the sort pill is drawn dim.
-        let sort = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(px(36.))
-            .px_4()
-            .rounded(px(18.))
-            .border_1()
-            .border_color(theme::white(0.14))
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .opacity(0.5)
-            .child(
-                div()
-                    .text_color(theme::muted())
-                    .font_weight(FontWeight::NORMAL)
-                    .child("Sort"),
+        let watching = Self::shelf(self.tab).is_none();
+        let menu = self.sort_menu.is_open().then(|| {
+            let options = LibrarySort::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, order)| {
+                    let order = *order;
+                    sort::option(
+                        ("library-sort-option", index),
+                        order.label(watching),
+                        order == self.sort,
+                    )
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.sort = order;
+                        this.sort_menu.close();
+                        cx.notify();
+                    }))
+                })
+                .collect();
+            sort::menu(
+                options,
+                cx.listener(|this, _event, _window, cx| {
+                    if this.sort_menu.press_outside() {
+                        cx.notify();
+                    }
+                }),
             )
-            .child("Recently watched ▾");
+        });
+        let sort = div()
+            .relative()
+            .child(
+                sort::control(
+                    "library-sort",
+                    self.sort.label(watching),
+                    self.sort_menu.is_open(),
+                )
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    this.sort_menu.toggle();
+                    cx.notify();
+                })),
+            )
+            .children(menu);
         let total = self.cards.len() + self.saved.len();
         let header = div()
             .flex()

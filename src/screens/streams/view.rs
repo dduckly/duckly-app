@@ -16,18 +16,20 @@ use duckly::model::{ProviderId, VideoRef};
 use duckly::protocol::{StreamsView, SubtitlesView};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, EventEmitter, FontWeight, IntoElement, ListAlignment,
-    ListState, Render, Stateful, Window, div, list, prelude::*, px,
+    ListState, Render, SharedString, Stateful, Window, div, list, prelude::*, px,
 };
 
 use super::model::{
-    Entry, Msg, Phase, Play, StreamRow, StreamsModel, SubMsg, SubtitleRow, Tab, Why,
+    Entry, Msg, Phase, Play, StreamRow, StreamSort, StreamsModel, SubMsg, SubtitleRow, Tab, Why,
 };
 use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
 use crate::widgets::icon::{Icon, icon, spinner};
 use crate::widgets::layout::{on_baseline, title_line};
+use crate::splice;
 use crate::widgets::skeleton;
+use crate::widgets::sort;
 use crate::widgets::status_list::status_list;
 
 /// Width of the panel, as in the design.
@@ -41,6 +43,8 @@ pub struct StreamsScreen {
     entries: Vec<Entry>,
     /// The stream clicked once: highlighted; a double click or its Play button plays it.
     chosen: Option<duckly::model::StreamId>,
+    /// The sort control's menu.
+    sort_menu: sort::MenuState,
 }
 
 impl EventEmitter<Action> for StreamsScreen {}
@@ -54,6 +58,7 @@ impl StreamsScreen {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             entries: Vec::new(),
             chosen: None,
+            sort_menu: sort::MenuState::default(),
         }
     }
 
@@ -322,7 +327,53 @@ impl StreamsScreen {
                         cx.listener(|this, _event, _window, cx| this.send(Msg::Why, cx)),
                     )),
             )
-            .child(pills)
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_3()
+                    .child(pills.flex_1().min_w_0())
+                    .children((!self.model.items().is_empty()).then(|| self.sort_control(cx))),
+            )
+    }
+
+    /// "Sort  Best match ▾" and its menu: the order inside each addon's group.
+    fn sort_control(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.model.sort();
+        let menu = self.sort_menu.is_open().then(|| {
+            let options = StreamSort::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, order)| {
+                    let order = *order;
+                    sort::option(("streams-sort-option", index), order.label(), order == current)
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            this.sort_menu.close();
+                            this.send(Msg::Sort(order), cx);
+                        }))
+                })
+                .collect();
+            sort::menu(
+                options,
+                cx.listener(|this, _event, _window, cx| {
+                    if this.sort_menu.press_outside() {
+                        cx.notify();
+                    }
+                }),
+            )
+        });
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                sort::control("streams-sort", current.label(), self.sort_menu.is_open()).on_click(
+                    cx.listener(|this, _event, _window, cx| {
+                        this.sort_menu.toggle();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .children(menu)
     }
 
     /// The video's title and where the streams come from.
@@ -408,18 +459,10 @@ impl StreamsScreen {
     /// hundreds of streams scroll smoothly.
     fn streams_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let entries = self.model.entries();
-        if entries != self.entries {
-            let old = self.entries.len();
-            let new = entries.len();
-            if new > old && self.entries.get(..old) == entries.get(..old) {
-                // More streams arrived at the end: keep the scroll position.
-                self.list.splice(old..old, new - old);
-            } else if self.entries.first() == entries.first() && new == old {
-                // Same lines, other content (a pick, a spinner): measure them again.
-                self.list.splice(0..old, new);
-            } else {
-                self.list.reset(new);
-            }
+        // Only the lines that changed are measured again, so folding a group or new
+        // streams arriving keep the scroll position.
+        if let Some((range, count)) = splice::changed(&self.entries, &entries) {
+            self.list.splice(range, count);
             self.entries = entries;
         }
         list(
@@ -451,10 +494,20 @@ impl StreamsScreen {
                 }
                 top.into_any_element()
             }
-            Entry::Group { addon, count } => line
-                .pt_2()
-                .child(group_header(addon, count))
-                .into_any_element(),
+            Entry::Group {
+                addon,
+                count,
+                collapsed,
+            } => {
+                let toggled = addon.clone();
+                line.pt_2()
+                    .child(group_header(addon, count, collapsed).on_click(cx.listener(
+                        move |this, _event, _window, cx| {
+                            this.send(Msg::ToggleGroup(toggled.clone()), cx)
+                        },
+                    )))
+                    .into_any_element()
+            }
             Entry::Stream(index) => {
                 let Some(row) = self.model.items().get(index) else {
                     return div().into_any_element();
@@ -786,15 +839,27 @@ fn small_link(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
-/// An addon's name, a rule and its count, above its streams.
-fn group_header(addon: String, count: usize) -> Div {
+/// An addon's name, a rule and its count, above its streams, with an arrow: a click
+/// folds the group away (so the next addon is near) or opens it again.
+fn group_header(addon: String, count: usize, collapsed: bool) -> Stateful<Div> {
     div()
+        .id(SharedString::from(format!("group-{addon}")))
         .flex()
         .items_center()
         .gap_2()
         .px_2p5()
         .pt_1()
         .pb_2()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::white(0.04)))
+        .child(
+            div()
+                .w(px(12.))
+                .text_size(px(11.))
+                .text_color(theme::muted())
+                .child(if collapsed { "▸" } else { "▾" }),
+        )
         .child(
             div()
                 .text_size(px(13.))

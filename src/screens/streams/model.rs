@@ -4,7 +4,7 @@
 //! Ranking, merging and "unsupported" are the engine's (spec 1, non-goals); this model
 //! only turns them into rows and remembers what the user opened and picked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use duckly::model::{
     AudioChannels, AudioFormat, Codec, Hdr, ProviderId, Resolution, SourceKind, StreamId,
@@ -297,12 +297,15 @@ fn subtitle_row(
 pub enum Entry {
     /// What sits above the streams: the play result, "Why?", the loading rows.
     Top,
-    /// An addon's name and how many of the shown streams are its.
+    /// An addon's name and how many of the shown streams are its; a click folds its
+    /// streams away or opens them again.
     Group {
         /// The addon.
         addon: String,
         /// Its streams.
         count: usize,
+        /// Folded: its streams are not listed.
+        collapsed: bool,
     },
     /// A playable stream, by its index in `items`.
     Stream(usize),
@@ -337,6 +340,12 @@ pub struct StreamRow {
     pub reasons: Vec<String>,
     /// Why this build cannot play it.
     pub unsupported: Option<String>,
+    /// File size in bytes, when known, for sorting.
+    pub size_bytes: Option<u64>,
+    /// Seeders an addon reported for a torrent, for sorting.
+    pub seeders: Option<u32>,
+    /// Picture height (2160 for 4K), 0 when unknown, for sorting.
+    pub height: u16,
 }
 
 impl StreamRow {
@@ -428,6 +437,48 @@ pub enum Msg {
     Tab(Tab),
     /// Something on the Subtitles tab.
     Subtitles(SubMsg),
+    /// Another order was picked.
+    Sort(StreamSort),
+    /// An addon's header was clicked: fold its streams away, or open them.
+    ToggleGroup(String),
+}
+
+/// How the streams of each addon are ordered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StreamSort {
+    /// The engine's ranking (preferences, quality, health).
+    #[default]
+    Best,
+    /// Highest resolution first, the ranking after that.
+    Quality,
+    /// Largest file first.
+    Largest,
+    /// Smallest file first.
+    Smallest,
+    /// Most seeders first.
+    Seeders,
+}
+
+impl StreamSort {
+    /// Every order, as the menu lists them.
+    pub const ALL: [Self; 5] = [
+        Self::Best,
+        Self::Quality,
+        Self::Largest,
+        Self::Smallest,
+        Self::Seeders,
+    ];
+
+    /// The name in the sort control.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Best => "Best match",
+            Self::Quality => "Quality",
+            Self::Largest => "Largest",
+            Self::Smallest => "Smallest",
+            Self::Seeders => "Seeders",
+        }
+    }
 }
 
 /// State of the streams screen.
@@ -447,6 +498,10 @@ pub struct StreamsModel {
     names: BTreeMap<ProviderId, String>,
     tab: Tab,
     subtitles: SubtitlesPanel,
+    /// The order inside each addon's group.
+    sort: StreamSort,
+    /// Addons whose streams are folded away.
+    collapsed: BTreeSet<String>,
 }
 
 impl StreamsModel {
@@ -467,7 +522,14 @@ impl StreamsModel {
             names: BTreeMap::new(),
             tab: Tab::Streams,
             subtitles: SubtitlesPanel::default(),
+            sort: StreamSort::Best,
+            collapsed: BTreeSet::new(),
         }
+    }
+
+    /// The order inside each addon's group.
+    pub fn sort(&self) -> StreamSort {
+        self.sort
     }
 
     /// The open tab.
@@ -568,6 +630,25 @@ impl StreamsModel {
                 }),
             }
         }
+        // Inside a group, the chosen order; ties keep the engine's ranking (the sort is
+        // stable and the rows come ranked).
+        for group in &mut groups {
+            match self.sort {
+                StreamSort::Best => {}
+                StreamSort::Quality => {
+                    group.rows.sort_by_key(|(_, row)| std::cmp::Reverse(row.height));
+                }
+                StreamSort::Largest => group
+                    .rows
+                    .sort_by_key(|(_, row)| std::cmp::Reverse(row.size_bytes.unwrap_or(0))),
+                StreamSort::Smallest => group
+                    .rows
+                    .sort_by_key(|(_, row)| row.size_bytes.unwrap_or(u64::MAX)),
+                StreamSort::Seeders => group
+                    .rows
+                    .sort_by_key(|(_, row)| std::cmp::Reverse(row.seeders.unwrap_or(0))),
+            }
+        }
         groups
     }
 
@@ -587,11 +668,15 @@ impl StreamsModel {
     pub fn entries(&self) -> Vec<Entry> {
         let mut entries = vec![Entry::Top];
         for group in self.groups() {
+            let collapsed = self.collapsed.contains(group.addon);
             entries.push(Entry::Group {
                 addon: group.addon.to_owned(),
                 count: group.rows.len(),
+                collapsed,
             });
-            entries.extend(group.rows.iter().map(|(index, _)| Entry::Stream(*index)));
+            if !collapsed {
+                entries.extend(group.rows.iter().map(|(index, _)| Entry::Stream(*index)));
+            }
         }
         if !self.unsupported.is_empty() {
             entries.push(Entry::UnsupportedToggle(self.unsupported.len()));
@@ -696,6 +781,16 @@ impl StreamsModel {
                 Action::None
             }
             Msg::Subtitles(msg) => self.subtitles.update(msg),
+            Msg::Sort(sort) => {
+                self.sort = sort;
+                Action::None
+            }
+            Msg::ToggleGroup(addon) => {
+                if !self.collapsed.remove(&addon) {
+                    self.collapsed.insert(addon);
+                }
+                Action::None
+            }
             Msg::External(url) => {
                 if !matches!(self.play, Play::Preparing(_)) {
                     return Action::None;
@@ -767,6 +862,15 @@ impl StreamsModel {
                 .map(|reason| format!("{} {:+}", reason.label, reason.points))
                 .collect(),
             unsupported: ranked.unsupported.as_ref().map(unsupported_text),
+            size_bytes: stream.attrs.size_bytes.or(stream.hints.video_size),
+            seeders: stream.attrs.seeders,
+            height: match stream.attrs.resolution {
+                Some(Resolution::P480) => 480,
+                Some(Resolution::P720) => 720,
+                Some(Resolution::P1080) => 1080,
+                Some(Resolution::P2160) => 2160,
+                _ => 0,
+            },
         }
     }
 }
@@ -1051,6 +1155,53 @@ mod tests {
     }
 
     #[test]
+    fn each_group_can_be_sorted_and_folded() {
+        let mut big = from("big", "p", Resolution::P1080);
+        big.stream.attrs.size_bytes = Some(9_000_000_000);
+        big.stream.attrs.seeders = Some(3);
+        let mut small = from("small", "p", Resolution::P2160);
+        small.stream.attrs.size_bytes = Some(1_000_000_000);
+        small.stream.attrs.seeders = Some(80);
+        let mut unknown = from("unknown", "p", Resolution::P720);
+        unknown.stream.attrs.size_bytes = None;
+        let mut model = model_with(&view(vec![unknown, big, small], Vec::new(), true));
+        let order = |model: &StreamsModel| -> Vec<String> {
+            model.groups()[0]
+                .rows
+                .iter()
+                .map(|(_, row)| row.id.to_string())
+                .collect()
+        };
+        assert_eq!(order(&model), ["unknown", "big", "small"], "the engine's order");
+        model.update(Msg::Sort(StreamSort::Quality));
+        assert_eq!(order(&model), ["small", "big", "unknown"]);
+        model.update(Msg::Sort(StreamSort::Largest));
+        assert_eq!(order(&model), ["big", "small", "unknown"]);
+        model.update(Msg::Sort(StreamSort::Smallest));
+        assert_eq!(order(&model), ["small", "big", "unknown"]);
+        model.update(Msg::Sort(StreamSort::Seeders));
+        assert_eq!(order(&model), ["small", "big", "unknown"]);
+        assert_eq!(model.sort(), StreamSort::Seeders);
+
+        let addon = model.items()[0].source.clone();
+        model.update(Msg::ToggleGroup(addon.clone()));
+        assert_eq!(
+            model.entries(),
+            vec![
+                Entry::Top,
+                Entry::Group {
+                    addon: addon.clone(),
+                    count: 3,
+                    collapsed: true
+                },
+                Entry::Statuses,
+            ]
+        );
+        model.update(Msg::ToggleGroup(addon));
+        assert_eq!(model.entries().len(), 6, "open again: header and three streams");
+    }
+
+    #[test]
     fn unsupported_streams_carry_the_reason_and_stay_hidden() {
         let reason = Unsupported::NeedsResolver {
             kind: "torrent".to_owned(),
@@ -1079,6 +1230,7 @@ mod tests {
         let group = Entry::Group {
             addon: model.items()[0].source.clone(),
             count: 2,
+            collapsed: false,
         };
         assert_eq!(
             model.entries(),

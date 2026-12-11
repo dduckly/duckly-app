@@ -21,6 +21,16 @@ pub fn bg_clear() -> Rgba {
 }
 
 /// Window background at a given opacity, for fades over images.
+/// The warm glow in the top left of the window's background: the accent, faint.
+pub fn glow_warm() -> Rgba {
+    rgba(0xeeb15414)
+}
+
+/// The cool glow in the bottom right of the window's background, fainter.
+pub fn glow_cool() -> Rgba {
+    rgba(0x5a6bd80f)
+}
+
 pub fn bg_alpha(alpha: f32) -> Rgba {
     let mut color = bg();
     color.a = alpha.clamp(0.0, 1.0);

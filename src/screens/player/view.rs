@@ -456,26 +456,32 @@ impl PlayerScreen {
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let subtitles = self.model.tracks(TrackKind::Subtitle);
         let audio = self.model.tracks(TrackKind::Audio);
+        // Icons for the tabs, the count of tracks beside them.
         let mut tabs = div().flex().items_center().gap_1p5();
-        for (index, (tab, label, count)) in [
-            (PanelTab::Subtitles, "Subtitles", Some(subtitles.len())),
-            (PanelTab::Audio, "Audio", Some(audio.len())),
-            (PanelTab::Settings, "Settings", None),
+        for (index, (tab, glyph, count)) in [
+            (PanelTab::Subtitles, Icon::Subtitles, Some(subtitles.len())),
+            (PanelTab::Audio, Icon::Volume, Some(audio.len())),
+            (PanelTab::Settings, Icon::Settings, None),
         ]
         .into_iter()
         .enumerate()
         {
-            let label = match count {
-                Some(count) if count > 0 => format!("{label} {count}"),
-                _ => label.to_owned(),
-            };
+            let lit = self.panel_tab == tab;
+            let ink = if lit { theme::ink() } else { theme::text() };
             tabs = tabs.child(
-                pill_button(("player-tab", index), label, self.panel_tab == tab).on_click(
-                    cx.listener(move |this, _event, _window, cx| {
+                pill_button(("player-tab", index), "", lit)
+                    .gap_1p5()
+                    .child(icon(glyph, 15., ink))
+                    .children(count.filter(|count| *count > 0).map(|count| {
+                        div()
+                            .font_family(theme::MONO)
+                            .text_size(px(11.))
+                            .child(count.to_string())
+                    }))
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
                         this.panel_tab = tab;
                         cx.notify();
-                    }),
-                ),
+                    })),
             );
         }
         let header = div()
@@ -559,7 +565,13 @@ impl PlayerScreen {
             }
             PanelTab::Settings => {
                 list = list
-                    .child(div().pt_3().pb_1().px_2p5().child(section_label("SUBTITLES")))
+                    .child(
+                        div()
+                            .pt_3()
+                            .pb_1()
+                            .px_2p5()
+                            .child(section_label("SUBTITLES")),
+                    )
                     .child(self.subtitle_look(cx))
                     .child(div().pt_4().pb_1().px_2p5().child(section_label("SPEED")))
                     .child(self.speeds(cx));
@@ -1268,6 +1280,7 @@ fn pill_button(
     label: impl Into<gpui::SharedString>,
     lit: bool,
 ) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
         .flex()
@@ -1288,5 +1301,5 @@ fn pill_button(
                     .hover(|style| style.bg(theme::white(0.08)))
             }
         })
-        .child(label.into())
+        .when(!label.is_empty(), |pill| pill.child(label))
 }

@@ -45,6 +45,8 @@ pub enum Icon {
     Forward,
     /// An open circle with an arrow head (refresh from the addons).
     Refresh,
+    /// A screen with lines of text (subtitles).
+    Subtitles,
 }
 
 impl Icon {
@@ -67,6 +69,7 @@ impl Icon {
             Self::Rewind => "icons/rewind.svg",
             Self::Forward => "icons/forward.svg",
             Self::Refresh => "icons/refresh.svg",
+            Self::Subtitles => "icons/subtitles.svg",
         }
     }
 }

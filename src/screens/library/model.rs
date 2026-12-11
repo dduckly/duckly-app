@@ -35,6 +35,60 @@ impl Shelf {
     }
 }
 
+/// How the Library orders its titles. The engine gives them most recent first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LibrarySort {
+    /// As the engine gives them: most recently watched or added first.
+    #[default]
+    Recent,
+    /// The other way round.
+    Oldest,
+    /// By title, A to Z.
+    TitleAz,
+    /// By title, Z to A.
+    TitleZa,
+}
+
+impl LibrarySort {
+    /// Every order, as the menu lists them.
+    pub const ALL: [Self; 4] = [Self::Recent, Self::Oldest, Self::TitleAz, Self::TitleZa];
+
+    /// The name in the sort control; `watching` is the Continue watching tab, whose
+    /// titles are ordered by when they were watched rather than added.
+    pub fn label(self, watching: bool) -> &'static str {
+        match (self, watching) {
+            (Self::Recent, true) => "Recently watched",
+            (Self::Recent, false) => "Recently added",
+            (Self::Oldest, true) => "Watched longest ago",
+            (Self::Oldest, false) => "Added longest ago",
+            (Self::TitleAz, _) => "Title A–Z",
+            (Self::TitleZa, _) => "Title Z–A",
+        }
+    }
+
+    /// The order to draw `titles` in, given most recent first: indexes into them.
+    /// Titles compare without regard to case; equal ones keep their order.
+    pub fn order(self, titles: &[&str]) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..titles.len()).collect();
+        let key = |index: &usize| {
+            titles
+                .get(*index)
+                .map(|title| title.trim().to_lowercase())
+                .unwrap_or_default()
+        };
+        match self {
+            Self::Recent => {}
+            Self::Oldest => order.reverse(),
+            Self::TitleAz => order.sort_by_cached_key(key),
+            Self::TitleZa => {
+                order.sort_by_cached_key(key);
+                order.reverse();
+            }
+        }
+        order
+    }
+}
+
 /// The saved titles, most recently added first, as the engine orders them.
 pub fn saved(view: &LibraryView) -> Vec<SavedCard> {
     view.items
@@ -225,5 +279,16 @@ mod tests {
         assert_eq!(episode_label(Some("kitsu"), "kitsu"), None);
         assert_eq!(episode_label(Some("  "), "tt1:1:2"), None);
         assert_eq!(episode_label(None, "tt1:1:2"), None);
+    }
+
+    #[test]
+    fn titles_can_be_ordered_by_time_or_name() {
+        let titles = ["loki", "Andor", "The Bear"];
+        assert_eq!(LibrarySort::Recent.order(&titles), [0, 1, 2]);
+        assert_eq!(LibrarySort::Oldest.order(&titles), [2, 1, 0]);
+        assert_eq!(LibrarySort::TitleAz.order(&titles), [1, 0, 2]);
+        assert_eq!(LibrarySort::TitleZa.order(&titles), [2, 0, 1]);
+        assert_eq!(LibrarySort::Recent.label(true), "Recently watched");
+        assert_eq!(LibrarySort::Recent.label(false), "Recently added");
     }
 }

@@ -78,6 +78,19 @@ pub struct PlayerScreen {
     /// The last single click on the picture played or paused, so a double click (full
     /// screen) undoes that, as other players do.
     click_paused: bool,
+    /// The tracks panel's tab.
+    panel_tab: PanelTab,
+}
+
+/// The tabs of the tracks panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelTab {
+    /// Subtitle tracks.
+    Subtitles,
+    /// Audio tracks and the sound's timing.
+    Audio,
+    /// The subtitles' timing, size, height and look, and the speed.
+    Settings,
 }
 
 impl EventEmitter<Action> for PlayerScreen {}
@@ -94,6 +107,7 @@ impl PlayerScreen {
             drag: None,
             hide: None,
             click_paused: false,
+            panel_tab: PanelTab::Subtitles,
         };
         screen.poke(cx);
         screen
@@ -441,26 +455,37 @@ impl PlayerScreen {
     /// The glass panel on the right: subtitles ("Off" first), then the audio tracks.
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let subtitles = self.model.tracks(TrackKind::Subtitle);
+        let audio = self.model.tracks(TrackKind::Audio);
+        let mut tabs = div().flex().items_center().gap_1p5();
+        for (index, (tab, label, count)) in [
+            (PanelTab::Subtitles, "Subtitles", Some(subtitles.len())),
+            (PanelTab::Audio, "Audio", Some(audio.len())),
+            (PanelTab::Settings, "Settings", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let label = match count {
+                Some(count) if count > 0 => format!("{label} {count}"),
+                _ => label.to_owned(),
+            };
+            tabs = tabs.child(
+                pill_button(("player-tab", index), label, self.panel_tab == tab).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.panel_tab = tab;
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
         let header = div()
             .flex()
             .items_center()
             .gap_2p5()
-            .px(px(22.))
-            .pt(px(22.))
+            .px(px(18.))
+            .pt(px(18.))
             .pb(px(14.))
-            .child(
-                div()
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Subtitles"),
-            )
-            .child(
-                div()
-                    .font_family(theme::MONO)
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .child(subtitles.len().to_string()),
-            )
+            .child(tabs)
             .child(
                 div()
                     .id("player-tracks-done")
@@ -482,7 +507,8 @@ impl PlayerScreen {
                     ),
             );
         let mut list = div()
-            .id("player-tracks-list")
+            // One scroll position per tab.
+            .id(("player-tracks-list", self.panel_tab as usize))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -493,43 +519,52 @@ impl PlayerScreen {
             .pt_1()
             .pb_2p5()
             .border_t_1()
-            .border_color(theme::white(0.07))
-            .child(
-                row(
-                    ("subtitle-off", 0_usize),
-                    "Off".to_owned(),
-                    None,
-                    self.model.subtitles_off(),
-                )
-                .on_click(cx.listener(|this, _event, _window, cx| {
-                    this.send(Msg::Select(TrackKind::Subtitle, None), cx)
-                })),
-            );
-        for (index, track) in subtitles.into_iter().enumerate() {
-            list = list.child(self.track_row(("subtitle", index), track, cx));
+            .border_color(theme::white(0.07));
+        match self.panel_tab {
+            PanelTab::Subtitles => {
+                list = list.child(
+                    row(
+                        ("subtitle-off", 0_usize),
+                        "Off".to_owned(),
+                        None,
+                        self.model.subtitles_off(),
+                    )
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.send(Msg::Select(TrackKind::Subtitle, None), cx)
+                    })),
+                );
+                for (index, track) in subtitles.into_iter().enumerate() {
+                    list = list.child(self.track_row(("subtitle", index), track, cx));
+                }
+            }
+            PanelTab::Audio => {
+                if audio.is_empty() {
+                    list = list.child(quiet("No audio tracks yet."));
+                }
+                for (index, track) in audio.into_iter().enumerate() {
+                    list = list.child(self.track_row(("audio", index), track, cx));
+                }
+                list = list
+                    .child(div().pt_4().pb_1().px_2p5().child(section_label("SOUND")))
+                    .child(stepper(
+                        "audio-timing",
+                        "Timing",
+                        self.model.audio_delay_text(),
+                        "0.0 s",
+                        Msg::AudioDelayBy(-model::SUBTITLE_STEP),
+                        Msg::AudioDelayBy(model::SUBTITLE_STEP),
+                        Some(Msg::ResetAudioDelay),
+                        cx,
+                    ));
+            }
+            PanelTab::Settings => {
+                list = list
+                    .child(div().pt_3().pb_1().px_2p5().child(section_label("SUBTITLES")))
+                    .child(self.subtitle_look(cx))
+                    .child(div().pt_4().pb_1().px_2p5().child(section_label("SPEED")))
+                    .child(self.speeds(cx));
+            }
         }
-        list = list.child(self.subtitle_look(cx));
-        list = list.child(div().pt_4().pb_1().px_2p5().child(section_label("AUDIO")));
-        let audio = self.model.tracks(TrackKind::Audio);
-        if audio.is_empty() {
-            list = list.child(quiet("No audio tracks yet."));
-        }
-        for (index, track) in audio.into_iter().enumerate() {
-            list = list.child(self.track_row(("audio", index), track, cx));
-        }
-        list = list.child(stepper(
-            "audio-timing",
-            "Timing",
-            self.model.audio_delay_text(),
-            "0.0 s",
-            Msg::AudioDelayBy(-model::SUBTITLE_STEP),
-            Msg::AudioDelayBy(model::SUBTITLE_STEP),
-            Some(Msg::ResetAudioDelay),
-            cx,
-        ));
-        list = list
-            .child(div().pt_4().pb_1().px_2p5().child(section_label("SPEED")))
-            .child(self.speeds(cx));
         div()
             .id("player-tracks-panel")
             .absolute()

@@ -42,6 +42,9 @@ use crate::widgets::icon::{Icon, icon};
 use crate::widgets::motion;
 use crate::widgets::notice::notice;
 
+/// How long the next episode waits for every addon before the best stream so far plays.
+const AUTOPLAY_WAIT: Duration = Duration::from_secs(5);
+
 /// How long a toast stays.
 const TOAST_TIME: Duration = Duration::from_secs(6);
 
@@ -81,6 +84,8 @@ struct StreamsSlot {
 /// The built-in player while it is open. Dropping it stops the video (decision 012).
 struct PlayerSlot {
     session: VideoSession,
+    /// What plays, when it is known (for "Next episode").
+    video: Option<VideoRef>,
     screen: Entity<PlayerScreen>,
     _feed: Task<()>,
     /// The addons' subtitles for the video; dropping it cancels the engine query.
@@ -88,6 +93,14 @@ struct PlayerSlot {
     /// Follows the torrent being played (peers, speed) for the loading box.
     _torrent: Option<Task<()>>,
     _subscription: Subscription,
+}
+
+/// The next episode waiting for its streams.
+struct Autoplay {
+    video: VideoRef,
+    /// A few seconds have passed: the best stream found so far will do, even before
+    /// every addon has answered.
+    waited: bool,
 }
 
 /// The window's root view.
@@ -124,6 +137,8 @@ pub struct Root {
     search_feed: Option<Task<()>>,
     detail: Option<DetailSlot>,
     streams: Option<StreamsSlot>,
+    /// The next episode the player asked for: played as soon as its streams are in.
+    autoplay: Option<Autoplay>,
     /// Poster images shared by home, search and detail.
     posters: Entity<Posters>,
     /// The app's own settings (player, start screen, …), kept in the app data folder.
@@ -281,6 +296,7 @@ impl Root {
             toasts: ToastQueue::default(),
             detail: None,
             streams: None,
+            autoplay: None,
             _feeds: feeds,
             posters,
             _subscriptions: vec![
@@ -457,6 +473,7 @@ impl Root {
                 }
             }
             Action::Reload => self.reload(cx),
+            Action::PlayNext => self.play_next(cx),
             Action::Play {
                 stream,
                 video,
@@ -729,6 +746,7 @@ impl Root {
         // Leaving the player stops the video.
         if self.nav.current() != &Route::Player && self.player.take().is_some() {
             self.leave_player = true;
+            self.autoplay = None;
         }
         // The downloads list is polled only while it is on screen.
         if self.nav.current() == &Route::Downloads {
@@ -900,6 +918,70 @@ impl Root {
         }))
     }
 
+    /// The player asked for the next episode: its streams are asked for (in the panel,
+    /// which the series' page shows on return) and the best one plays once they are in.
+    fn play_next(&mut self, cx: &mut Context<Self>) {
+        let playing = self.player.as_ref().and_then(|slot| slot.video.clone());
+        let next = playing.and_then(|video| {
+            self.detail
+                .as_ref()
+                .and_then(|slot| slot.screen.read(cx).next_after(&video))
+        });
+        let Some(next) = next else {
+            self.back(cx);
+            return;
+        };
+        if let Some(slot) = &self.detail {
+            let video = next.video.clone();
+            slot.screen
+                .update(cx, |screen, cx| screen.select_episode(video, cx));
+        }
+        self.ensure_streams(next.video.clone(), next.title, cx);
+        self.autoplay = Some(Autoplay {
+            video: next.video,
+            waited: false,
+        });
+        // After a few seconds the best stream found so far will do.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTOPLAY_WAIT).await;
+            let _ = this.update(cx, |root, cx| {
+                if let Some(autoplay) = &mut root.autoplay {
+                    autoplay.waited = true;
+                }
+                root.try_autoplay(cx);
+            });
+        })
+        .detach();
+        self.try_autoplay(cx);
+    }
+
+    /// Plays the next episode's best stream when it is known, or gives up when no addon
+    /// has one.
+    fn try_autoplay(&mut self, cx: &mut Context<Self>) {
+        let Some(autoplay) = &self.autoplay else {
+            return;
+        };
+        let Some(slot) = self.streams.as_ref().filter(|slot| slot.video == autoplay.video) else {
+            self.autoplay = None;
+            return;
+        };
+        let (found, complete) = slot.screen.read(cx).autoplay_state();
+        if found && (complete || autoplay.waited) {
+            self.autoplay = None;
+            slot.screen.update(cx, |screen, cx| screen.play_best(cx));
+        } else if complete {
+            self.autoplay = None;
+            self.toast(
+                Toast::new(
+                    Severity::Warning,
+                    "No addon has a playable stream for the next episode.".to_owned(),
+                ),
+                cx,
+            );
+            self.back(cx);
+        }
+    }
+
     /// Opens the built-in player on a prepared stream, over the whole window. With the
     /// video known, the subtitle addons are asked too, and what they find is added to the
     /// playing video as it arrives.
@@ -927,6 +1009,13 @@ impl Root {
             &self.names,
             subtitle,
         )?;
+        let playing = video.clone();
+        // The episode after this one, when it was started from a series' page.
+        let next = video.as_ref().and_then(|video| {
+            self.detail
+                .as_ref()
+                .and_then(|slot| slot.screen.read(cx).next_after(video))
+        });
         let subtitles =
             video.map(|video| pump(bridge.subtitles(video), cx, apply_player_subtitles));
         let retired = self.retired_frames.clone();
@@ -942,6 +1031,18 @@ impl Root {
                 }
             }
         });
+        if let Some(next) = next {
+            let autoplay = self.app_settings.autoplay_next;
+            screen.update(cx, |screen, cx| {
+                screen.receive(
+                    PlayerMsg::Next {
+                        label: next.label,
+                        autoplay,
+                    },
+                    cx,
+                );
+            });
+        }
         // While a torrent is played, its peers and speed go to the loading box: the item
         // of the downloads list that a player is reading.
         let torrent = self.bridge.as_ref().map(|bridge| {
@@ -969,6 +1070,7 @@ impl Root {
         // A new video replaces one that may still be playing.
         self.player = Some(PlayerSlot {
             session,
+            video: playing,
             screen,
             _feed: news,
             _subtitles: subtitles,
@@ -1689,6 +1791,7 @@ fn apply_streams(root: &mut Root, view: &View, cx: &mut Context<Root>) {
         slot.screen
             .update(cx, |screen, cx| screen.apply(streams, cx));
     }
+    root.try_autoplay(cx);
 }
 
 fn apply_library(root: &mut Root, view: &View, cx: &mut Context<Root>) {

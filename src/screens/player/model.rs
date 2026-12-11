@@ -105,7 +105,30 @@ pub enum Msg {
     Idle,
     /// Back to where the video was started.
     Close,
+    /// The episode after this one, by name, and whether it starts by itself at the end.
+    Next {
+        /// `S1 E3 · Name`.
+        label: String,
+        /// Start it at the end without a click.
+        autoplay: bool,
+    },
+    /// The "Next episode" button.
+    PlayNext,
+    /// The card's close button: no next episode this time.
+    DismissNext,
 }
+
+/// The "Next episode" card near the end of an episode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextCard {
+    /// `S1 E3 · Name`.
+    pub label: String,
+    /// Seconds until it starts by itself; `None` without autoplay.
+    pub in_seconds: Option<u32>,
+}
+
+/// How long before the end the card shows.
+const NEXT_CARD_AT: f64 = 30.0;
 
 /// How the torrent behind a playback fetches, while the player waits for it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -163,6 +186,12 @@ pub struct PlayerModel {
     panel: bool,
     controls: bool,
     scrub: Option<f64>,
+    /// The next episode's label and autoplay, when there is one.
+    next: Option<(String, bool)>,
+    /// The card was closed.
+    next_dismissed: bool,
+    /// The next episode was asked for; its streams are being found.
+    next_pending: bool,
 }
 
 impl PlayerModel {
@@ -186,6 +215,9 @@ impl PlayerModel {
             panel: false,
             controls: true,
             scrub: None,
+            next: None,
+            next_dismissed: false,
+            next_pending: false,
         }
     }
 
@@ -226,8 +258,21 @@ impl PlayerModel {
             Msg::FirstFrame => self.started = true,
             Msg::Ended(Ending::Finished) => {
                 self.ending = Some(Ending::Finished);
+                if matches!(self.next, Some((_, true))) && !self.next_dismissed {
+                    self.next_pending = true;
+                    return Action::PlayNext;
+                }
                 return Action::Back;
             }
+            Msg::Next { label, autoplay } => self.next = Some((label, autoplay)),
+            Msg::PlayNext => {
+                if self.next.is_none() || self.next_pending {
+                    return Action::None;
+                }
+                self.next_pending = true;
+                return Action::PlayNext;
+            }
+            Msg::DismissNext => self.next_dismissed = true,
             Msg::Ended(ending) => {
                 self.ending = Some(ending);
                 self.controls = true;
@@ -326,6 +371,9 @@ impl PlayerModel {
     /// What the box in the middle says while the player waits, with how fast the video
     /// arrives, as IINA shows it: `Buffering… 42% · 2.4 MB/s`. `None` while it plays.
     pub fn waiting_text(&self) -> Option<String> {
+        if self.next_pending {
+            return Some("Starting the next episode…".to_owned());
+        }
         if self.ending.is_some() {
             return None;
         }
@@ -365,6 +413,24 @@ impl PlayerModel {
             text = format!("{text} · {speed}");
         }
         Some(text)
+    }
+
+    /// The "Next episode" card: in the last half minute of an episode that has a next
+    /// one, unless it was closed or the next one is already on its way.
+    pub fn next_card(&self) -> Option<NextCard> {
+        let (label, autoplay) = self.next.as_ref()?;
+        if self.next_dismissed || self.next_pending || self.ending.is_some() {
+            return None;
+        }
+        let left = self.duration? - self.position;
+        if !(0.0..=NEXT_CARD_AT).contains(&left) {
+            return None;
+        }
+        Some(NextCard {
+            label: label.clone(),
+            // `left` is at most half a minute here.
+            in_seconds: autoplay.then(|| left.ceil() as u32),
+        })
     }
 
     /// Show the controls.
@@ -856,5 +922,51 @@ mod tests {
         );
         model.update(Msg::FirstFrame);
         assert_eq!(model.waiting_text(), None, "playing: the box goes");
+    }
+
+    #[test]
+    fn the_next_episode_shows_near_the_end_and_starts_by_itself() {
+        let mut model = PlayerModel::new("Show".to_owned());
+        model.update(Msg::FirstFrame);
+        model.update(Msg::Duration(1000.0));
+        model.update(Msg::Next {
+            label: "S1 E2 · Two".to_owned(),
+            autoplay: true,
+        });
+        model.update(Msg::Position(900.0));
+        assert_eq!(model.next_card(), None, "too early");
+        model.update(Msg::Position(988.2));
+        assert_eq!(
+            model.next_card(),
+            Some(NextCard {
+                label: "S1 E2 · Two".to_owned(),
+                in_seconds: Some(12),
+            })
+        );
+        assert_eq!(model.update(Msg::Ended(Ending::Finished)), Action::PlayNext);
+        assert_eq!(model.next_card(), None);
+        assert_eq!(model.waiting_text().as_deref(), Some("Starting the next episode…"));
+    }
+
+    #[test]
+    fn a_closed_card_or_no_autoplay_ends_as_before() {
+        let mut model = PlayerModel::new("Show".to_owned());
+        model.update(Msg::Duration(100.0));
+        model.update(Msg::Position(95.0));
+        model.update(Msg::Next {
+            label: "S1 E2".to_owned(),
+            autoplay: false,
+        });
+        assert_eq!(model.next_card().and_then(|card| card.in_seconds), None);
+        assert_eq!(model.update(Msg::PlayNext), Action::PlayNext);
+        assert_eq!(model.update(Msg::PlayNext), Action::None, "asked once");
+
+        let mut closed = PlayerModel::new("Show".to_owned());
+        closed.update(Msg::Next {
+            label: "S1 E2".to_owned(),
+            autoplay: true,
+        });
+        closed.update(Msg::DismissNext);
+        assert_eq!(closed.update(Msg::Ended(Ending::Finished)), Action::Back);
     }
 }

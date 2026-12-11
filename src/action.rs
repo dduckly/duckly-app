@@ -53,6 +53,8 @@ pub enum Action {
     Download(DownloadAction),
     /// Something for the video playing in the built-in player.
     Video(VideoAction),
+    /// The player asks for the next episode (its button, or the end with autoplay on).
+    PlayNext,
     /// Open a web page in the browser (an addon's settings page, a trailer). The address
     /// may carry an addon's token: it is never logged or shown.
     OpenLink(Url),

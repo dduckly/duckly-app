@@ -18,7 +18,7 @@ use gpui::{
     point, prelude::*, px, relative, rgb, size,
 };
 
-use super::model::{self, Ending, KeyCommand, Msg, PlayerModel, Track, TrackKind};
+use super::model::{self, Ending, KeyCommand, Msg, NextCard, PlayerModel, Track, TrackKind};
 use crate::action::Action;
 use crate::theme;
 use crate::widgets::button::{Kind, button};
@@ -556,6 +556,65 @@ impl PlayerScreen {
     }
 
     /// Why the video cannot play, with Back.
+    /// "Next episode" in the last half minute: its name, a button that plays it (with
+    /// the seconds until it starts by itself) and a close button.
+    fn next_card(&self, card: NextCard, cx: &mut Context<Self>) -> Div {
+        let play_label = match card.in_seconds {
+            Some(seconds) => format!("Play now · {seconds} s"),
+            None => "Play now".to_owned(),
+        };
+        let wrapper = div().absolute().right(px(32.)).bottom(px(132.));
+        wrapper.child(
+            div()
+                .id("next-episode")
+                .w(px(320.))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded(px(16.))
+                .bg(theme::bg_alpha(0.86))
+                .border_1()
+                .border_color(theme::white(0.12))
+                .shadow_lg()
+                .occlude()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .font_family(theme::MONO)
+                                .text_size(px(11.))
+                                .text_color(theme::muted())
+                                .child("NEXT EPISODE"),
+                        )
+                        .child(
+                            div()
+                                .id("next-close")
+                                .cursor_pointer()
+                                .child(icon(Icon::Close, 14., theme::muted()))
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    this.send(Msg::DismissNext, cx)
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_clamp(2)
+                        .child(card.label),
+                )
+                .child(
+                    button("next-play", play_label, Kind::Primary).on_click(cx.listener(
+                        |this, _event, _window, cx| this.send(Msg::PlayNext, cx),
+                    )),
+                ),
+        )
+    }
+
     fn failure(&self, reason: &str, cx: &mut Context<Self>) -> Div {
         div()
             .absolute()
@@ -758,6 +817,10 @@ impl Render for PlayerScreen {
             .panel_open()
             .then(|| motion::fade_in("tracks-panel", self.panel(cx), motion::QUICK));
         let failure = failed.map(|reason| self.failure(&reason, cx));
+        let next = self
+            .model
+            .next_card()
+            .map(|card| motion::fade_in("next-card", self.next_card(card, cx), motion::SMOOTH));
         div()
             .id("player")
             .relative()
@@ -783,6 +846,7 @@ impl Render for PlayerScreen {
             .children(top)
             .children(bottom)
             .children(panel)
+            .children(next)
             .children(failure)
     }
 }

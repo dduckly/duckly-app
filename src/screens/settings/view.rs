@@ -376,8 +376,8 @@ impl SettingsScreen {
                     .children(self.language_list(Picker::Audio, cx)),
                     row(
                         "Autoplay next episode",
-                        Some("Not in the app yet"),
-                        off(switch(false)),
+                        Some("Duckly's player starts the next episode at the end"),
+                        self.autoplay(cx),
                     ),
                     row(
                         "Hardware-accelerated decoding",
@@ -422,6 +422,17 @@ impl SettingsScreen {
         };
         let value = code.map_or_else(|| "None".to_owned(), language_name);
         self.language_select(picker, value, cx).into_any_element()
+    }
+
+    /// The autoplay switch.
+    fn autoplay(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let on = self.settings.autoplay_next;
+        switch(on)
+            .id("autoplay-next")
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.change(|settings| settings.autoplay_next = !on, cx)
+            }))
     }
 
     fn streaming(&self, cx: &mut Context<Self>) -> Div {

@@ -102,6 +102,17 @@ impl StreamsScreen {
         self.send(Msg::Played(result), cx);
     }
 
+    /// For the player's autoplay: whether a playable stream was found, and whether
+    /// every addon has answered.
+    pub fn autoplay_state(&self) -> (bool, bool) {
+        (!self.model.items().is_empty(), self.model.complete())
+    }
+
+    /// Plays the engine's best stream, as a click on it would.
+    pub fn play_best(&mut self, cx: &mut Context<Self>) {
+        self.send(Msg::Play(0), cx);
+    }
+
     fn send(&mut self, msg: Msg, cx: &mut Context<Self>) {
         let action = self.model.update(msg);
         if action != Action::None {

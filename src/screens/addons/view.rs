@@ -24,8 +24,11 @@ use super::model::{
 use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
-use crate::widgets::button::{Kind, button, chip, loading_button, pill, tag};
-use crate::widgets::layout::heading;
+use crate::widgets::button::{
+    Kind, button, chip, count_pill, danger_button, loading_button, pill, switch, tag,
+};
+use crate::widgets::icon::Icon;
+use crate::widgets::layout::heading_count;
 use crate::widgets::notice::notice;
 use crate::widgets::poster;
 use crate::widgets::skeleton;
@@ -47,7 +50,11 @@ impl AddonsScreen {
     /// An empty screen with an empty install field, drawing logos from `posters`.
     pub fn new(posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
         let posters_changed = cx.observe(&posters, |_this, _posters, cx| cx.notify());
-        let input = cx.new(|cx| TextInput::new("Paste addon manifest URL…", cx).mono());
+        let input = cx.new(|cx| {
+            TextInput::new("Paste addon manifest URL…", cx)
+                .mono()
+                .bare()
+        });
         let input_events = cx.subscribe(&input, |this: &mut Self, _input, event, cx| {
             let msg = match event {
                 InputEvent::Changed(text) => Msg::UrlChanged(text.clone()),
@@ -105,13 +112,13 @@ impl AddonsScreen {
 }
 
 impl Render for AddonsScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.model.opened() {
             Some((index, row)) => {
                 let row = row.clone();
                 self.detail_page(index, &row, cx)
             }
-            None => self.grid_page(cx),
+            None => self.grid_page(window, cx),
         };
         let dialog = match self.model.install() {
             Install::Preview(preview) => Some(preview_dialog(preview, false, cx)),
@@ -154,7 +161,7 @@ impl AddonsScreen {
     }
 
     /// Design screen 03.
-    fn grid_page(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn grid_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut page = div()
             .id("addons")
             .flex_1()
@@ -172,8 +179,8 @@ impl AddonsScreen {
         } else if self.model.is_empty() {
             page = page.child(first_run());
         }
-        for warning in self.model.overlap() {
-            page = page.child(notice(warning.clone(), theme::warn()));
+        if !self.model.overlap().is_empty() {
+            page = page.child(overlap_card(self.model.overlap()));
         }
         let shown = self.model.shown();
         if self.model.is_loaded() && !self.model.is_empty() && shown.is_empty() {
@@ -189,7 +196,10 @@ impl AddonsScreen {
             .collect();
         self.want_logos(logos, cx);
         // Cards in a row share its height (the grid stretches them), as in the design.
-        let mut grid = div().grid().grid_cols(3).gap_4();
+        let columns = (f32::from(window.viewport_size().width) / 400.0)
+            .floor()
+            .clamp(1.0, 4.0) as u16;
+        let mut grid = div().grid().grid_cols(columns).gap_4();
         for (index, row, logo) in cards {
             grid = grid.child(addon_card(index, &row, logo, cx));
         }
@@ -234,33 +244,61 @@ impl AddonsScreen {
             )
     }
 
-    /// "Addons" with its count, the filter pills, and the manifest field with Install.
+    /// "Addons" with its count, the filter pills, and the install bar.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let submit = if self.model.busy() {
             loading_button("install", "Fetching…")
         } else {
-            outline_pill("install", "Install").on_click(Self::on(Msg::Submit, cx))
+            button("install", "Install", Kind::Primary).on_click(Self::on(Msg::Submit, cx))
         };
-        let count = self.model.rows().len();
+        let local = self.model.local();
+        // One bar: the address, whether the addon runs on this network, and Install.
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .w(px(560.))
+            .max_w_full()
+            .h(px(48.))
+            .pl_4()
+            .pr_1p5()
+            .rounded(px(24.))
+            .bg(theme::field())
+            .border_1()
+            .border_color(theme::border_field())
+            .child(div().flex_1().min_w_0().child(self.input.clone()))
+            .child(
+                div()
+                    .id("local")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(if local { theme::text() } else { theme::muted() })
+                    .child(switch(local))
+                    .child("Local")
+                    .on_click(Self::on(Msg::ToggleLocal, cx)),
+            )
+            .child(submit);
+        // Always there, so the header does not move when Local is switched; the text
+        // shows only while it is on.
+        let hint = div()
+            .h(px(16.))
+            .text_size(px(12.))
+            .text_color(theme::muted())
+            .when(local, |hint| {
+                hint.child(
+                    "Local: the addon runs on this computer or your network (http and private \
+                     addresses are allowed).",
+                )
+            });
         div()
             .flex()
             .flex_col()
             .gap_5()
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_3()
-                    .child(heading("Addons"))
-                    .child(
-                        div()
-                            .pb(px(7.))
-                            .font_family(theme::MONO)
-                            .text_size(px(13.))
-                            .text_color(theme::muted())
-                            .child(count.to_string()),
-                    ),
-            )
+            .child(heading_count("Addons", Some(self.model.rows().len())))
             .child(
                 div()
                     .flex()
@@ -272,22 +310,12 @@ impl AddonsScreen {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .child(div().flex().w(px(360.)).child(self.input.clone()))
-                            .child(submit),
+                            .flex_col()
+                            .items_end()
+                            .gap_2()
+                            .child(bar)
+                            .child(hint),
                     ),
-            )
-            .child(
-                div().flex().justify_end().child(
-                    check_row(
-                        "local",
-                        self.model.local(),
-                        "Runs on this computer or my local network (allows http and private \
-                         addresses)",
-                    )
-                    .on_click(Self::on(Msg::ToggleLocal, cx)),
-                ),
             )
     }
 
@@ -301,7 +329,7 @@ impl AddonsScreen {
                 continue;
             }
             pills = pills.child(
-                filter_pill(
+                count_pill(
                     ("addons-filter", index),
                     filter.label(),
                     count,
@@ -314,92 +342,43 @@ impl AddonsScreen {
     }
 }
 
-/// A 30 px filter pill with a count after the label.
-fn filter_pill(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    count: usize,
-    selected: bool,
-) -> Stateful<Div> {
-    let base = div()
-        .id(id)
+/// Addons that answer the same requests, in one quiet card: a line for each overlap.
+fn overlap_card(warnings: &[String]) -> Div {
+    let title = if warnings.len() == 1 {
+        "Two addons overlap".to_owned()
+    } else {
+        format!("{} overlaps between addons", warnings.len())
+    };
+    div()
         .flex()
-        .flex_none()
-        .items_center()
-        .gap_2()
-        .h(px(30.))
-        .px(px(14.))
-        .rounded(px(15.))
-        .text_size(px(13.))
-        .cursor_pointer()
-        .child(label)
+        .gap_3()
+        .px_4()
+        .py_3p5()
+        .rounded(px(14.))
+        .bg(theme::surface())
+        .border_1()
+        .border_color(theme::border_card())
+        .child(div().w(px(4.)).flex_none().rounded_full().bg(theme::warn()))
         .child(
             div()
-                .font_family(theme::MONO)
-                .text_size(px(11.))
-                .opacity(0.6)
-                .child(count.to_string()),
-        );
-    if selected {
-        base.bg(theme::text())
-            .text_color(theme::bg())
-            .font_weight(FontWeight::MEDIUM)
-    } else {
-        base.border_1()
-            .border_color(theme::border_pill())
-            .text_color(theme::secondary())
-            .hover(|style| style.border_color(theme::muted()).text_color(theme::text()))
-    }
-}
-
-/// An outlined pill button ("Install", "Configure", "On").
-fn outline_pill(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .h(px(36.))
-        .px(px(18.))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::border_button())
-        .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme::surface_hi()).border_color(theme::muted()))
-        .child(label.into())
-}
-
-/// The On/Off button of a card: outlined "On" while it works, accent "Off" when it
-/// is switched off, so a switched-off addon stands out.
-fn power_pill(id: impl Into<ElementId>, enabled: bool, height: f32) -> Stateful<Div> {
-    let base = div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap_1p5()
-        .h(px(height))
-        .px(px(14.))
-        .rounded_full()
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer();
-    if enabled {
-        base.border_1()
-            .border_color(theme::border_button())
-            .hover(|style| style.bg(theme::surface_hi()))
-            .child(div().size(px(6.)).rounded_full().bg(theme::ok()))
-            .child("On")
-    } else {
-        base.bg(theme::surface_hi())
-            .text_color(theme::muted())
-            .hover(|style| style.text_color(theme::text()))
-            .child("Off")
-    }
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .children(warnings.iter().map(|warning| {
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(theme::secondary())
+                        .child(warning.clone())
+                })),
+        )
 }
 
 fn first_run() -> impl IntoElement {
@@ -520,14 +499,13 @@ fn addon_card(
         );
     let description = div()
         .h(px(63.))
-        .overflow_hidden()
         .text_size(px(14.))
         .line_height(px(21.))
-        .text_color(theme::secondary())
-        .child(
-            row.short_description()
-                .unwrap_or_else(|| "No description.".to_owned()),
-        );
+        .line_clamp(3)
+        .map(|text| match row.short_description() {
+            Some(description) => text.text_color(theme::secondary()).child(description),
+            None => text.text_color(theme::muted()).child("No description."),
+        });
     let provides = row.provides().join(" · ");
     let footer = div()
         .flex()
@@ -557,12 +535,13 @@ fn addon_card(
                 .child(text)
         }))
         .child(
-            power_pill(("toggle", index), row.enabled, 32.).on_click(cx.listener(
-                move |this, _event, _window, cx| {
+            switch(row.enabled)
+                .id(("toggle", index))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _event, _window, cx| {
                     cx.stop_propagation();
                     this.send(Msg::ToggleEnabled(index), cx);
-                },
-            )),
+                })),
         );
     div()
         .id(("addon-card", index))
@@ -576,7 +555,12 @@ fn addon_card(
         .border_1()
         .border_color(theme::border_card())
         .cursor_pointer()
-        .hover(|style| style.border_color(theme::border_button()))
+        .hover(|style| {
+            style
+                .bg(theme::surface_hi())
+                .border_color(theme::border_button())
+        })
+        .active(|style| style.opacity(0.9))
         .on_click(AddonsScreen::on(Msg::Open(index), cx))
         .child(top.when(!row.enabled, |top| top.opacity(0.6)))
         .child(description.when(!row.enabled, |text| text.opacity(0.6)))
@@ -595,16 +579,15 @@ fn detail_hero(
     let configure = match &row.configure {
         Configure::None => None,
         Configure::Optional(_) => Some(
-            outline_pill(("configure", index), "Configure")
+            button(("configure", index), "Configure", Kind::Ghost)
                 .h(px(44.))
+                .px_5()
                 .on_click(AddonsScreen::on(Msg::Configure(index), cx)),
         ),
         Configure::Required(_) => Some(
-            outline_pill(("configure", index), "Configure first")
+            button(("configure", index), "Configure first", Kind::Primary)
                 .h(px(44.))
-                .bg(theme::accent())
-                .text_color(theme::ink())
-                .border_color(theme::accent())
+                .px_5()
                 .on_click(AddonsScreen::on(Msg::Configure(index), cx)),
         ),
     };
@@ -615,14 +598,27 @@ fn detail_hero(
             .gap_3()
             .children(configure)
             .child(
-                power_pill(("toggle", index), row.enabled, 44.)
-                    .px(px(20.))
-                    .on_click(AddonsScreen::on(Msg::ToggleEnabled(index), cx)),
+                button(
+                    ("toggle", index),
+                    if row.enabled {
+                        "Switch off"
+                    } else {
+                        "Switch on"
+                    },
+                    if row.enabled {
+                        Kind::Ghost
+                    } else {
+                        Kind::Primary
+                    },
+                )
+                .h(px(44.))
+                .px_5()
+                .on_click(AddonsScreen::on(Msg::ToggleEnabled(index), cx)),
             )
             .child(
-                outline_pill(("remove", index), "Remove")
+                danger_button(("remove", index), Icon::Trash, "Remove")
                     .h(px(44.))
-                    .text_color(theme::danger())
+                    .px_5()
                     .on_click(AddonsScreen::on(Msg::AskRemove(index), cx)),
             )
     };
@@ -870,13 +866,15 @@ fn check_row(id: impl Into<ElementId>, checked: bool, label: &'static str) -> St
     div()
         .id(id)
         .flex()
-        .items_center()
+        .items_start()
         .gap_2()
+        .min_w_0()
         .cursor_pointer()
         .text_size(px(13.))
         .text_color(theme::muted())
         .child(
             div()
+                .mt(px(2.))
                 .size(px(16.))
                 .flex_none()
                 .flex()
@@ -894,7 +892,8 @@ fn check_row(id: impl Into<ElementId>, checked: bool, label: &'static str) -> St
                         .child(div().size(px(6.)).rounded_full().bg(theme::ink()))
                 }),
         )
-        .child(label)
+        // `min_w_0`, or a long label keeps its one-line width and runs out of the box.
+        .child(div().flex_1().min_w_0().line_height(px(19.)).child(label))
 }
 
 fn chips(label: &str, values: &[String]) -> Option<Div> {

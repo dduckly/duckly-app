@@ -70,6 +70,19 @@ pub fn icon_button(
         .child(label.into())
 }
 
+/// An outlined button for something that deletes, icon and label in red. The caller
+/// adds `.on_click(..)`.
+pub fn danger_button(
+    id: impl Into<ElementId>,
+    glyph: Icon,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    shell(id, Kind::Ghost)
+        .text_color(theme::danger())
+        .child(icon(glyph, 16., theme::danger()))
+        .child(label.into())
+}
+
 /// A pill button with a label. The caller adds `.on_click(..)`.
 pub fn button(
     id: impl Into<ElementId>,
@@ -192,4 +205,26 @@ pub fn count_pill(
             .text_color(theme::text_soft())
             .hover(|style| style.bg(theme::white(0.06)))
     }
+}
+
+/// The design's 44 × 26 switch, lit when on. The caller adds an id and `.on_click(..)`.
+pub fn switch(on: bool) -> Div {
+    let knob = div().absolute().top(px(3.)).size(px(20.)).rounded_full();
+    let knob = if on {
+        knob.right(px(3.)).bg(theme::text())
+    } else {
+        knob.left(px(3.)).bg(theme::secondary())
+    };
+    div()
+        .relative()
+        .flex_none()
+        .w(px(44.))
+        .h(px(26.))
+        .rounded(px(13.))
+        .bg(if on {
+            theme::accent()
+        } else {
+            theme::white(0.14)
+        })
+        .child(knob)
 }

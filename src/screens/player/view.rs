@@ -228,8 +228,9 @@ impl PlayerScreen {
             .gap_3p5()
             .occlude()
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            // Dragging moves the window, but not one that fills the screen.
-            .when(!fullscreen, |bar| {
+            // Dragging moves the window, but not one that fills the screen, and only on
+            // macOS: on Windows a drag area takes the clicks of the buttons on it.
+            .when(!fullscreen && cfg!(target_os = "macos"), |bar| {
                 bar.window_control_area(WindowControlArea::Drag)
             })
             .child(

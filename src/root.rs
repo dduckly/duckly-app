@@ -1613,7 +1613,12 @@ impl Root {
             .pr_12()
             .border_b_1()
             .border_color(theme::border())
-            .window_control_area(WindowControlArea::Drag)
+            // Dragging the bar moves the window on macOS, whose title bar it replaces.
+            // Windows keeps its own title bar, and there a drag area here turns every
+            // click on the bar's buttons into a window drag.
+            .when(cfg!(target_os = "macos"), |bar| {
+                bar.window_control_area(WindowControlArea::Drag)
+            })
             .child(logo())
             .child(nav)
             .child(

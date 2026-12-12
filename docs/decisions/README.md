@@ -19,5 +19,6 @@ Engine decisions live in `engine/docs/decisions/`.
 - [014: The app icon (macOS bundle, Windows resource)](014-app-icon.md)
 - [015: Motion in the UI](015-motion.md)
 - [016: A Discover screen](016-discover.md)
+- [017: A Windows installer](017-windows-installer.md)
 
 Review of the app against the spec: [`../review.md`](../review.md).

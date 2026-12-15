@@ -13,6 +13,7 @@
 //!
 //! This is the only crate of the app that uses `unsafe`; every block says why it holds.
 
+mod awake;
 mod ffi;
 mod fit;
 #[cfg(any(target_os = "macos", windows))]
@@ -25,6 +26,7 @@ mod tracks;
 use std::fmt;
 use std::sync::Arc;
 
+pub use crate::awake::KeepAwake;
 pub use crate::fit::frame_size;
 pub use crate::options::{Options, Subtitle};
 pub use crate::player::Player;

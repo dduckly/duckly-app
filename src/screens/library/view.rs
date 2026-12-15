@@ -5,8 +5,8 @@
 use duckly::model::Url;
 use duckly::protocol::Command;
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 
 use super::model::{ContinueCard, LibrarySort, SavedCard, Shelf};
@@ -178,19 +178,27 @@ impl LibraryScreen {
                         },
                     )),
                 );
-            grid = grid.child(div().relative().group(group).child(
-                poster::frame(
-                    ("library-continue", index),
-                    &card.title,
-                    card.episode.as_deref(),
-                    card.left.as_deref(),
-                    image,
-                    card.fraction(),
-                )
-                .on_click(cx.listener(move |_this, _event, _window, cx| {
-                    cx.emit(Action::Navigate(Route::Detail(media.clone())))
-                })),
-            ).child(done));
+            grid = grid.child(
+                div()
+                    .relative()
+                    .group(group)
+                    .child(
+                        poster::frame(
+                            ("library-continue", index),
+                            &card.title,
+                            card.episode.as_deref(),
+                            card.left.as_deref(),
+                            image,
+                            card.fraction(),
+                        )
+                        .on_click(cx.listener(
+                            move |_this, _event, _window, cx| {
+                                cx.emit(Action::Navigate(Route::Detail(media.clone())))
+                            },
+                        )),
+                    )
+                    .child(done),
+            );
         }
         grid
     }

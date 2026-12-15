@@ -283,19 +283,27 @@ impl HomeScreen {
                         },
                     )),
                 );
-            grid = grid.child(div().relative().group(group).child(
-                poster::frame(
-                    ("continue", index),
-                    &card.title,
-                    card.episode.as_deref(),
-                    card.left.as_deref(),
-                    image,
-                    card.fraction(),
-                )
-                .on_click(cx.listener(move |_this, _event, _window, cx| {
-                    cx.emit(Action::Navigate(Route::Detail(media.clone())))
-                })),
-            ).child(done));
+            grid = grid.child(
+                div()
+                    .relative()
+                    .group(group)
+                    .child(
+                        poster::frame(
+                            ("continue", index),
+                            &card.title,
+                            card.episode.as_deref(),
+                            card.left.as_deref(),
+                            image,
+                            card.fraction(),
+                        )
+                        .on_click(cx.listener(
+                            move |_this, _event, _window, cx| {
+                                cx.emit(Action::Navigate(Route::Detail(media.clone())))
+                            },
+                        )),
+                    )
+                    .child(done),
+            );
         }
         let header = div()
             .flex()

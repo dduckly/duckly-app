@@ -43,8 +43,7 @@ mod platform {
 
     type CreateString = unsafe extern "C" fn(*const c_void, *const c_char, u32) -> *const c_void;
     type Release = unsafe extern "C" fn(*const c_void);
-    type CreateAssertion =
-        unsafe extern "C" fn(*const c_void, u32, *const c_void, *mut u32) -> i32;
+    type CreateAssertion = unsafe extern "C" fn(*const c_void, u32, *const c_void, *mut u32) -> i32;
     type ReleaseAssertion = unsafe extern "C" fn(u32) -> i32;
 
     struct Api {
@@ -188,7 +187,9 @@ mod platform {
                 return None;
             }
             // SAFETY: a request just made.
-            let set = unsafe { PowerSetRequest(handle, DISPLAY) != 0 && PowerSetRequest(handle, SYSTEM) != 0 };
+            let set = unsafe {
+                PowerSetRequest(handle, DISPLAY) != 0 && PowerSetRequest(handle, SYSTEM) != 0
+            };
             let request = Self {
                 handle,
                 _reason: text,

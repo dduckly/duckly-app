@@ -302,7 +302,11 @@ impl DetailModel {
         let Some(up_next) = self.up_next().map(|e| e.video.clone()) else {
             return;
         };
-        if let Some(at) = self.season_episodes().iter().position(|e| e.video == up_next) {
+        if let Some(at) = self
+            .season_episodes()
+            .iter()
+            .position(|e| e.video == up_next)
+        {
             while EPISODES_STEP.saturating_add(self.extra_episodes) <= at {
                 self.extra_episodes = self.extra_episodes.saturating_add(EPISODES_STEP);
             }
@@ -550,12 +554,14 @@ mod tests {
             media: MediaRef::new(ContentType::series(), "s"),
             videos: entries
                 .iter()
-                .map(|(id, watched, position_ms, duration_ms)| duckly::protocol::VideoProgress {
-                    video: VideoRef::new(ContentType::series(), *id),
-                    watched: *watched,
-                    position_ms: *position_ms,
-                    duration_ms: *duration_ms,
-                })
+                .map(
+                    |(id, watched, position_ms, duration_ms)| duckly::protocol::VideoProgress {
+                        video: VideoRef::new(ContentType::series(), *id),
+                        watched: *watched,
+                        position_ms: *position_ms,
+                        duration_ms: *duration_ms,
+                    },
+                )
                 .collect(),
         }
     }

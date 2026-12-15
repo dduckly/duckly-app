@@ -114,7 +114,11 @@ impl DetailScreen {
     }
 
     /// What of the title was watched, from the engine.
-    pub fn apply_progress(&mut self, view: &duckly::protocol::ProgressView, cx: &mut Context<Self>) {
+    pub fn apply_progress(
+        &mut self,
+        view: &duckly::protocol::ProgressView,
+        cx: &mut Context<Self>,
+    ) {
         if self.model.apply_progress(view) {
             cx.notify();
         }
@@ -321,11 +325,9 @@ fn hero(
         } else {
             button("movie-watched", "Mark as watched", Kind::Ghost)
         };
-        control
-            .h(px(44.))
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.send(Msg::ToggleMovieWatched, cx)
-            }))
+        control.h(px(44.)).on_click(
+            cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleMovieWatched, cx)),
+        )
     });
     let library = match in_library {
         None => button("library", "+ Add to library", Kind::Disabled),
@@ -464,18 +466,19 @@ fn episodes(
     }
     let selected = model.selected_season();
     let season_watched = model.season_watched();
-    let mark_season = button(
-        "mark-season",
-        if season_watched {
-            "Mark season as unwatched"
-        } else {
-            "Mark season as watched"
-        },
-        Kind::Ghost,
-    )
-    .on_click(cx.listener(move |this, _event, _window, cx| {
-        this.send(Msg::MarkSeason(!season_watched), cx)
-    }));
+    let mark_season =
+        button(
+            "mark-season",
+            if season_watched {
+                "Mark season as unwatched"
+            } else {
+                "Mark season as watched"
+            },
+            Kind::Ghost,
+        )
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            this.send(Msg::MarkSeason(!season_watched), cx)
+        }));
     let up_next = model.up_next().map(|episode| episode.video.clone());
     let mut pills = div().flex().flex_wrap().gap_2();
     for (index, season) in seasons.iter().copied().enumerate() {
@@ -503,18 +506,18 @@ fn episodes(
         let still = stills.get(index).cloned().flatten();
         let watch = model.watch(&episode.video);
         let next = up_next.as_ref() == Some(&episode.video);
-        let check = watched_check(index, watch).on_click(cx.listener(
-            move |this, _event, _window, cx| {
+        let check =
+            watched_check(index, watch).on_click(cx.listener(move |this, _event, _window, cx| {
                 // Only the mark; the row's click would open the streams.
                 cx.stop_propagation();
                 this.send(Msg::ToggleWatched(index), cx)
-            },
-        ));
-        let row = episode_row(index, episode, chosen, watch, next, still)
-            .child(check)
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.send(Msg::OpenEpisode(index), cx)
             }));
+        let row =
+            episode_row(index, episode, chosen, watch, next, still)
+                .child(check)
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::OpenEpisode(index), cx)
+                }));
         let step = index % EPISODES_STEP;
         list = list.child(motion::rise_in_nth(("episode-in", index), row, step));
     }
@@ -590,7 +593,9 @@ fn episode_row(
     let picture = div()
         .relative()
         .flex_none()
-        .child(poster::still(160., 90., &number, still).when(watch.is_watched(), |s| s.opacity(0.45)))
+        .child(
+            poster::still(160., 90., &number, still).when(watch.is_watched(), |s| s.opacity(0.45)),
+        )
         .when_some(started(watch), |frame, percent| {
             frame.child(
                 div()
@@ -648,9 +653,7 @@ fn episode_row(
                                 .min_w_0()
                                 .text_size(px(14.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .when(watch.is_watched(), |title| {
-                                    title.text_color(theme::muted())
-                                })
+                                .when(watch.is_watched(), |title| title.text_color(theme::muted()))
                                 .child(episode.title.clone()),
                         )
                         .when(up_next, |line| {
@@ -707,7 +710,11 @@ fn watched_check(index: usize, watch: Watch) -> Stateful<Div> {
         })
         .when(!watched, |mark| {
             mark.border_color(theme::border_button())
-                .hover(|style| style.border_color(theme::accent_line()).bg(theme::surface_hi()))
+                .hover(|style| {
+                    style
+                        .border_color(theme::accent_line())
+                        .bg(theme::surface_hi())
+                })
                 .child(icon(Icon::Check, 15., theme::faint()))
         })
 }

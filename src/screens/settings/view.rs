@@ -446,10 +446,11 @@ impl SettingsScreen {
             .enumerate()
         {
             cache = cache.child(
-                segment(("cache", index), label, self.settings.cache_gb == gb)
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                segment(("cache", index), label, self.settings.cache_gb == gb).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
                         this.change(|settings| settings.cache_gb = gb, cx)
-                    })),
+                    }),
+                ),
             );
         }
         page().child(group(

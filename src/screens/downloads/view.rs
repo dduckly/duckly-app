@@ -260,12 +260,10 @@ impl Render for DownloadsScreen {
             let image = self.poster(row, cx);
             list = list.child(download_row(index, row, image, cx));
         }
-        page.child(list).child(
-            div()
-                .text_size(px(13.))
-                .text_color(theme::muted())
-                .child("Downloads go a few minutes after you finish watching them, unless you keep them."),
-        )
+        page.child(list)
+            .child(div().text_size(px(13.)).text_color(theme::muted()).child(
+                "Downloads go a few minutes after you finish watching them, unless you keep them.",
+            ))
     }
 }
 

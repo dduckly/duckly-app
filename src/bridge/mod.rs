@@ -307,9 +307,7 @@ impl Bridge {
     /// The app's own settings file, next to the engine's `data.db` (preferences decision,
     /// engine decision 045). `None` when data stays in memory.
     fn settings_file(&self) -> Option<PathBuf> {
-        self.data_dir
-            .as_ref()
-            .map(|dir| dir.join(SETTINGS_FILE))
+        self.data_dir.as_ref().map(|dir| dir.join(SETTINGS_FILE))
     }
 
     /// The app's settings; the defaults when there is no file or it cannot be read.

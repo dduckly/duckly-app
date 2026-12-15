@@ -194,6 +194,11 @@ impl Bridge {
         self.watch(move |handle| handle.shelf(provider, content_type, &catalog_id, extras))
     }
 
+    /// What of a title was watched or started, live (engine decision 054).
+    pub fn progress(&self, media: MediaRef) -> ViewFeed {
+        self.watch(move |handle| handle.progress(media))
+    }
+
     /// Details of one title, live.
     pub fn meta(&self, media: MediaRef) -> ViewFeed {
         self.watch(move |handle| handle.meta(media))

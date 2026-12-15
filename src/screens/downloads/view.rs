@@ -264,7 +264,7 @@ impl Render for DownloadsScreen {
             div()
                 .text_size(px(13.))
                 .text_color(theme::muted())
-                .child("Downloads are removed after you finish watching, unless you keep them."),
+                .child("Watched downloads stop after a few minutes; the oldest are removed once they pass 10 GB. Keep one to have it for good."),
         )
     }
 }

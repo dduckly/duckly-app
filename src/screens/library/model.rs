@@ -1,7 +1,7 @@
 //! The Library, ready to draw: continue watching (engine decision 043) and the saved
 //! titles (engine decision 047). Pure: it reads the engine's views.
 
-use duckly::model::{MediaRef, Url};
+use duckly::model::{MediaRef, Url, VideoRef};
 use duckly::protocol::{ContinueView, LibraryView};
 
 /// A saved title.
@@ -106,6 +106,8 @@ pub fn saved(view: &LibraryView) -> Vec<SavedCard> {
 pub struct ContinueCard {
     /// What it opens.
     pub media: MediaRef,
+    /// The video started, for "Mark as watched".
+    pub video: VideoRef,
     /// Display title.
     pub title: String,
     /// The episode, under the title: `Pilot`.
@@ -136,6 +138,7 @@ pub fn cards(view: &ContinueView) -> Vec<ContinueCard> {
             let episode = episode_label(item.video_title.as_deref(), &item.video.id);
             ContinueCard {
                 media: item.media.clone(),
+                video: item.video.clone(),
                 title: item.title.clone(),
                 episode,
                 left,

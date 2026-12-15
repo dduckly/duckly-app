@@ -10,8 +10,9 @@ use std::sync::Arc;
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, MouseButton, MouseDownEvent, Pixels, Point, anchored, deferred, EventEmitter, FontWeight, IntoElement, Render, RenderImage, ScrollHandle,
-    Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, RenderImage, ScrollHandle, Stateful, Subscription, Window, anchored,
+    deferred, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use super::model::{DetailModel, Details, EPISODES_STEP, Episode, Msg, State, Watch};
@@ -510,22 +511,23 @@ fn episodes(
         let still = stills.get(index).cloned().flatten();
         let watch = model.watch(&episode.video);
         let next = up_next.as_ref() == Some(&episode.video);
-        let row = episode_row(index, episode, chosen, watch, next, still)
-            .children(watch.is_watched().then(watched_mark))
-            .on_click(cx.listener(move |this, _event, _window, cx| {
-                this.send(Msg::OpenEpisode(index), cx)
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
-                    let position = event.position;
-                    // After the open menu's "pressed outside" has closed it.
-                    cx.defer_in(window, move |this, _window, cx| {
-                        this.episode_menu = Some((index, position));
-                        cx.notify();
-                    });
-                }),
-            );
+        let row =
+            episode_row(index, episode, chosen, watch, next, still)
+                .children(watch.is_watched().then(watched_mark))
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::OpenEpisode(index), cx)
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
+                        let position = event.position;
+                        // After the open menu's "pressed outside" has closed it.
+                        cx.defer_in(window, move |this, _window, cx| {
+                            this.episode_menu = Some((index, position));
+                            cx.notify();
+                        });
+                    }),
+                );
         let step = index % EPISODES_STEP;
         list = list.child(motion::rise_in_nth(("episode-in", index), row, step));
     }

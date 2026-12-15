@@ -10,11 +10,12 @@ use std::sync::Arc;
 use duckly::model::{MediaRef, ProviderId};
 use duckly::protocol::{Command, MetaView};
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, RenderImage, ScrollHandle,
-    Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, RenderImage, ScrollHandle, Stateful, Subscription, Window, anchored,
+    deferred, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
-use super::model::{DetailModel, Details, EPISODES_STEP, Episode, Msg, State};
+use super::model::{DetailModel, Details, EPISODES_STEP, Episode, Msg, State, Watch};
 use crate::action::Action;
 use crate::posters::Posters;
 use crate::theme;
@@ -48,6 +49,8 @@ pub struct DetailScreen {
     media: MediaRef,
     /// Saved in the library; `None` without an engine (the button is off).
     in_library: Option<bool>,
+    /// The right-click menu of an episode: its index and where the click was.
+    episode_menu: Option<(usize, Point<Pixels>)>,
     _posters_changed: Subscription,
 }
 
@@ -61,6 +64,7 @@ impl DetailScreen {
             posters,
             media,
             in_library: None,
+            episode_menu: None,
             _posters_changed: posters_changed,
         }
     }
@@ -111,6 +115,17 @@ impl DetailScreen {
     pub fn apply(&mut self, view: &MetaView, cx: &mut Context<Self>) {
         self.model.apply(view);
         cx.notify();
+    }
+
+    /// What of the title was watched, from the engine.
+    pub fn apply_progress(
+        &mut self,
+        view: &duckly::protocol::ProgressView,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.apply_progress(view) {
+            cx.notify();
+        }
     }
 
     /// The episode after `video`, for the player's "Next episode".
@@ -228,14 +243,15 @@ impl Render for DetailScreen {
                 } else {
                     48.0
                 };
+                let movie_watch = details.movie.as_ref().map(|video| self.model.watch(video));
                 // The title and its facts settle into place as the details arrive.
                 page.child(motion::rise_in(
                     "hero",
-                    hero(details, hero_height, self.in_library, room, cx),
+                    hero(details, hero_height, self.in_library, movie_watch, room, cx),
                     16.,
                     motion::SMOOTH,
                 ))
-                .child(episodes(&self.model, stills, room, cx))
+                .child(episodes(&self.model, self.episode_menu, stills, room, cx))
             }
         };
         // The backdrop and its fades stay put behind the page, under the panel too.
@@ -302,9 +318,21 @@ fn hero(
     details: &Details,
     height: gpui::Pixels,
     in_library: Option<bool>,
+    movie_watch: Option<Watch>,
     room: f32,
     cx: &mut Context<DetailScreen>,
 ) -> Div {
+    // A movie can be marked watched (or not) here; an episode in its row.
+    let watched = movie_watch.map(|watch| {
+        let control = if watch.is_watched() {
+            icon_button("movie-watched", Icon::Check, "Watched", Kind::Ghost)
+        } else {
+            button("movie-watched", "Mark as watched", Kind::Ghost)
+        };
+        control.h(px(44.)).on_click(
+            cx.listener(|this, _event, _window, cx| this.send(Msg::ToggleMovieWatched, cx)),
+        )
+    });
     let library = match in_library {
         None => button("library", "+ Add to library", Kind::Disabled),
         // An icon, not "✓": some fonts draw that character as an emoji.
@@ -380,6 +408,7 @@ fn hero(
                 .gap_2p5()
                 .pt_1p5()
                 .child(library.h(px(44.)))
+                .children(watched)
                 .children(details.trailer.clone().map(|url| {
                     button("trailer", "Trailer", Kind::Ghost)
                         .h(px(44.))
@@ -423,6 +452,7 @@ fn credit(label: &'static str, names: &[String], limit: usize) -> Option<Div> {
 /// arrived; `room` is kept free on the right for the streams panel.
 fn episodes(
     model: &DetailModel,
+    menu: Option<(usize, Point<Pixels>)>,
     stills: Vec<Option<Arc<RenderImage>>>,
     room: f32,
     cx: &mut Context<DetailScreen>,
@@ -440,6 +470,21 @@ fn episodes(
         return body;
     }
     let selected = model.selected_season();
+    let season_watched = model.season_watched();
+    let mark_season =
+        button(
+            "mark-season",
+            if season_watched {
+                "Mark season as unwatched"
+            } else {
+                "Mark season as watched"
+            },
+            Kind::Ghost,
+        )
+        .on_click(cx.listener(move |this, _event, _window, cx| {
+            this.send(Msg::MarkSeason(!season_watched), cx)
+        }));
+    let up_next = model.up_next().map(|episode| episode.video.clone());
     let mut pills = div().flex().flex_wrap().gap_2();
     for (index, season) in seasons.iter().copied().enumerate() {
         pills = pills.child(
@@ -464,11 +509,34 @@ fn episodes(
     for (index, episode) in model.visible_episodes().into_iter().enumerate() {
         let chosen = model.is_selected(episode);
         let still = stills.get(index).cloned().flatten();
-        let row = episode_row(index, episode, chosen, still).on_click(
-            cx.listener(move |this, _event, _window, cx| this.send(Msg::OpenEpisode(index), cx)),
-        );
+        let watch = model.watch(&episode.video);
+        let next = up_next.as_ref() == Some(&episode.video);
+        let row =
+            episode_row(index, episode, chosen, watch, next, still)
+                .children(watch.is_watched().then(watched_mark))
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    this.send(Msg::OpenEpisode(index), cx)
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_this, event: &MouseDownEvent, window, cx| {
+                        let position = event.position;
+                        // After the open menu's "pressed outside" has closed it.
+                        cx.defer_in(window, move |this, _window, cx| {
+                            this.episode_menu = Some((index, position));
+                            cx.notify();
+                        });
+                    }),
+                );
         let step = index % EPISODES_STEP;
         list = list.child(motion::rise_in_nth(("episode-in", index), row, step));
+    }
+    if let Some((index, position)) = menu {
+        let watched = model
+            .visible_episodes()
+            .get(index)
+            .is_some_and(|e| model.watch(&e.video).is_watched());
+        list = list.child(episode_menu(index, position, watched, cx));
     }
     let hidden = model.hidden_episodes();
     if hidden > 0 {
@@ -504,7 +572,15 @@ fn episodes(
                         .child("Pick one to see its streams"),
                 ),
         )
-        .child(pills)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(pills.flex_1().min_w_0())
+                .child(mark_season.flex_none()),
+        )
         .child(list);
     body
 }
@@ -523,12 +599,39 @@ fn episode_row(
     index: usize,
     episode: &Episode,
     chosen: bool,
+    watch: Watch,
+    up_next: bool,
     still: Option<Arc<RenderImage>>,
 ) -> Stateful<Div> {
     let number = episode
         .episode
         .map_or_else(|| "–".to_owned(), |number| format!("E{number}"));
-    let picture = poster::still(160., 90., &number, still);
+    // A watched episode's still fades; a started one shows how far along it is.
+    let picture = div()
+        .relative()
+        .flex_none()
+        .child(
+            poster::still(160., 90., &number, still).when(watch.is_watched(), |s| s.opacity(0.45)),
+        )
+        .when_some(started(watch), |frame, percent| {
+            frame.child(
+                div()
+                    .absolute()
+                    .left(px(6.))
+                    .right(px(6.))
+                    .bottom(px(6.))
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(theme::scrim())
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded(px(2.))
+                            .bg(theme::accent())
+                            .w(gpui::relative(f32::from(percent) / 100.)),
+                    ),
+            )
+        });
     div()
         .id(("episode", index))
         .flex()
@@ -567,8 +670,19 @@ fn episode_row(
                                 .min_w_0()
                                 .text_size(px(14.))
                                 .font_weight(FontWeight::MEDIUM)
+                                .when(watch.is_watched(), |title| title.text_color(theme::muted()))
                                 .child(episode.title.clone()),
-                        ),
+                        )
+                        .when(up_next, |line| {
+                            line.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::accent())
+                                    .child("Up next"),
+                            )
+                        }),
                 )
                 .children(episode.overview.as_ref().map(|text| {
                     div()
@@ -579,4 +693,76 @@ fn episode_row(
                         .child(text.clone())
                 })),
         )
+}
+
+/// How far a started episode is, for its bar; a started one of unknown length shows a
+/// sliver.
+fn started(watch: Watch) -> Option<u8> {
+    match watch {
+        Watch::Started(percent) => Some(percent.unwrap_or(3)),
+        Watch::New | Watch::Watched => None,
+    }
+}
+
+/// The quiet mark at the end of a watched episode's row; marking is in its right-click
+/// menu.
+fn watched_mark() -> Div {
+    div()
+        .flex_none()
+        .self_center()
+        .mr_4()
+        .child(icon(Icon::Check, 18., theme::muted()))
+}
+
+/// An episode's right-click menu, where the click was: mark it watched or not.
+fn episode_menu(
+    index: usize,
+    position: Point<Pixels>,
+    watched: bool,
+    cx: &mut Context<DetailScreen>,
+) -> gpui::AnyElement {
+    let label = if watched {
+        "Mark as unwatched"
+    } else {
+        "Mark as watched"
+    };
+    deferred(
+        anchored().position(position).snap_to_window().child(
+            div()
+                .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
+                    this.episode_menu = None;
+                    cx.notify();
+                }))
+                .occlude()
+                .min_w(px(180.))
+                .flex()
+                .flex_col()
+                .p_1p5()
+                .rounded(px(12.))
+                .bg(theme::bg_alpha(0.97))
+                .border_1()
+                .border_color(theme::white(0.1))
+                .shadow_lg()
+                .child(
+                    div()
+                        .id(("episode-menu", index))
+                        .flex()
+                        .items_center()
+                        .h(px(32.))
+                        .px_3()
+                        .rounded(px(8.))
+                        .text_size(px(13.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::white(0.08)))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            cx.stop_propagation();
+                            this.episode_menu = None;
+                            this.send(Msg::ToggleWatched(index), cx)
+                        })),
+                ),
+        ),
+    )
+    .with_priority(1)
+    .into_any_element()
 }

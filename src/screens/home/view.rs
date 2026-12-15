@@ -8,10 +8,10 @@
 use std::collections::BTreeMap;
 
 use duckly::model::{ProviderId, Url};
-use duckly::protocol::HomeView;
+use duckly::protocol::{Command, HomeView};
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, ListAlignment,
-    ListState, Render, Subscription, Window, div, list, prelude::*, px,
+    ListState, Render, SharedString, Subscription, Window, div, list, prelude::*, px,
 };
 
 use super::model::{HomeModel, Line, More, Msg, RowState, columns_for};
@@ -263,18 +263,46 @@ impl HomeScreen {
                 .as_ref()
                 .and_then(|url| self.posters.read(cx).get(url));
             let media = card.media.clone();
+            let video = card.video.clone();
+            // The check shows when the frame is hovered: "Mark as watched".
+            let group = SharedString::from(format!("continue-{index}"));
+            let done = div()
+                .absolute()
+                .top(px(10.))
+                .right(px(10.))
+                .opacity(0.)
+                .group_hover(group.clone(), |style| style.opacity(1.))
+                .child(
+                    poster::done_button(("continue-done", index)).on_click(cx.listener(
+                        move |_this, _event, _window, cx| {
+                            cx.stop_propagation();
+                            cx.emit(Action::Dispatch(Command::MarkWatched {
+                                video: video.clone(),
+                                watched: true,
+                            }));
+                        },
+                    )),
+                );
             grid = grid.child(
-                poster::frame(
-                    ("continue", index),
-                    &card.title,
-                    card.episode.as_deref(),
-                    card.left.as_deref(),
-                    image,
-                    card.fraction(),
-                )
-                .on_click(cx.listener(move |_this, _event, _window, cx| {
-                    cx.emit(Action::Navigate(Route::Detail(media.clone())))
-                })),
+                div()
+                    .relative()
+                    .group(group)
+                    .child(
+                        poster::frame(
+                            ("continue", index),
+                            &card.title,
+                            card.episode.as_deref(),
+                            card.left.as_deref(),
+                            image,
+                            card.fraction(),
+                        )
+                        .on_click(cx.listener(
+                            move |_this, _event, _window, cx| {
+                                cx.emit(Action::Navigate(Route::Detail(media.clone())))
+                            },
+                        )),
+                    )
+                    .child(done),
             );
         }
         let header = div()

@@ -1,9 +1,9 @@
 //! Presentation model of the detail screen. Pure.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use duckly::model::{ProviderId, Url, VideoRef};
-use duckly::protocol::{Loadable, MetaView};
+use duckly::protocol::{Command, Loadable, MetaView, ProgressView};
 
 use crate::action::Action;
 use crate::outcomes::{self, Status};
@@ -68,6 +68,39 @@ pub struct Details {
     pub trailer: Option<Url>,
 }
 
+/// How far a video was watched (engine decision 054).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Watch {
+    /// Never started.
+    #[default]
+    New,
+    /// Started; how far in percent, when the length is known.
+    Started(Option<u8>),
+    /// Watched to the end, or marked so.
+    Watched,
+}
+
+impl Watch {
+    fn of(watched: bool, position_ms: u64, duration_ms: Option<u64>) -> Self {
+        if watched {
+            return Self::Watched;
+        }
+        if position_ms == 0 {
+            return Self::New;
+        }
+        let percent = duration_ms.filter(|d| *d > 0).map(|duration| {
+            let percent = position_ms.saturating_mul(100) / duration;
+            u8::try_from(percent.clamp(1, 99)).unwrap_or(99)
+        });
+        Self::Started(percent)
+    }
+
+    /// True once watched to the end.
+    pub fn is_watched(self) -> bool {
+        self == Self::Watched
+    }
+}
+
 /// Loading state of the screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum State {
@@ -91,6 +124,12 @@ pub enum Msg {
     MoreEpisodes,
     /// "Try again" after a failed load.
     Retry,
+    /// The check on an episode of the selected season: mark it watched, or not.
+    ToggleWatched(usize),
+    /// Mark the whole selected season watched (`true`) or not.
+    MarkSeason(bool),
+    /// The movie's "Watched" button.
+    ToggleMovieWatched,
 }
 
 /// Episodes drawn at first, and added per step. Some anime seasons have hundreds.
@@ -107,6 +146,10 @@ pub struct DetailModel {
     names: BTreeMap<ProviderId, String>,
     /// The episode whose streams the panel shows.
     selected: Option<VideoRef>,
+    /// What was watched, by video id (all videos of one title share the type).
+    progress: HashMap<String, Watch>,
+    /// The user picked a season (or an episode); the screen stops choosing it.
+    season_chosen: bool,
 }
 
 impl DetailModel {
@@ -194,6 +237,80 @@ impl DetailModel {
                 .find(|s| *s > 0)
                 .or_else(|| seasons.first().copied());
         }
+        self.follow_up_next();
+    }
+
+    /// Takes what was watched from the engine. True when anything changed.
+    pub fn apply_progress(&mut self, view: &ProgressView) -> bool {
+        let progress: HashMap<String, Watch> = view
+            .videos
+            .iter()
+            .map(|v| {
+                let watch = Watch::of(v.watched, v.position_ms, v.duration_ms);
+                (v.video.id.clone(), watch)
+            })
+            .filter(|(_, watch)| *watch != Watch::New)
+            .collect();
+        if progress == self.progress {
+            return false;
+        }
+        self.progress = progress;
+        self.follow_up_next();
+        true
+    }
+
+    /// How far a video was watched.
+    pub fn watch(&self, video: &VideoRef) -> Watch {
+        self.progress.get(&video.id).copied().unwrap_or_default()
+    }
+
+    /// The episode to watch next: the first one not watched after the last one that
+    /// was watched or started. `None` before anything was watched, or once all were.
+    pub fn up_next(&self) -> Option<&Episode> {
+        let State::Ready(details) = &self.state else {
+            return None;
+        };
+        let last = details
+            .episodes
+            .iter()
+            .rposition(|e| self.watch(&e.video) != Watch::New)?;
+        details
+            .episodes
+            .iter()
+            .skip(last)
+            .find(|e| !self.watch(&e.video).is_watched())
+    }
+
+    /// True when every episode of the selected season was watched.
+    pub fn season_watched(&self) -> bool {
+        let episodes = self.season_episodes();
+        !episodes.is_empty() && episodes.iter().all(|e| self.watch(&e.video).is_watched())
+    }
+
+    /// Opens the season of the episode up next, until the user picks one.
+    fn follow_up_next(&mut self) {
+        if self.season_chosen {
+            return;
+        }
+        if let Some(season) = self.up_next().map(|e| e.season) {
+            if self.season != Some(season) {
+                self.season = Some(season);
+                self.extra_episodes = 0;
+            }
+        }
+        // Draw far enough down that the episode up next is in the list.
+        let Some(up_next) = self.up_next().map(|e| e.video.clone()) else {
+            return;
+        };
+        if let Some(at) = self
+            .season_episodes()
+            .iter()
+            .position(|e| e.video == up_next)
+        {
+            while EPISODES_STEP.saturating_add(self.extra_episodes) <= at {
+                self.extra_episodes = self.extra_episodes.saturating_add(EPISODES_STEP);
+            }
+        }
     }
 
     /// Seasons that have episodes, ascending.
@@ -257,6 +374,7 @@ impl DetailModel {
         if let State::Ready(details) = &self.state {
             if let Some(episode) = details.episodes.iter().find(|e| e.video == video) {
                 self.season = Some(episode.season);
+                self.season_chosen = true;
             }
         }
         self.selected = Some(video);
@@ -298,8 +416,39 @@ impl DetailModel {
                 if self.seasons().contains(&season) {
                     self.season = Some(season);
                     self.extra_episodes = 0;
+                    self.season_chosen = true;
                 }
                 Action::None
+            }
+            Msg::ToggleWatched(index) => {
+                let Some(video) = self.visible_episodes().get(index).map(|e| e.video.clone())
+                else {
+                    return Action::None;
+                };
+                let watched = !self.watch(&video).is_watched();
+                Action::Dispatch(Command::MarkWatched { video, watched })
+            }
+            Msg::MarkSeason(watched) => {
+                let videos: Vec<VideoRef> = self
+                    .season_episodes()
+                    .into_iter()
+                    .filter(|e| self.watch(&e.video).is_watched() != watched)
+                    .map(|e| e.video.clone())
+                    .collect();
+                if videos.is_empty() {
+                    return Action::None;
+                }
+                Action::Dispatch(Command::MarkWatchedMany { videos, watched })
+            }
+            Msg::ToggleMovieWatched => {
+                let State::Ready(details) = &self.state else {
+                    return Action::None;
+                };
+                let Some(video) = details.movie.clone() else {
+                    return Action::None;
+                };
+                let watched = !self.watch(&video).is_watched();
+                Action::Dispatch(Command::MarkWatched { video, watched })
             }
             Msg::Retry => {
                 if !matches!(self.state, State::Failed(_)) {
@@ -398,6 +547,80 @@ mod tests {
         let mut model = DetailModel::default();
         model.apply(&series_view(videos));
         model
+    }
+
+    fn progress(entries: &[(&str, bool, u64, Option<u64>)]) -> ProgressView {
+        ProgressView {
+            media: MediaRef::new(ContentType::series(), "s"),
+            videos: entries
+                .iter()
+                .map(
+                    |(id, watched, position_ms, duration_ms)| duckly::protocol::VideoProgress {
+                        video: VideoRef::new(ContentType::series(), *id),
+                        watched: *watched,
+                        position_ms: *position_ms,
+                        duration_ms: *duration_ms,
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn progress_reads_watched_and_started() {
+        let mut model = model(vec![episode(Some(1), 1), episode(Some(1), 2)]);
+        let view = progress(&[
+            ("s:Some(1):1", true, 0, None),
+            ("s:Some(1):2", false, 30_000, Some(60_000)),
+        ]);
+        assert!(model.apply_progress(&view));
+        assert!(!model.apply_progress(&view));
+        let episodes = model.visible_episodes();
+        assert_eq!(model.watch(&episodes[0].video), Watch::Watched);
+        assert_eq!(model.watch(&episodes[1].video), Watch::Started(Some(50)));
+    }
+
+    #[test]
+    fn up_next_follows_the_last_watched() {
+        let mut model = model(vec![
+            episode(Some(1), 1),
+            episode(Some(1), 2),
+            episode(Some(2), 1),
+        ]);
+        assert!(model.up_next().is_none());
+        model.apply_progress(&progress(&[("s:Some(1):2", true, 0, None)]));
+        let next = model.up_next().map(|e| e.video.id.clone());
+        assert_eq!(next.as_deref(), Some("s:Some(2):1"));
+        // The screen opens that season, until the user picks one.
+        assert_eq!(model.selected_season(), Some(2));
+        model.update(Msg::SelectSeason(1));
+        model.apply_progress(&progress(&[("s:Some(1):1", true, 0, None)]));
+        assert_eq!(model.selected_season(), Some(1));
+    }
+
+    #[test]
+    fn marking_a_season_skips_episodes_already_so() {
+        let mut model = model(vec![episode(Some(1), 1), episode(Some(1), 2)]);
+        model.apply_progress(&progress(&[("s:Some(1):1", true, 0, None)]));
+        assert!(!model.season_watched());
+        let Action::Dispatch(Command::MarkWatchedMany { videos, watched }) =
+            model.update(Msg::MarkSeason(true))
+        else {
+            panic!("expected MarkWatchedMany");
+        };
+        assert!(watched);
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].id, "s:Some(1):2");
+    }
+
+    #[test]
+    fn the_check_toggles_an_episode() {
+        let mut model = model(vec![episode(Some(1), 1)]);
+        model.apply_progress(&progress(&[("s:Some(1):1", true, 0, None)]));
+        assert!(matches!(
+            model.update(Msg::ToggleWatched(0)),
+            Action::Dispatch(Command::MarkWatched { watched: false, .. })
+        ));
     }
 
     #[test]

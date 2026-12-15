@@ -286,6 +286,24 @@ pub fn still(width: f32, height: f32, fallback: &str, image: Option<Arc<RenderIm
     }
 }
 
+/// The small round check over a Continue watching frame: "Mark as watched", which
+/// takes the title off the list. The caller places it and adds `.on_click(..)`.
+pub fn done_button(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(30.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::black(0.6))
+        .border_1()
+        .border_color(theme::white(0.2))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::accent()))
+        .child(icon(Icon::Check, 14., theme::text()))
+}
+
 /// A background image filling its (relative) parent, cropped to cover it.
 pub fn backdrop(image: Arc<RenderImage>) -> Div {
     div()

@@ -3,9 +3,10 @@
 //! orders them by time or by title; the engine gives them most recent first.
 
 use duckly::model::Url;
+use duckly::protocol::Command;
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, Subscription, Window, div,
-    prelude::*, px,
+    Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 
 use super::model::{ContinueCard, LibrarySort, SavedCard, Shelf};
@@ -157,18 +158,46 @@ impl LibraryScreen {
                 .as_ref()
                 .and_then(|url| self.posters.read(cx).get(url));
             let media = card.media.clone();
+            let video = card.video.clone();
+            // The check shows when the frame is hovered: "Mark as watched".
+            let group = SharedString::from(format!("library-continue-{index}"));
+            let done = div()
+                .absolute()
+                .top(px(10.))
+                .right(px(10.))
+                .opacity(0.)
+                .group_hover(group.clone(), |style| style.opacity(1.))
+                .child(
+                    poster::done_button(("library-continue-done", index)).on_click(cx.listener(
+                        move |_this, _event, _window, cx| {
+                            cx.stop_propagation();
+                            cx.emit(Action::Dispatch(Command::MarkWatched {
+                                video: video.clone(),
+                                watched: true,
+                            }));
+                        },
+                    )),
+                );
             grid = grid.child(
-                poster::frame(
-                    ("library-continue", index),
-                    &card.title,
-                    card.episode.as_deref(),
-                    card.left.as_deref(),
-                    image,
-                    card.fraction(),
-                )
-                .on_click(cx.listener(move |_this, _event, _window, cx| {
-                    cx.emit(Action::Navigate(Route::Detail(media.clone())))
-                })),
+                div()
+                    .relative()
+                    .group(group)
+                    .child(
+                        poster::frame(
+                            ("library-continue", index),
+                            &card.title,
+                            card.episode.as_deref(),
+                            card.left.as_deref(),
+                            image,
+                            card.fraction(),
+                        )
+                        .on_click(cx.listener(
+                            move |_this, _event, _window, cx| {
+                                cx.emit(Action::Navigate(Route::Detail(media.clone())))
+                            },
+                        )),
+                    )
+                    .child(done),
             );
         }
         grid

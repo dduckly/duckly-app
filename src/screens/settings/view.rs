@@ -438,6 +438,21 @@ impl SettingsScreen {
     fn streaming(&self, cx: &mut Context<Self>) -> Div {
         let unsupported = self.settings.show_unsupported;
         let ask = self.settings.ask_external;
+        let delete = self.settings.delete_watched;
+        let mut cache = segments();
+        for (index, (gb, label)) in crate::settings::CACHE_SIZES
+            .into_iter()
+            .zip(["5 GB", "10 GB", "20 GB", "50 GB"])
+            .enumerate()
+        {
+            cache = cache.child(
+                segment(("cache", index), label, self.settings.cache_gb == gb).on_click(
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.change(|settings| settings.cache_gb = gb, cx)
+                    }),
+                ),
+            );
+        }
         page().child(group(
             "Streams",
             vec![
@@ -450,6 +465,21 @@ impl SettingsScreen {
                         .on_click(cx.listener(move |this, _event, _window, cx| {
                             this.change(|settings| settings.show_unsupported = !unsupported, cx)
                         })),
+                ),
+                row(
+                    "Delete downloads after watching",
+                    Some("A download watched to the end goes a few minutes later, unless you keep it"),
+                    switch(delete)
+                        .id("delete-watched")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            this.change(|settings| settings.delete_watched = !delete, cx)
+                        })),
+                ),
+                row(
+                    "Downloads cache",
+                    Some("Most space downloads you do not keep may take. Applies when Duckly starts again"),
+                    cache,
                 ),
                 row(
                     "Ask before opening external links",

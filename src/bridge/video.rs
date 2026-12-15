@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use duckly::EngineHandle;
 use duckly::model::{ProviderId, SubtitleCandidate};
 use duckly::protocol::PlayHandle;
-use duckly_video::{End, Event, Options, Player, Subtitle};
+use duckly_video::{End, Event, KeepAwake, Options, Player, Subtitle};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
@@ -27,6 +27,9 @@ pub use duckly_video::Frame as VideoFrame;
 
 /// Frames are rendered at most this big; the window scales them (decision 012).
 const MAX_FRAME: (u32, u32) = (1920, 1080);
+
+/// What the system may show for why it does not sleep.
+const AWAKE_REASON: &str = "Duckly is playing a video";
 
 /// Whether the built-in player can run here (libmpv is installed). Loads libmpv on the
 /// first call.
@@ -208,6 +211,9 @@ pub struct VideoSession {
     inbox: Arc<Mutex<Inbox>>,
     /// The subtitle size Settings started mpv with; the player's own size goes on top.
     sub_scale: f64,
+    /// Keeps the computer from sleeping or locking while the video plays (not while
+    /// it is paused or over).
+    awake: Mutex<Option<KeepAwake>>,
 }
 
 /// Wakes the UI when the session has news. Ends when the session is dropped.
@@ -262,6 +268,7 @@ pub fn open(
             player: Some(player),
             inbox,
             sub_scale: options.sub_scale.unwrap_or(1.0),
+            awake: Mutex::new(KeepAwake::new(AWAKE_REASON)),
         },
         VideoFeed { rx },
     ))
@@ -294,6 +301,7 @@ impl VideoSession {
             let frame = std::mem::take(&mut inbox.frame);
             (inbox.messages(), tracks, frame)
         };
+        self.follow_pause(&msgs);
         let Some(player) = &self.player else {
             return (msgs, None);
         };
@@ -304,6 +312,25 @@ impl VideoSession {
         }
         let frame = if frame { player.take_frame() } else { None };
         (msgs, frame)
+    }
+
+    /// Asks the system to stay awake while the video plays, and lets it sleep again
+    /// when it is paused or over.
+    fn follow_pause(&self, msgs: &[Msg]) {
+        let playing = msgs.iter().rev().find_map(|msg| match msg {
+            Msg::Paused(paused) => Some(!paused),
+            Msg::Ended(_) => Some(false),
+            _ => None,
+        });
+        let Some(playing) = playing else {
+            return;
+        };
+        let mut awake = self.awake.lock().unwrap_or_else(PoisonError::into_inner);
+        if !playing {
+            *awake = None;
+        } else if awake.is_none() {
+            *awake = KeepAwake::new(AWAKE_REASON);
+        }
     }
 
     /// Adds subtitles the addons found while the video plays. Ones already added (by

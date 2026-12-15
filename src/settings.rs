@@ -76,7 +76,15 @@ pub struct AppSettings {
     pub ask_external: bool,
     /// At the end of an episode, Duckly's player starts the next one.
     pub autoplay_next: bool,
+    /// A download watched to the end goes after a few minutes, unless it is kept
+    /// (engine decision 055).
+    pub delete_watched: bool,
+    /// Most gigabytes the downloads that are not kept may take together.
+    pub cache_gb: u32,
 }
+
+/// The cache sizes Settings offers, in gigabytes.
+pub const CACHE_SIZES: [u32; 4] = [5, 10, 20, 50];
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -87,6 +95,8 @@ impl Default for AppSettings {
             show_unsupported: false,
             ask_external: true,
             autoplay_next: true,
+            delete_watched: true,
+            cache_gb: 10,
         }
     }
 }
@@ -176,6 +186,16 @@ impl AppSettings {
                         settings.autoplay_next = on;
                     }
                 }
+                "delete_watched" => {
+                    if let Some(on) = flag(&raw) {
+                        settings.delete_watched = on;
+                    }
+                }
+                "cache_gb" => {
+                    if let Some(gb) = raw.parse().ok().filter(|gb| CACHE_SIZES.contains(gb)) {
+                        settings.cache_gb = gb;
+                    }
+                }
                 _ => {}
             }
         }
@@ -191,13 +211,17 @@ impl AppSettings {
              subtitle_size = {}\n\
              show_unsupported = {}\n\
              ask_external = {}\n\
-             autoplay_next = {}\n",
+             autoplay_next = {}\n\
+             delete_watched = {}\n\
+             cache_gb = {}\n",
             word(&START, self.start_screen),
             word(&PLAYER, self.player),
             word(&SIZE, self.subtitle_size),
             self.show_unsupported,
             self.ask_external,
             self.autoplay_next,
+            self.delete_watched,
+            self.cache_gb,
         )
     }
 }
@@ -215,6 +239,8 @@ mod tests {
             show_unsupported: true,
             ask_external: false,
             autoplay_next: false,
+            delete_watched: false,
+            cache_gb: 20,
         };
         assert_eq!(AppSettings::from_text(&settings.to_text()), settings);
         let defaults = AppSettings::default();

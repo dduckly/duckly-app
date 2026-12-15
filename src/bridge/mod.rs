@@ -26,6 +26,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::action::PickedSubtitle;
 use crate::settings::AppSettings;
 
+/// The app's own settings file, next to the engine's data.
+const SETTINGS_FILE: &str = "app-settings.conf";
+
+/// A gibibyte, as the engine counts its cache.
+const GIB: u64 = 1024 * 1024 * 1024;
+
 /// How long closing the app waits for the engine to stop. Stopping librqbit, so it
 /// writes which pieces it has, takes about a second (engine decision 052).
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
@@ -74,10 +80,19 @@ impl Bridge {
             .enable_all()
             .build()
             .map_err(BridgeError::Runtime)?;
-        let options = Options {
+        // The downloads' cache follows the app's settings (read before the engine
+        // starts, as it takes them only then).
+        let settings = data_dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join(SETTINGS_FILE)).ok())
+            .map(|text| AppSettings::from_text(&text))
+            .unwrap_or_default();
+        let mut options = Options {
             data_dir: data_dir.clone(),
             ..Options::default()
         };
+        options.torrent.cache.delete_watched = settings.delete_watched;
+        options.torrent.cache.cache_cap = u64::from(settings.cache_gb) * GIB;
         let engine = runtime
             .block_on(duckly::start(options))
             .map_err(BridgeError::Start)?;
@@ -177,6 +192,11 @@ impl Bridge {
         extras: duckly::model::Extras,
     ) -> ViewFeed {
         self.watch(move |handle| handle.shelf(provider, content_type, &catalog_id, extras))
+    }
+
+    /// What of a title was watched or started, live (engine decision 054).
+    pub fn progress(&self, media: MediaRef) -> ViewFeed {
+        self.watch(move |handle| handle.progress(media))
     }
 
     /// Details of one title, live.
@@ -287,9 +307,7 @@ impl Bridge {
     /// The app's own settings file, next to the engine's `data.db` (preferences decision,
     /// engine decision 045). `None` when data stays in memory.
     fn settings_file(&self) -> Option<PathBuf> {
-        self.data_dir
-            .as_ref()
-            .map(|dir| dir.join("app-settings.conf"))
+        self.data_dir.as_ref().map(|dir| dir.join(SETTINGS_FILE))
     }
 
     /// The app's settings; the defaults when there is no file or it cannot be read.

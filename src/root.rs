@@ -65,6 +65,8 @@ struct DetailSlot {
     media: MediaRef,
     screen: Entity<DetailScreen>,
     _feed: Option<Task<()>>,
+    /// What of the title was watched (engine decision 054), live.
+    _progress: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -1266,10 +1268,16 @@ impl Root {
             .as_ref()
             .map(|bridge| bridge.meta(media.clone()))
             .map(|feed| pump(feed, cx, apply_meta));
+        let progress = self
+            .bridge
+            .as_ref()
+            .map(|bridge| bridge.progress(media.clone()))
+            .map(|feed| pump(feed, cx, apply_progress));
         self.detail = Some(DetailSlot {
             media,
             screen,
             _feed: feed,
+            _progress: progress,
             _subscription: subscription,
         });
         if let Some(view) = demo_view {
@@ -2012,6 +2020,13 @@ fn apply_search(root: &mut Root, view: &View, cx: &mut Context<Root>) {
 fn apply_home(root: &mut Root, view: &View, cx: &mut Context<Root>) {
     if let View::Home(home) = view {
         root.home.update(cx, |screen, cx| screen.apply(home, cx));
+    }
+}
+
+fn apply_progress(root: &mut Root, view: &View, cx: &mut Context<Root>) {
+    if let (View::Progress(progress), Some(slot)) = (view, &root.detail) {
+        slot.screen
+            .update(cx, |screen, cx| screen.apply_progress(progress, cx));
     }
 }
 

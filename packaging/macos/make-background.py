@@ -4,8 +4,8 @@ help.
 
     python3 packaging/macos/make-background.py
 
-Writes background.png (520 x 320) and background@2x.png next to this file. Needs Pillow
-and the Inter font (set INTER to its Medium .otf/.ttf). The icon positions here must
+Writes background.png (520 x 320) and background@2x.png next to this file. Needs Pillow;
+the text is in the app's own font (assets/fonts, Instrument Sans). The icon positions here must
 match scripts/dmg-macos.sh: centres at x 130 and 390, y 140.
 """
 import os
@@ -47,11 +47,19 @@ def make(scale):
             dot(tx+math.cos(a2)*f,ty+math.sin(a2)*f,1.9)
     big=big.resize((w,h),Image.LANCZOS)
     img.paste(big,(0,0),big)
+    # The help line in the app's own font, the two places a little brighter.
     d=ImageDraw.Draw(img)
-    f=ImageFont.truetype(os.environ.get("INTER", "/usr/share/fonts/opentype/inter/Inter-Medium.otf"),13*scale)
-    t="Drag Duckly to Applications to install"
-    tw=d.textlength(t,font=f)
-    d.text(((w-tw)/2,262*scale),t,font=f,fill=(0x89,0x85,0x81))
+    fonts=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","..","assets","fonts")
+    regular=ImageFont.truetype(os.path.join(fonts,"InstrumentSans-Medium.ttf"),14*scale)
+    strong=ImageFont.truetype(os.path.join(fonts,"InstrumentSans-SemiBold.ttf"),14*scale)
+    muted=(0x89,0x85,0x81); soft=(0xd9,0xd4,0xcc)
+    parts=[("Drag ",regular,muted),("Duckly",strong,soft),(" to ",regular,muted),
+           ("Applications",strong,soft),(" to install",regular,muted)]
+    total=sum(d.textlength(t,font=f) for t,f,_ in parts)
+    x=(w-total)/2
+    for t,f,c in parts:
+        d.text((x,258*scale),t,font=f,fill=c)
+        x+=d.textlength(t,font=f)
     return img
 here = os.path.dirname(os.path.abspath(__file__))
 make(1).save(os.path.join(here, "background.png"))

@@ -113,6 +113,9 @@ jobs:
           LIBMPV_DIR=target/libmpv-bundle \
             scripts/bundle-macos.sh "target/${TARGET}/release/duckly-app" out/Duckly.app
           # A disk image with a link to Applications: one drag installs it (decision 018).
+          # dmgbuild lays out its window without scripting Finder.
+          pipx install dmgbuild || python3 -m pip install --user --break-system-packages dmgbuild
+          export PATH="$HOME/.local/bin:$PATH"
           scripts/dmg-macos.sh out/Duckly.app "out/${name}.dmg"
           rm -rf out/Duckly.app
           (cd out && shasum -a 256 "${name}.dmg" > "${name}.dmg.sha256")

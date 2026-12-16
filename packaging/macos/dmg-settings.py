@@ -18,8 +18,10 @@ icon = os.path.join(app, "Contents", "Resources", "Duckly.icns")
 if not os.path.exists(icon):
     icon = None
 
-# A small window, no toolbar or sidebar: Duckly on the left, Applications on the right.
-window_rect = ((200, 120), (520, 320))
+# A small window: Duckly on the left, Applications on the right. The rectangle includes
+# Finder's title bar, path bar and status bar (about 95 px on macOS 26, which shows them
+# whatever the settings say), so the 520 x 320 background fills what is left.
+window_rect = ((200, 120), (520, 415))
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False

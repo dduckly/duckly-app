@@ -47,6 +47,15 @@ def make(scale):
             dot(tx+math.cos(a2)*f,ty+math.sin(a2)*f,1.9)
     big=big.resize((w,h),Image.LANCZOS)
     img.paste(big,(0,0),big)
+    # Finder draws the icons' names in black over a background picture, whatever the
+    # theme, so each name sits on a light pill (Finder's text at 13 px, centred under
+    # the icon, about y 214).
+    k2=4*scale; pills=Image.new("RGBA",(W*k2,H*k2),(0,0,0,0)); pd=ImageDraw.Draw(pills)
+    for cx,width in ((130,74),(390,112)):
+        pd.rounded_rectangle(((cx-width/2)*k2,203*k2,(cx+width/2)*k2,225*k2),radius=11*k2,
+                             fill=(0xec,0xe7,0xdf,236))
+    pills=pills.resize((w,h),Image.LANCZOS)
+    img.paste(pills,(0,0),pills)
     # The help line in the app's own font, the two places a little brighter.
     d=ImageDraw.Draw(img)
     fonts=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","..","assets","fonts")
@@ -58,7 +67,7 @@ def make(scale):
     total=sum(d.textlength(t,font=f) for t,f,_ in parts)
     x=(w-total)/2
     for t,f,c in parts:
-        d.text((x,258*scale),t,font=f,fill=c)
+        d.text((x,268*scale),t,font=f,fill=c)
         x+=d.textlength(t,font=f)
     return img
 here = os.path.dirname(os.path.abspath(__file__))

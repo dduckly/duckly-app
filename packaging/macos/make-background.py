@@ -1,0 +1,58 @@
+"""Draws the disk image's window background (decision 018): the app's dark background
+with its two faint glows, a curved amber arrow from Duckly to Applications, and a line of
+help.
+
+    python3 packaging/macos/make-background.py
+
+Writes background.png (520 x 320) and background@2x.png next to this file. Needs Pillow
+and the Inter font (set INTER to its Medium .otf/.ttf). The icon positions here must
+match scripts/dmg-macos.sh: centres at x 130 and 390, y 140.
+"""
+import os
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+W,H=520,320
+def make(scale):
+    w,h=W*scale,H*scale
+    img=Image.new("RGB",(w,h),(0x10,0x0e,0x0c))
+    # soft glows like the app's background: warm top left, cool bottom right
+    for (cx,cy,r,col,a) in [(0.05,0.0,0.75,(0xee,0xb1,0x54),26),(1.0,1.05,0.7,(0x5a,0x6b,0xd8),22)]:
+        g=Image.new("L",(w//4,h//4),0); d=ImageDraw.Draw(g)
+        R=r*w/4*0.8; x=cx*w/4; y=cy*h/4
+        d.ellipse((x-R,y-R,x+R,y+R),fill=a)
+        g=g.filter(ImageFilter.GaussianBlur(w/16)).resize((w,h),Image.BILINEAR)
+        img=Image.composite(Image.new("RGB",(w,h),col),img,g)
+    # A curved arrow over the gap between the icons (centres x 130 and 390, y 140),
+    # thin at its start and fuller at its head, with an open, rounded head.
+    import math
+    k=4*scale; big=Image.new("RGBA",(W*k,H*k),(0,0,0,0)); d=ImageDraw.Draw(big)
+    amber=(0xee,0xb1,0x54,240)
+    p=[(210,150),(236,108),(286,106),(310,138)]
+    def at(t):
+        u=1-t
+        return (u**3*p[0][0]+3*u*u*t*p[1][0]+3*u*t*t*p[2][0]+t**3*p[3][0],
+                u**3*p[0][1]+3*u*u*t*p[1][1]+3*u*t*t*p[2][1]+t**3*p[3][1])
+    def dot(x,y,r):
+        d.ellipse(((x-r)*k,(y-r)*k,(x+r)*k,(y+r)*k),fill=amber)
+    n=400
+    for i in range(n+1):
+        t=i/n; x,y=at(t)
+        dot(x,y,0.7+1.2*t)
+    # the head: two strokes back from the tip, along the curve's last direction
+    tx,ty=at(1.0); bx,by=at(0.97)
+    ang=math.atan2(ty-by,tx-bx)
+    for side in (-1,1):
+        a2=ang+math.pi+side*math.radians(40)
+        for i in range(121):
+            f=i/120*15
+            dot(tx+math.cos(a2)*f,ty+math.sin(a2)*f,1.9)
+    big=big.resize((w,h),Image.LANCZOS)
+    img.paste(big,(0,0),big)
+    d=ImageDraw.Draw(img)
+    f=ImageFont.truetype(os.environ.get("INTER", "/usr/share/fonts/opentype/inter/Inter-Medium.otf"),13*scale)
+    t="Drag Duckly to Applications to install"
+    tw=d.textlength(t,font=f)
+    d.text(((w-tw)/2,262*scale),t,font=f,fill=(0x89,0x85,0x81))
+    return img
+here = os.path.dirname(os.path.abspath(__file__))
+make(1).save(os.path.join(here, "background.png"))
+make(2).save(os.path.join(here, "background@2x.png"))

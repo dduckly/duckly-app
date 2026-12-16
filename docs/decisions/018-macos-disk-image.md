@@ -8,11 +8,17 @@
   installing is one drag in Finder. Built with `hdiutil` (on every macOS runner, no new
   tool), compressed (UDZO), checked with `hdiutil verify`. The app is copied with `ditto`,
   so its ad hoc signature stays intact.
+- **The window** is small (520 x 320), without toolbar or status bar, with 112 px icons
+  and a background (`packaging/macos/background*.png`, drawn by `make-background.py`):
+  the app's dark background, a curved amber arrow from Duckly to Applications, and a
+  line of help. Finder lays it out through AppleScript on a writable image, which is
+  then compressed; where Finder cannot be scripted, the image is made without the
+  layout (a warning, not a failure). The volume shows the app's icon where `SetFile`
+  is there.
 - **Release notes** start with `packaging/release-notes.md`: how to install, and how to
   open the app the first time while it is not signed with a Developer ID (Privacy &
   Security → Open Anyway).
 - **Not done:**
-  - a background picture with an arrow and fixed icon positions;
   - Developer ID signing and notarization. They need the paid Apple Developer Program;
     with it, `codesign` takes the identity, `--options runtime` and `--timestamp`, and
     the disk image goes through `xcrun notarytool submit --wait` and

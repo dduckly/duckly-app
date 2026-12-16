@@ -23,6 +23,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/duckly-dmg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 rm -f "$dmg"
 
+# pipx puts dmgbuild in ~/.local/bin, which is not always on PATH.
+PATH="$PATH:$HOME/.local/bin"
 if command -v dmgbuild >/dev/null 2>&1; then
   # One file for both screens: Finder picks the sharp one on Retina.
   tiffutil -cathidpicheck packaging/macos/background.png packaging/macos/background@2x.png \

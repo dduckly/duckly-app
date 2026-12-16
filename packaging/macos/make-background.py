@@ -5,7 +5,8 @@ help.
     python3 packaging/macos/make-background.py
 
 Writes background.png (520 x 320) and background@2x.png next to this file. Needs Pillow;
-the text is in the app's own font (assets/fonts, Instrument Sans). The icon positions here must
+the text is in Fira Sans (set FIRA to the folder with FiraSans-Regular.ttf and
+-Medium.ttf). The icon positions here must
 match scripts/dmg-macos.sh: centres at x 130 and 390, y 140.
 """
 import os
@@ -56,11 +57,12 @@ def make(scale):
                              fill=(0xec,0xe7,0xdf,236))
     pills=pills.resize((w,h),Image.LANCZOS)
     img.paste(pills,(0,0),pills)
-    # The help line in the app's own font, the two places a little brighter.
+    # The help line, the two places a little brighter.
     d=ImageDraw.Draw(img)
-    fonts=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","..","assets","fonts")
-    regular=ImageFont.truetype(os.path.join(fonts,"InstrumentSans-Medium.ttf"),14*scale)
-    strong=ImageFont.truetype(os.path.join(fonts,"InstrumentSans-SemiBold.ttf"),14*scale)
+    # Fira Sans: humanist and round, like Ubuntu (SIL OFL; only drawn into the picture).
+    fonts=os.environ.get("FIRA","/usr/share/fonts/truetype/google-fonts/ofl/firasans")
+    regular=ImageFont.truetype(os.path.join(fonts,"FiraSans-Regular.ttf"),14*scale)
+    strong=ImageFont.truetype(os.path.join(fonts,"FiraSans-Medium.ttf"),14*scale)
     muted=(0x89,0x85,0x81); soft=(0xd9,0xd4,0xcc)
     parts=[("Drag ",regular,muted),("Duckly",strong,soft),(" to ",regular,muted),
            ("Applications",strong,soft),(" to install",regular,muted)]

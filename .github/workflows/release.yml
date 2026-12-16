@@ -112,8 +112,13 @@ jobs:
           # A .app bundle, so Finder opens it as an app and not in Terminal; libmpv inside.
           LIBMPV_DIR=target/libmpv-bundle \
             scripts/bundle-macos.sh "target/${TARGET}/release/duckly-app" out/Duckly.app
-          (cd out && ditto -c -k --keepParent Duckly.app "${name}.zip" && rm -rf Duckly.app)
-          (cd out && shasum -a 256 "${name}.zip" > "${name}.zip.sha256")
+          # A disk image with a link to Applications: one drag installs it (decision 018).
+          # dmgbuild lays out its window without scripting Finder.
+          pipx install dmgbuild || python3 -m pip install --user --break-system-packages dmgbuild
+          export PATH="$HOME/.local/bin:$PATH"
+          scripts/dmg-macos.sh out/Duckly.app "out/${name}.dmg"
+          rm -rf out/Duckly.app
+          (cd out && shasum -a 256 "${name}.dmg" > "${name}.dmg.sha256")
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -160,6 +165,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only the install notes that open the release.
+      - uses: actions/checkout@v6
+        with:
+          path: app
+          sparse-checkout: packaging/release-notes.md
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           path: out
@@ -171,5 +183,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
+            --notes-file app/packaging/release-notes.md \
             --generate-notes \
             --draft

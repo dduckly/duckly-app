@@ -20,5 +20,6 @@ Engine decisions live in `engine/docs/decisions/`.
 - [015: Motion in the UI](015-motion.md)
 - [016: A Discover screen](016-discover.md)
 - [017: A Windows installer](017-windows-installer.md)
+- [018: A macOS disk image](018-macos-disk-image.md)
 
 Review of the app against the spec: [`../review.md`](../review.md).
